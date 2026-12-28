@@ -2,8 +2,10 @@ import { copyFile, mkdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 
 // The homepage recording and the still it shows first, for each screen size
-// and theme. The WebM copy is for browsers built without H.264. They are
-// recorded from a real Flare instance; see contributing.md.
+// and theme. They come from the real app at 1120x700 and 390x620, captured at
+// twice that size. All four show the same task and fade back to their first
+// frame, because the still and the loop depend on it. The WebM copy is for
+// browsers built without H.264.
 const recordings = ['desktop', 'mobile'].flatMap((size) =>
   ['dark', 'light'].flatMap((theme) => [
     `${size}-${theme}.mp4`,

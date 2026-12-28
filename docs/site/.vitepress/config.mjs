@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
 import { productNavigation } from '../scripts/product-home.mjs'
+import { writeRedirects } from '../scripts/redirects.mjs'
 
 const buildInfo = JSON.parse(
   readFileSync(new URL('../public/build-info.json', import.meta.url), 'utf8')
@@ -24,6 +25,7 @@ export default defineConfig({
   appearance: 'dark',
   lastUpdated: true,
   srcExclude: ['test-results/**', 'playwright-report/**'],
+  buildEnd: writeRedirects,
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}icon.svg` }],
     ['link', { rel: 'stylesheet', href: `${base}flare-theme.css` }],
@@ -77,62 +79,39 @@ export default defineConfig({
       group('Discover', [
         ['Home', '/'],
         ['Features', '/features'],
-        ['Demos', '/demos'],
-        ['FAQ', '/faq'],
       ]),
       group('Use Flare', [
-        ['Your first steps', '/guide/'],
-        ['Search, sheets & paste anywhere', '/guide/moving-around'],
+        ['Start here', '/guide/'],
         ['Upload files', '/guide/uploading'],
-        ['File library & timeline', '/guide/library'],
-        ['Rename a file', '/guide/library#rename-a-file'],
-        ['Archives', '/guide/archives'],
+        ['Files, folders & tags', '/guide/library'],
         ['Sharing & privacy', '/guide/sharing'],
-        ['Embeds & link previews', '/guide/embeds'],
-        ['Folders', '/guide/folders'],
-        ['Tags & OCR', '/guide/tags'],
-        ['Pastes & code', '/guide/pastes'],
-        ['Short links', '/guide/short-links'],
-        ['Upload profiles', '/guide/upload-profiles'],
         ['Screenshot tools', '/guide/screenshot-tools'],
+        ['Pastes & short links', '/guide/pastes'],
         ['Connect an agent', '/guide/agents'],
         ['Your account', '/guide/account'],
-        ['Invite people', '/guide/invites'],
-        ['Two-factor authentication & passkeys', '/guide/security'],
-        ['Personal appearance', '/guide/appearance'],
       ]),
       group('Self-host', [
-        ['Choose your deployment', '/hosting/'],
         ['Docker Compose', '/hosting/docker'],
         ['Railway', '/hosting/railway'],
         ['Domains & HTTPS', '/hosting/reverse-proxy'],
-        ['Local & S3 storage', '/hosting/storage'],
-        ['Configuration reference', '/hosting/configuration'],
+        ['Storage & quotas', '/hosting/storage'],
+        ['Environment variables', '/hosting/configuration'],
         ['Backups & upgrades', '/hosting/maintenance'],
         ['Troubleshooting', '/hosting/troubleshooting'],
       ]),
       group('Administer', [
-        ['Administration overview', '/admin/'],
-        ['First-run setup', '/admin/setup'],
-        ['Roles & permissions', '/admin/roles'],
-        ['Manage accounts', '/admin/users'],
+        ['Administration', '/admin/'],
+        ['Users & roles', '/admin/roles'],
         ['Audit log', '/admin/audit'],
         ['Appearance studio', '/admin/appearance'],
         ['Account email', '/admin/email'],
         ['Single sign-on', '/admin/sso'],
-        ['Agent access (MCP)', '/admin/agents'],
-        ['Maintenance & health', '/admin/maintenance'],
       ]),
       group('Build integrations', [
-        ['API overview', '/api/'],
-        ['Authentication & scopes', '/api/authentication'],
-        ['Files & chunked uploads', '/api/files'],
-        ['Archive API contracts', '/api/archives'],
-        ['Short-link API', '/api/short-links'],
+        ['API', '/api/'],
+        ['Files API', '/api/files'],
         ['Webhooks', '/api/webhooks'],
         ['MCP server', '/api/mcp'],
-        ['Recipes & examples', '/api/recipes'],
-        ['Endpoint inventory', '/api/endpoint-inventory'],
       ]),
       group('Project', [
         ['Changelog', '/changelog'],

@@ -1,181 +1,81 @@
 #!/usr/bin/env node
-// Node.js 20+; no package installation required.
-// Uploads require a files:upload token and files.upload in its owner’s current
-// roles. Administrator does not expand token scopes. Missing files.share makes
-// new uploads private. Role changes apply to subsequent authenticated requests.
+// Receives Flare's file.ready webhook. Needs Node.js 20 or later, no packages.
+//
+//   FLARE_WEBHOOK_SECRET=whsec_YOUR-SECRET node integrations.mjs
+//
+// It listens on port 8787, or on PORT if you set it, and answers on any path.
+// #region verify
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { basename, extname } from 'node:path'
 
-// Flare detects most images, archives, PDFs, audio and video from their first
-// bytes. TIFF and text need their type named, here or as the last argument.
-const mimeTypes = {
-  '.svg': 'image/svg+xml',
-  '.tif': 'image/tiff',
-  '.tiff': 'image/tiff',
-  '.txt': 'text/plain',
-  '.md': 'text/markdown',
-  '.csv': 'text/csv',
-  '.json': 'application/json',
-  '.xml': 'application/xml',
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
+// body is the raw request body, before any JSON parser has touched it. headers is
+// Node's request.headers. For a Headers object, pass Object.fromEntries(headers).
+function verified(body, headers, secret) {
+  const timestamp = headers['x-flare-timestamp'] ?? ''
+  const given = Buffer.from(headers['x-flare-signature'] ?? '')
+  const expected = Buffer.from(
+    'v1=' +
+      createHmac('sha256', secret)
+        .update(`${timestamp}.`)
+        .update(body)
+        .digest('hex')
+  )
+  // At most five minutes off. Each retry from Flare has a new timestamp.
+  return (
+    Math.abs(Date.now() / 1000 - Number(timestamp)) < 300 &&
+    given.length === expected.length &&
+    timingSafeEqual(given, expected)
+  )
+}
+// #endregion verify
+
+// Your code goes here. Flare gets its answer when this is done and waits only
+// 10 seconds, so put slow work in a queue. If this throws, Flare gets a 500 and
+// sends the event again.
+async function onUpload(event) {
+  console.log(event.test ? 'Test:' : 'New upload:', event.data.name)
 }
 
-const mode = process.argv[2]
-if (mode === 'upload') {
-  const { FLARE_URL, FLARE_TOKEN } = process.env
-  const path = process.argv[3]
-  if (!FLARE_URL || !FLARE_TOKEN || !path)
-    throw new Error(
-      'Set FLARE_URL and FLARE_TOKEN, then run: node examples/integrations.mjs upload /path/to/file.png [mime-type]'
-    )
-  const mimeType = process.argv[4] || mimeTypes[extname(path).toLowerCase()]
-  const form = new FormData()
-  form.set(
-    'file',
-    new Blob([await readFile(path)], { type: mimeType }),
-    basename(path)
+const secret = process.env.FLARE_WEBHOOK_SECRET
+if (!secret)
+  throw new Error(
+    'Set FLARE_WEBHOOK_SECRET to the signing secret Flare showed when you created the webhook.'
   )
-  const response = await fetch(new URL('/api/files', FLARE_URL), {
-    method: 'POST',
-    headers: { authorization: `Bearer ${FLARE_TOKEN}` },
-    body: form,
-  })
-  const body = await response.text()
-  if (!response.ok)
-    throw new Error(
-      `Upload failed (${response.status}): ${body}` +
-        (response.status === 401
-          ? '\nCheck the token, files:upload scope, owner files.upload permission, and email eligibility.'
-          : '')
-    )
-  process.stdout.write(body + '\n')
-} else if (mode === 'timeline') {
-  const { FLARE_URL, FLARE_TOKEN } = process.env
-  if (!FLARE_URL || !FLARE_TOKEN)
-    throw new Error(
-      'Set FLARE_URL and FLARE_TOKEN; this command needs files:read and the owner files.read permission.'
-    )
-  const url = new URL('/api/files/timeline', FLARE_URL)
-  url.searchParams.set('timezone', process.argv[3] || 'UTC')
-  url.searchParams.set('groupBy', 'month')
-  const response = await fetch(url, {
-    headers: { authorization: `Bearer ${FLARE_TOKEN}` },
-  })
-  const body = await response.text()
-  if (!response.ok)
-    throw new Error(`Timeline failed (${response.status}): ${body}`)
-  process.stdout.write(body + '\n')
-} else if (mode === 'files') {
-  const { FLARE_URL, FLARE_TOKEN } = process.env
-  const ids = process.argv.slice(3)
-  if (
-    !FLARE_URL ||
-    !FLARE_TOKEN ||
-    !ids.length ||
-    ids.length > 100 ||
-    new Set(ids).size !== ids.length ||
-    ids.some((id) => !id || id.length > 128 || /[\s,\x00-\x1f\x7f]/.test(id))
-  )
-    throw new Error(
-      'Set FLARE_URL and FLARE_TOKEN (files:read), then run: node examples/integrations.mjs files <file-id> [file-id ...], using 1 to 100 distinct IDs without whitespace, control characters, or commas.'
-    )
-  const url = new URL('/api/files', FLARE_URL)
-  url.searchParams.set('ids', ids.join(','))
-  url.searchParams.set('limit', '100')
-  const response = await fetch(url, {
-    headers: { authorization: `Bearer ${FLARE_TOKEN}` },
-  })
-  const body = await response.text()
-  if (!response.ok)
-    throw new Error(`Metadata refresh failed (${response.status}): ${body}`)
-  process.stdout.write(body + '\n')
-} else if (mode === 'receive') {
-  const secret = process.env.FLARE_WEBHOOK_SECRET
-  if (!secret)
-    throw new Error(
-      'Set FLARE_WEBHOOK_SECRET to the signing secret shown when creating your webhook.'
-    )
-  const seen = new Map()
-  const port = Number(process.env.PORT || 8787)
-  createServer(async (request, response) => {
-    if (request.method !== 'POST' || request.url !== '/webhook') {
-      response.writeHead(404).end()
-      return
-    }
+const port = Number(process.env.PORT || 8787)
+
+// The same event can arrive twice, so the second one waits for the first. A restart
+// empties this list. Write the IDs to a database if handling an event again would
+// do harm.
+const handled = new Map()
+
+createServer(async (request, response) => {
+  try {
     const chunks = []
     let size = 0
-    try {
-      for await (const chunk of request) {
-        size += chunk.length
-        if (size > 64 * 1024) {
-          response.writeHead(413).end()
-          return
-        }
-        chunks.push(chunk)
-      }
-      const body = Buffer.concat(chunks)
-      const timestamp = request.headers['x-flare-timestamp']
-      const supplied = request.headers['x-flare-signature']
-      if (
-        typeof timestamp !== 'string' ||
-        !/^\d+$/.test(timestamp) ||
-        Math.abs(Date.now() / 1000 - Number(timestamp)) > 300 ||
-        typeof supplied !== 'string'
-      ) {
-        response.writeHead(401).end()
-        return
-      }
-      const expected = Buffer.from(
-        'v1=' +
-          createHmac('sha256', secret)
-            .update(timestamp + '.')
-            .update(body)
-            .digest('hex')
-      )
-      const signature = Buffer.from(supplied)
-      if (
-        signature.length !== expected.length ||
-        !timingSafeEqual(signature, expected)
-      ) {
-        response.writeHead(401).end()
-        return
-      }
-      const event = JSON.parse(body.toString())
-      if (
-        event.version !== 1 ||
-        event.type !== 'file.ready' ||
-        event.id !== request.headers['x-flare-event-id']
-      ) {
-        response.writeHead(400).end()
-        return
-      }
-      // For production side effects, persist event.id in a database transaction.
-      // This in-memory deduplication deliberately remains a small example.
-      if (!seen.has(event.id)) {
-        console.log(
-          event.test ? 'Test received:' : 'File ready:',
-          event.data.name
-        )
-        seen.set(event.id, Date.now())
-      }
-      for (const [id, time] of seen)
-        if (time < Date.now() - 86_400_000 || seen.size > 10_000)
-          seen.delete(id)
-      response.writeHead(204).end()
-    } catch {
-      response.writeHead(400).end()
+    for await (const chunk of request) {
+      size += chunk.length
+      if (size > 64 * 1024) throw new Error('Flare never sends over 64 KiB.')
+      chunks.push(chunk)
     }
-  }).listen(port, '0.0.0.0', () =>
-    console.log(`Listening on port ${port}, path /webhook`)
-  )
-} else {
-  console.log(
-    'Usage: node examples/integrations.mjs upload <file> [mime-type] | timeline [IANA-timezone] | files <file-id> [file-id ...] | receive'
-  )
-  process.exitCode = 1
-}
+    const body = Buffer.concat(chunks)
+    if (!verified(body, request.headers, secret)) {
+      response.writeHead(401).end()
+      return
+    }
+    const event = JSON.parse(body.toString())
+    if (event.type === 'file.ready') {
+      if (!handled.has(event.id)) handled.set(event.id, onUpload(event))
+      if (handled.size > 10_000) handled.delete(handled.keys().next().value)
+      try {
+        await handled.get(event.id)
+      } catch (error) {
+        handled.delete(event.id)
+        throw error
+      }
+    }
+    response.writeHead(204).end()
+  } catch (error) {
+    console.error(error)
+    response.writeHead(500, { connection: 'close' }).end()
+  }
+}).listen(port, () => console.log(`Listening on port ${port}`))

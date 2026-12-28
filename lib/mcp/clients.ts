@@ -1,11 +1,9 @@
 /**
  * How each MCP client is told about this server, and the permission presets
- * offered with it. Connect an agent in the profile and the handbook both read
- * this table, so a client's syntax is written once. Every client signs in
- * through the browser.
+ * offered with it. Connect an agent in the profile reads this table. Every
+ * client signs in through the browser.
  *
- * Keep imports browser-safe: the dialog bundles this module for the
- * browser, and the handbook tests load the same client definitions.
+ * Keep imports browser-safe: the dialog bundles this module for the browser.
  */
 import {
   API_SCOPE_CATALOG,

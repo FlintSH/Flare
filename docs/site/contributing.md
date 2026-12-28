@@ -1,59 +1,124 @@
 ---
-description: Build, publish, and maintain Flare’s documentation alongside the code it describes.
+title: Contribute to the docs
+description: How to fix a page of the handbook, check it, and publish a release or the site.
 ---
 
-# Keep the handbook useful
+# Contribute to the docs
 
-Documentation ships with the feature. If a change affects what a person can do, what an integration sends or receives, or how an operator runs Flare, update the corresponding guides in the same commit. This applies to coding agents and human contributors alike. The repository’s [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md) makes this part of the definition of done.
+The handbook is in the Flare repository under `docs/site/`, and the rules for changing it are in [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md).
 
-## Why the same repository?
+## Fix a page
 
-The implementation, examples, screenshots, and documentation can be reviewed and released together. A separate docs repository would make it easier for a feature to ship without its guide. The docs are still an **independent static site**: Flare does not need VitePress, Vue, or a documentation server at runtime.
+To fix `/guide/uploading.html`, edit `docs/site/guide/uploading.md` and open a pull request.
 
-Markdown and theme sources live in `docs/site/`. Its dependencies and lockfile are separate. Build output and prepared media are ignored by Git and excluded from Flare’s Docker build. The asset script reuses the existing `docs/images/` and `.github/assets/` libraries, converts referenced images to WebP, and copies only the needed recordings. Do not commit duplicates of generated media.
+If you changed Flare itself, these files in `docs/site/` describe it:
 
-## Run locally
+| You changed                      | Edit                                                              |
+| -------------------------------- | ----------------------------------------------------------------- |
+| A permission                     | `admin/roles.md`                                                  |
+| A route for API tokens           | `public/openapi.json` (the table on the API page is made from it) |
+| A token scope                    | `api/index.md`                                                    |
+| An environment variable          | `hosting/configuration.md`                                        |
+| The MCP server                   | `api/mcp.md` and `guide/agents.md`                                |
+| What people have to do to update | `hosting/maintenance.md`, under **From your version**             |
 
-The handbook itself builds independently with Node.js 24 (the CI version for `docs/site/`). Run from the repository root:
+When you remove a page, add its old address to `docs/site/scripts/redirects.mjs` with the page or heading that replaces it. The build fails if that doesn't exist.
+
+A merged fix is in the [rolling docs](https://flintsh.github.io/Flare/rolling/) first and in the default handbook after the next release. The homepage, the top navigation, the changelog and the [versions page](./versions) come straight from `main` instead. Link only to released pages there, and on the versions page to ones that every release has.
+
+## Preview and check
+
+You need Node.js 24 or newer. From the repository root, this starts a preview and prints its address:
 
 ```sh
 npm ci --prefix docs/site
 npm run dev --prefix docs/site
 ```
 
-The development server prints its address. Content, theme, and local-search changes update as you work. Restart `dev` after adding a new screenshot reference so the asset preparation step runs again.
-
-To build and inspect the actual static output:
+CI runs these checks on your pull request, so run them first:
 
 ```sh
-npm run check:coverage --prefix docs/site
-npm run build --prefix docs/site
-npm run preview --prefix docs/site
+cd docs/site
+npx prettier --write .
+npm run check:coverage
+npm run build
+npx playwright install chromium
+npm test
 ```
 
-The output is `docs/site/.vitepress/dist/`. `build` checks links, anchor targets, assets, and OpenAPI references after rendering. A missing guide or image should fail the build instead of becoming a broken page for readers.
+Build again after every edit, because `npm test` looks at the last build. `check:coverage` notices a token route, permission, scope or `FLARE_` option that isn't mentioned, but not a wrong sentence about it.
 
-### Keep the handbook visually aligned with Flare
+Links and pictures in a Vue component need `withBase()`, because the public site is under `/Flare/`. To test that, put `DOCS_BASE=/Flare/` in front of `npm run build` and `npm test`.
 
-The handbook uses Flare's default light and dark palettes, its bundled Inter typeface, rounded panels, and compact controls. Use the appearance switch in the header to change the handbook's theme. This is the documentation site's preference; it does not change your Flare instance or load an instance's custom appearance pack.
+## Screenshots and recordings
 
-`npm run assets` generates `public/flare-theme.css` from `LIGHT_PALETTE` and `DARK_PALETTE` in `lib/customization/defaults.ts` and prepares the existing fonts from `public/fonts/inter/`. Do not maintain a second palette or commit the generated assets. If the palette data stops being literal colors, asset preparation fails so the reader can be updated instead of silently shipping stale defaults. Docs-only surface, spacing, and VitePress mappings live in `.vitepress/theme/style.css`.
+Take screenshots in the real app, with demonstration data and no real secret, file, account or working token in them. The [verify skill](https://github.com/FlintSH/Flare/blob/main/.agents/skills/verify/SKILL.md) starts it with a database you can throw away.
 
-The release builder applies the current shared stylesheet, layout, fonts, and palettes to stable, archived, and rolling pages. For parts that only archived releases still have, such as interactive demonstrations and older homepages, it adds the release's own styles. Each release retains its original guide text, screenshots, and interactive content. The public root is Flare's product landing page, built from the publishing checkout. Its **Read the docs** and **Get Flare** links lead into the stable handbook. Archived homepages keep their original content. Source and website-tooling revisions remain separate in **Build details**. When changing this presentation, check both themes, mobile navigation, search, tables, code blocks, screenshot dialogs, and the release browser, including a non-root base path.
+Put them in `docs/images/` without a subfolder. This shows `docs/images/library.webp`, and the path has to be written out, because the build searches for it:
 
-The homepage recording is copied into `public/landing/` from `.github/assets/landing/`: an MP4, a WebM copy for browsers built without H.264, and a WebP still for each of desktop and phone width, in dark and light. They show the current product; they are not substituted into historical guides. The release builder temporarily installs the product homepage only for the public root, then restores the original page, component, and landing files before rendering its archive. The homepage keeps the version/source stamp below its product content and above the creator credit.
+```vue
+<Screenshot
+  src="/screenshots/library.webp"
+  alt="The Files page with its search field, the folder row and six file cards."
+/>
+```
 
-The recording shows one task in the real app: upload a file, open it, copy the link. Record it from a production build of the current source with a disposable account and demonstration files, never from an instance with real data. The desktop version is 1120×700 and drags a file onto the library; the phone version is 390×620 and uses the Upload page. Both are captured at twice that size. The four recordings must show the same task, start on the file library, and end by fading back to their first frame, because the still and the loop both depend on it. The recorder may draw the pointer, the touch mark, and the picture being dragged, since the browser cannot record those; everything else on screen has to be the app. Recording slower than real time is fine as long as playback is at normal speed and every number on screen agrees with it.
+Restart `dev` after adding one, because `prepare-assets.mjs` only makes its WebP copy at the start.
 
-A strip on top of the recording, inside the same panel, names the capture tools Flare has a setup for, each with its project's own mark, name and platform, then Ember for Android. The marks are in `.github/assets/landing/tools/` with `CREDITS.txt` and the license texts; they are not under Flare's license, and their terms differ (iTake's icon is non-commercial artwork by another artist, for example). The credits and license texts are published with the site and linked from the homepage, because those terms ask for credit wherever a mark is shown. Add a tool there only when Flare ships a setup for it, use the mark as its project publishes it, and record its author, source, license and any change.
+The site's only recordings are the homepage's, in `.github/assets/landing/`. The README has its own in `.github/assets/readme/`, so record both when the steps change. The tool logos in `landing/tools/` aren't under Flare's license. If you add or change one, update `CREDITS.txt` and the license texts beside it.
 
-On the page the recording is silent, loops, and plays only while it is on screen. **Pause** stops it, and it does not start on its own when the reader asks for reduced motion. Keep those behaviors, the still that shows without JavaScript, and the transcript in [Demos](./demos#upload-a-file-open-it-copy-the-link). The release overlay includes the recording component; archived homepages keep their original content.
+## Project credits and the author button
 
-This preview describes the checked-out source, including unreleased changes. The public site uses the separate release build below: the product homepage links to stable documentation, and readers must explicitly open the rolling preview for development prerelease instructions.
+Every page ends with the credit to FlintSH and its link to `https://fl1nt.dev`, the MIT license and xNefas's icon credit. All of it is required and comes from `docs/site/.vitepress/theme/components/ProjectCredit.vue`.
 
-### Build the release site
+The 88×31 button is loaded from `https://fl1nt.dev/images/mybutton.gif`. Don't copy, stretch, recolor or redraw it.
 
-From a checkout with the complete Git history and release tags:
+The version and commit on every page and in `build-info.json` come from the build. Never type them in.
+
+## Publish an application release
+
+The **Release** workflow starts when the commit that raises `version` in the root `package.json` lands on `main`, and nobody gets asked again. The rules for the changelog and the video are in [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md#releases).
+
+1. In the same commit, add a section at the top of `docs/site/changelog.md`:
+
+   ```md
+   ## 3.3.0
+
+   December 27, 2026 · [Updating from 3.2.2](https://flintsh.github.io/Flare/versions/v3.3.0/hosting/maintenance.html#upgrading-from-3-2-2-to-3-3-0) · [Video: Any second now](https://files.example.com/….mp4)
+
+   <!-- plays on GitHub: https://github.com/user-attachments/assets/… -->
+
+   > [!WARNING]
+   > What people have to do before they update, or the security hole this fixes.
+
+   - Finishing a 500 MB upload on local storage: 0.1 seconds (was 3.7).
+   ```
+
+   Links need their full address, with the version in it for handbook pages, because the changelog is online before the release's handbook. The notes on GitHub repeat a `[!WARNING]` or `[!IMPORTANT]` box, but not a `[!NOTE]`.
+
+2. If updating takes more than pulling the image, write the steps under [From your version](./hosting/maintenance#from-your-version) and link them as **Updating from**. Then shorten the steps of the release before to one row of the table there, with a link to its own handbook.
+
+3. Link the video in the date line and attach a copy to the pull request, because the notes only play GitHub's own attachments. Drop it into a comment or run `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer). An H.264 MP4 of up to 10 MB works. Put its address behind `plays on GitHub`.
+
+4. Print the notes. If the changelog isn't ready, this says why:
+
+   ```sh
+   node scripts/releases/notes.mjs 3.3.0
+   ```
+
+5. Run the [documentation checks](#preview-and-check), because the release doesn't wait for the build and `npm test`, and one broken link stops every later build of the site. Run `bun audit` and `npm audit --prefix docs/site` too, because no workflow does.
+
+Never create the `vX.Y.Z` tag yourself. If it exists, nothing is released and the run is green anyway.
+
+If a check fails by chance, re-run the failed jobs. If it needs a fix, push that to `main` and run `gh workflow run release.yml`.
+
+## Publish the site
+
+The **Documentation** workflow publishes the site after each release and rolling build, and when the handbook changes on `main`. Set **Settings → Pages** to **GitHub Actions** and the Actions variable `DOCS_PAGES_ENABLED` to `true`, otherwise the site is built but never published. `DOCS_BASE` is `/<repository>/` unless you set that variable too.
+
+If a run fails, the old site is still up. Fix the cause and run the workflow on `main` again.
+
+From the repository root, this builds and tests the site with all its releases. It uses your `gh` login:
 
 ```sh
 git fetch origin main 'refs/tags/v*:refs/tags/v*'
@@ -62,391 +127,4 @@ DOCS_BASE=/Flare/ npm run build:releases --prefix docs/site
 DOCS_BASE=/Flare/ npm run test:releases --prefix docs/site
 ```
 
-The release builder reads GitHub's published release metadata and resolves each stable release tag to its source commit. The latest stable release supplies the default guides, with the current project landing page at the public root. Every published stable release since 2.1.0, the first with the handbook, also has an archive at `/versions/TAG/` below `DOCS_BASE`, including its original homepage. A stable tag missing from the checkout, such as one published while a release commit's own run was already checked out, is fetched from `origin` by its exact tag name; if that fails, the build stops instead of skipping the release.
-
-The same build adds `/rolling/` from the immutable commit recorded in the published rolling release's `flare-commit-sha` marker. The application uses this marker for rolling update checks too. The mutable local `rolling` tag and the publishing checkout are not substitutes: a local tag can be stale, and `main` can be ahead of published Docker images. The fetch command retrieves version tags without attempting to overwrite an existing local `rolling` tag. The builder fetches the published rolling commit if it is missing locally. Drafts and other prereleases are excluded; rolling is separate from the stable archive list.
-
-The output is `docs/site/.vitepress/releases/`. `build:releases` validates the assembled site; `test:releases` serves that output and checks stable content, archive navigation, dated releases, and explicit rolling access in a browser. Install Chromium as described in [Browser checks](#browser-checks) before the first test run. Keep this generated output, intermediate checkouts, and downloaded release metadata out of Git.
-
-The builder works on several releases at once, one per CPU core, each in its own temporary directory, and prints a release's output together when that release finishes. Set `DOCS_BUILD_CONCURRENCY=1` to build them one at a time, for example on a machine short of memory, or `DOCS_BUILD_CONCURRENCY=2` to leave cores free. A failed release stops the build after the releases already in progress finish.
-
-The build needs GitHub API access. In CI, `GH_TOKEN` receives the read-only repository token. Locally, `GH_TOKEN` or `GITHUB_TOKEN` can supply authentication, or the builder uses your authenticated GitHub CLI. Public release metadata also works without authentication within GitHub's unauthenticated rate limit. Keep tokens in your environment; never place one in a command committed to this repository. If fetching metadata or a source commit fails, resolve the reported access or Git error and rebuild. Do not substitute `main` for a missing stable release or rolling commit, or reuse a partial output directory as a deployment.
-
-## What a complete update includes
-
-| If you change…             | Update and verify…                                                                                                               |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| A user workflow            | Steps, labels, expected result, privacy/limits, troubleshooting, and current screenshots                                         |
-| An admin control           | Who can change it, default, effect on existing users, related user-facing behavior, and recovery                                 |
-| Hosting or persistence     | Configuration reference, deployment commands, backup/restore, upgrade and migration steps                                        |
-| An API route               | Endpoint inventory, actual authentication, request and response schema, statuses, units, examples, OpenAPI where token-supported |
-| A webhook                  | Event schema, signature verification, retry behavior, operating limits, and working receiver example                             |
-| A capability or navigation | Features page, sidebar, cross-links, and examples that mention it                                                                |
-
-Trace claims to the source. A route existing under `/api/` does not mean a named token can call it. A “private” checkbox does not mean administrators cannot read the data. An account export is not a server backup. Explain these boundaries directly.
-
-A change that no user, administrator, operator, or integration can notice needs no handbook edit. The coverage check compares names and contracts with the source; it cannot establish that the prose is complete or true.
-
-## Screenshots and recordings
-
-Use a local instance and demonstration data; the [verify skill](https://github.com/FlintSH/Flare/blob/main/.agents/skills/verify/SKILL.md) starts one with a disposable database. Never photograph a real token, secret, private file, or customer account. Capture the real interface; do not reconstruct it in an image generator. Inspect the image before adding it, especially after feature removals or renamed controls.
-
-Use the globally registered component:
-
-```vue
-<Screenshot
-  src="/screenshots/handbook/upload-profiles.webp"
-  alt="Flare’s upload profile editor showing saved sharing defaults"
-  caption="Choose which options a profile overrides; leave others inherited."
-/>
-```
-
-`/screenshots/` maps to source images under `docs/images/`; `/evidence/` maps to `.github/assets/`. Use a literal source path so asset preparation can find it. PNG and JPG source paths automatically become generated WebP URLs. New source images should normally already be compact WebP files. Keep one canonical source and let the build prepare it. Both folders hold only files that the handbook, README, homepage or a script uses; attach pull request captures to the pull request instead of committing them.
-
-Recordings need a useful written transcript, manual playback, and `preload="none"`. Respect reduced-motion preferences. Do not add an unlabeled fake server or a demo that secretly calls a reader’s instance.
-
-## Project credits and the author button
-
-The handbook footer credits Flare’s creator, **FlintSH**, and links to [fl1nt.dev](https://fl1nt.dev). Keep this credit on the homepage and every guide, alongside the MIT license and xNefas’s icon credit.
-
-`ProjectCredit.vue` uses the official **88 × 31** button from `https://fl1nt.dev/images/mybutton.gif`. This follows the website’s **Hotlink my Button! → Copy Code** snippet. Keep its original dimensions, colors, and pixel art; do not stretch, recolor, or redraw it. The image is hotlinked, so no duplicate brand asset is added to the repository. The visible author name and website remain a working link if the image cannot load.
-
-## Browser checks
-
-From `docs/site/`:
-
-```sh
-npx playwright install chromium
-npm test
-```
-
-Tests start a fresh production preview on port 4175 and cover local search, screenshot keyboard dismissal, version/commit provenance, desktop/mobile overflow, failed asset requests, and automated WCAG checks in light and dark themes. Stop any previous preview on that port before running them. Reusing a preview after rebuilding can serve stale asset paths. Layout and WCAG checks visit every handbook page; font and palette checks verify the generated Flare defaults. Each page is opened once at 1440 px in the dark theme and once at 390 px in the light theme, and each of those passes is split into four tests that the workers run side by side. Locally the suite uses two workers; with `CI` set, as on GitHub's runners, it uses one per core. Linux machines may need Playwright's system dependencies; CI uses `npx playwright install --with-deps --only-shell chromium`: the tests run headless, which needs only Chromium's headless shell.
-
-The separate `npm run test:releases` suite verifies the assembled stable site, release archives, and rolling preview after `npm run build:releases`. Run both suites when changing version navigation or publishing. Source-preview tests cannot establish that deployment selected the correct stable and rolling revisions.
-
-When changing links or theme components, also test a subpath build:
-
-```sh
-DOCS_BASE=/flare/ npm run build
-DOCS_BASE=/flare/ npm test
-```
-
-`DOCS_BASE` must begin and end with `/`. Afterward rebuild without that variable if you want a root deployment. For Vue components, use `withBase()` for local links and assets. Regular Markdown links are handled by VitePress.
-
-## Dependency maintenance
-
-Keep Flare's `bun.lock` and the handbook's `docs/site/package-lock.json` separate. Flare uses Bun 1.5.0 (install with `bun install --frozen-lockfile`), while the handbook keeps its own Node.js 24 dependency tree (install with `npm ci --prefix docs/site`). Automated unit tests (Vitest with jsdom) also use Node.js 24 alongside Bun. Check both dependency trees with `bun audit` and `npm audit --prefix docs/site` before a release. A clean audit describes the advisories known at that time, not a guarantee against future findings.
-
-The application checks that CI runs are `bun --bun x tsc --noEmit`, `bun run test`, `bun run lint`, and `bun run format:check`. Docker Test runs `bun run build` to make the image. Vitest runs under Node.js. Tests of Bun's own behavior run on Bun: `__tests__/http/content-length.test.ts` checks `Bun.serve`, and `__tests__/security/password-hash-bun.test.ts` checks `Bun.password`. Both are skipped under Node.js, and the **Bun Runtime Tests** step runs them with `bun --bun x vitest run`. Add a file to that step when a change depends on how Bun itself behaves. Under Node.js the other tests hash passwords with `__tests__/fixtures/bun-password.ts` instead of `Bun.password`. `bun run lint` runs ESLint 9 directly with `eslint.config.mjs` over `app`, `client`, `components`, `hooks`, `lib`, and `server`. `scripts`, `types`, the test files, and the handbook are not linted by it. The pre-commit hook runs the same command after formatting the staged files with Prettier. It commits only what you staged: unstaged and untracked files stay out of the commit, so run `bun run format:check` before pushing if you edited files you didn't stage.
-
-CI doesn't run `bun run knip`, so run it yourself after removing a feature or a dependency. It reports files, exports and packages nothing uses. Its entry points in `knip.json` are the server, the client and every script under `scripts/` and `docker/`, so an application file that neither they nor a test loads is reported, and a package only a script loads, like `onnxruntime-node` for OCR and visual search, counts as used. A clean run still names a few things that are in use: `forgetVectors`, which the database suites call through a module object from a dynamic `import()`, the test fixtures that run in a process of their own or replace a module, `lint-staged`, which the pre-commit hook runs, and `dist/server/index.mjs`, which the build makes. Anything else it reports can go.
-
-The **Docker Test** workflow builds the image for `linux/amd64` and `linux/arm64`, starts it next to an empty PostgreSQL 16 database, and passes only when the image's own health check reports `healthy`. The container applies the migrations itself during that start, as it does for operators. It then checks that the app's user can write to `/app`, `/app/uploads`, and `/app/tmp`, because the image sets file owners as it copies them. The job lists the image's layers and sizes in its summary. If the container stops, its health check reports `unhealthy`, or it is still starting after 3 minutes, the job prints the health-check results and the container log and fails.
-
-The image holds only the parts Flare uses, so one can go missing without stopping the start. `scripts/docker/verify.mjs` then sets Flare up in the running container and asks for everything that takes such a part: thumbnails of each picture format, frames of H.264, HEVC, VP9, and AV1 videos, text in a picture, visual search, archives, a data export, mail, and a signed webhook. It also checks that Bun starts the server from its bytecode: when that doesn't fit, Bun parses the code instead and says nothing. It uses the small samples and toy models in `scripts/docker/verify/`, downloads nothing, and says what the image lacks when a check fails. It works on any container with an empty database:
-
-```sh
-node scripts/docker/verify.mjs http://localhost:3000 --exec 'docker exec -i --user nextjs flare-test'
-```
-
-The container needs that folder at `/verify` and the settings that `docker-test.yml` passes to `docker run`.
-
-The job then checks [what `docker stop` does](/hosting/docker#stop-or-replace-the-container). PID 1 in the container must be Flare's `bun` process running as `1001:1001`, since Docker signals only PID 1, and `docker stop -t 30` must end the container with status 0. `__tests__/server/entry.test.ts` checks that a slow request and a slow download still finish after that signal.
-
-The `overrides` in `package.json` are there for these reasons:
-
-- `glob`: no 10.x release, which `archiver` 7 asks for, is patched. Remove it when moving to `archiver` 8.
-- `effect` and `deepmerge-ts`: patched versions of packages Prisma 6 pins. After changing either, run `bun x prisma migrate deploy` against a disposable database.
-- `brace-expansion` and `semver`: patched releases of packages others pull in.
-
-`postcss-selector-parser` has no override. Tailwind CSS 3 needs 6.x, so keep `bun.lock` on 6.1.5 or later; `bun audit` still reports GHSA-rj75-hqrm-r3gf for it.
-
-Recheck these overrides against upstream releases before removing them, and run application tests, database migrations, production builds, and local browser checks after changes.
-
-Flare validates with Zod 4, which differs from Zod 3 in ways the type checker does not always catch. `.default()` returns its value without parsing it, so use `.prefault()` when an object default should fill its nested defaults. Defaults also apply inside optional fields, so build update schemas from fields without create defaults; otherwise `.partial()` resets every omitted field. API timestamps that accept offsets use `isoDateTimeWithOffset` from `lib/utils/iso-datetime.ts`, which keeps Zod 3's forms (`+0200` offsets and optional seconds) for existing clients. Messages without custom text use Zod 4's default wording.
-
-Flare runs on Bun 1.5 (`Bun.serve` + Hono in `server/index.ts`) with a Vite 8 and React 19 frontend (`client/`). `bun run build` runs `vite build` into `dist/client/` and then `scripts/build-server.ts`, which bundles the server with its npm packages into `dist/server/` (`Bun.build`): `index.mjs` is the server, `prepare.mjs` readies the database, `start.mjs` is what the image runs, and three more files run in processes of their own, for thumbnails, text recognition, and visual search. Only `sharp` and `onnxruntime-node`, which hold native code, still load from `node_modules`. `start.mjs` asks the database whether a migration is missing or has failed; only then it runs `prepare.mjs`, in a process of its own, before it loads the server. The build also replaces each script and style sheet in `dist/client/assets/` with a brotli and a gzip copy; for a client that accepts neither, the server unpacks the gzip one and keeps the result in memory. `bun run dev` runs `NODE_ENV=development bun --watch server/index.ts`, with Vite in front on the same port: Vite answers for its own modules and hot reload and proxies everything else to Flare. `Bun.serve` sends a `ReadableStream` body in chunks and drops a `Content-Length` header the handler set, so file routes send a local file as `Bun.file` (or a slice of it for a range), which keeps its length; read a body of up to 8 MiB from another store, or an archive entry, into memory within a per-process budget (`lib/files/sized-body.ts`); and leave a larger stream chunked. The budget counts a body until `server.requestIP(request)` returns `null`, which Bun does once it has sent the response or the client has gone. Hono answers `HEAD` from the `GET` response, and `lib/http/head.ts` declares the length `GET` sends. `__tests__/http/content-length.test.ts` checks the headers on the wire under Bun (the **Bun Runtime Tests** step in CI) and is skipped under Node; run it with `bun --bun x vitest run __tests__/http/content-length.test.ts`. Under Bun, Vitest loses zod's `z` export, so that test puts it back with `vi.mock('zod')`. The React Compiler (`babel-plugin-react-compiler`) is enabled in Vite, and `bun run lint` enforces the `eslint-plugin-react-hooks` 7 compiler rules, including `immutability`, `purity`, `static-components`, `refs`, `set-state-in-effect`, and `incompatible-library`: a component must not change its props or state in place, read the clock, a random value or a ref while rendering, declare another component inside itself, or set state straight from an effect. Where a rule is wrong for one line, disable it on that line with `// eslint-disable-next-line react-hooks/<rule> -- <reason>`.
-
-Every answer leaves through `compressResponse` (`lib/http/compression.ts`), called once in `server/app.ts`. It gzips HTML and JSON bodies from 1 KiB to 1 MiB in memory and declares their new `Content-Length`; a longer body, such as a large archive listing, goes out as it is. It leaves alone `HEAD`, answers with `Content-Disposition` (file bytes, exports, archive entries; `serveFile` gzips text files itself), ranges, answers that already have a `Content-Encoding`, and `Cache-Control: no-transform`. Any other HTML or JSON body is read whole first, so a route that streams HTML or JSON sends `no-transform` to stay a stream.
-
-The compiler skips a whole component it can't compile, without an error. It can't yet compile a `try` with a `finally`, or a `throw` inside a `try`, in a component or hook. Reset a busy flag after a `try`/`catch` instead, chain `.catch()` and `.finally()` on the promise, or move the request into a function outside the component.
-
-### Workflow actions
-
-Every `uses:` reference to an action in `.github/workflows/` names a full commit SHA, followed by a comment with the release it came from, such as `actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`. A tag like `@v4` can be moved to different code at any time, and the release workflow runs with registry and release credentials. Dependabot doesn't raise security alerts for actions pinned this way, so `.github/dependabot.yml` asks it for monthly `github-actions` updates, grouped into one pull request that bumps the SHA and its comment together. Review those like any dependency update: read the action's release notes, especially for a new major version, and check that the workflows still pass.
-
-To add or change an action by hand, resolve the release tag to its commit and pin that, keeping the version comment:
-
-```sh
-gh api repos/actions/checkout/git/ref/tags/v4.4.0 --jq '.object'
-```
-
-The result shows the target's `sha` and `type`. Pin a `commit` SHA directly. If `type` is `tag`, the tag is annotated: resolve once more with `gh api repos/<owner>/<repo>/git/tags/<sha> --jq '.object.sha'`.
-
-### Image size and CI
-
-**Docker Test** runs `node scripts/docker/size.mjs`, which lists the image's layers and fails when it is over the budget in that script. If a change is worth its size, raise the budget in the same pull request.
-
-On `main`, **Rolling Release** runs Code Quality and tests the images it built before it publishes them. It finishes one commit before it starts the next, and when several are waiting, only the newest runs.
-
-`docs.yml` lists the files the handbook and the release site are made from, and runs only when one of them changes. If a script under `docs/site` starts reading another file of the repository, add that file to the list. `check:coverage` reads the application's code, so it runs in Code Quality, on every pull request.
-
-## Database tests
-
-The suites that need real PostgreSQL are skipped without `FLARE_TEST_DATABASE_URL`; a skipped run is not database coverage. This command starts a disposable PostgreSQL server, gives every suite its own migrated database, runs the files you name (or all of them), and removes it all again:
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/permissions/database.test.ts __tests__/storage/avatar-database.test.ts
-```
-
-To use a PostgreSQL server of your own, give the variable a URL that ends in `/flare_test`, on `localhost` or `127.0.0.1` and without options. Each suite uses the database `flare_test_<suite>` beside it and refuses any other URL. The suites delete every account, role, setting, and event there, so keep those databases for tests. The suite names are in the **Test** step of `.github/workflows/code-quality.yml`, which creates all of them. For one suite:
-
-```sh
-export FLARE_TEST_DATABASE_URL='postgresql://flare_test@127.0.0.1:5432/flare_test'
-createdb -h 127.0.0.1 -U flare_test flare_test_roles
-DATABASE_URL="${FLARE_TEST_DATABASE_URL}_roles" bun x prisma migrate deploy
-bun x vitest run __tests__/permissions/database.test.ts
-```
-
-The role and avatar suites exercise role authority, recovery safeguards, bulk account cleanup, original storage targets, upload/deletion races, and durable avatar intents. They use real PostgreSQL and local files, with controlled S3 SDK responses; they do not substitute for testing a real S3-compatible provider.
-
-## Server entry checks
-
-`__tests__/server/entry.test.ts` starts Flare's real server entry under Bun, as production runs it, and checks the listen address, client addresses of direct and proxied clients, the relative sign-in redirect, the same-origin write check, the drain on `SIGTERM`, and the logging of stray errors. It needs a [test database](#database-tests). `__tests__/server/connections.test.ts` checks the [time limits](/hosting/reverse-proxy#time-limits) against a small Bun server in about 25 seconds and needs no database. Both start `bun`, so it must be on `PATH`.
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/server/entry.test.ts __tests__/server/connections.test.ts
-```
-
-The client-address checks connect from `127.0.0.2` to `127.0.0.4`, which Linux routes to loopback; where those addresses are missing, the checks are skipped.
-
-## Timeline database checks
-
-The timeline API regression suite runs on its own [test database](#database-tests):
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/files/timeline-database.test.ts
-```
-
-## Search indexing database checks
-
-The suite clears users and indexing activity, changes the time zone of its [test database](#database-tests) and claims pending files. It uses real PostgreSQL locks with simulated model responses.
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/search/visual-index-database.test.ts
-```
-
-The indexer runs with one connection. A separate client holds the settings lock in a transaction and checks that the file row remains available. Committing or rolling back releases the lock before the test waits for indexing to finish.
-
-## Database migration checks
-
-`lib/database/migrations/` applies `prisma/migrations` when a container starts, on Prisma's own history table and lock. Its unit tests need no database. `__tests__/database/migrations-runtime.test.ts` runs it beside the Prisma CLI on real PostgreSQL: every migration, failed and resolved migrations, and two starters at once. The PostgreSQL user must be allowed to create databases and roles: each case creates a database of its own beside the suite's [test database](#database-tests) and drops it at the end.
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/database/migration
-```
-
-A migration with several statements runs in one transaction. One that PostgreSQL allows only outside a transaction, such as `CREATE INDEX CONCURRENTLY`, has to be alone in its file. Flare refuses a file with `BEGIN` and `COMMIT`, which Prisma writes when a value is removed from an enum, so delete those two lines.
-
-An empty database gets all migrations in a single transaction, so a new install writes to disk a few times instead of about 110 times. If one of them can't run that way, Flare undoes the attempt and applies them one after the other, as it does for a database that already has some.
-
-## Direct PostgreSQL pool checks
-
-`__tests__/database/direct-pool.test.ts` checks how every `DATABASE_URL` option reaches the [direct pool](./hosting/configuration#database-connections) and needs no database. The pool itself runs only under Bun and outside test runs, so `__tests__/database/direct-pool-runtime.test.ts` starts one Bun process per case against its [test database](#database-tests). Each case adds its own account, file, and short link and removes them afterwards.
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/database/direct-pool
-```
-
-The runtime cases cover `sslmode=prefer` against a server without TLS, as in CI, options Prisma ignores, an option that keeps the pool off with one warning, Prisma answering after a query error and after a lost connection, a click that isn't counted twice when the connection breaks after saving it, and connections opening under load and closing when idle.
-
-## Archive checks
-
-The archive reader has its own suite, which needs no database or browser. It builds ZIP (including ZIP64, prepended data, CP437 and Unicode names, and problem entries), TAR, TAR.GZ, and GZIP fixtures and checks listings, ranged reads, CRC verification, checkpoint seeking, resume points in multi-member GZIP files, the 1 GiB decompression limit, truncation, the extraction assessment, unlock cookies, and the listing cache. Regression tests also cover hostile PAX headers against tar-stream's parsing, cancelling a stream during a long seek, yielding to timers during large listings, the encoded-listing cache, remembered failures, and the per-requester listing limit:
-
-```sh
-bun x vitest run __tests__/archives/reader.test.ts
-```
-
-The separate archive suite runs on its own [test database](#database-tests):
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/archives/database.test.ts
-```
-
-It tests atomic publication and rollback, source ownership, quota, upload profiles and stale revisions, storage provenance, and safe filenames against real PostgreSQL, an in-memory storage provider, and real temporary-file codec operations. Shared archive tests also check current visibility/password access, revalidation after reading an archive, separate listing and entry rate budgets, and shared reads joining one listing. The streamed-preview tests cover byte ranges, inline media detection, damaged members, the extraction explanation, `202` progress polling with a cursor, owner role, session, and source changes during progress polls, a progress poll answered while a role change holds its lock, and unlock cookies. These checks complement the codec and provider tests; they do not establish real S3 compatibility.
-
-The limits on a shared request's body and rate have a suite of their own, which needs no PostgreSQL:
-
-```sh
-bun x vitest run __tests__/archives/shared-body.test.ts
-```
-
-It checks the five-second body deadline, cancellation, the size and type limits, and the separate listing and entry budgets.
-
-## Authentication database checks
-
-Run the separate authentication suite on its [test database](#database-tests):
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/auth/security-database.test.ts
-```
-
-These tests cover atomic redemption for both code sets, stale-session fences, enrollment, encrypted secret handling, required-passkey transitions and fallback guards, and recovery for local and SSO-only accounts. They do not substitute for testing actual platform authenticators or a live identity provider.
-
-## Audit database regression checks
-
-The database cases use their own [test database](#database-tests); the core and API tests run without one.
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/audit
-```
-
-The PostgreSQL cases verify commit/rollback handling, transaction connection use, safe settings and role snapshots, bulk filename retention beyond 1,000 files, tag metadata, email-failure outcomes, and avoiding recursive logging. Retention cases cover the cutoff, a backlog of more than one batch, the `audit.retention.applied` summary, and two runs pruning at once.
-
-## Invite database regression checks
-
-The database cases use their own [test database](#database-tests); the policy and token unit tests run without one.
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/invites
-```
-
-The PostgreSQL cases use the real route handlers to cover closed-registration sign-up, role grants and their recheck when a link is used, member limits, the Everyone switch and its permissions, revocation, paused links, concurrent use of a single-use link, rollback of a failed registration, deletion of a creator's account, audit records without tokens, batched permission reads that match single-account reads, and the joined-account index.
-
-## MCP checks and captures
-
-The [MCP server reference](/api/mcp), the [agents guide](/guide/agents), the [administrator's page](/admin/agents), and the [scope reference](/api/authentication#scope-reference) state what tables in the code decide, and a test in the application suite keeps the two together:
-
-```sh
-bun x vitest run __tests__/mcp/handbook.test.ts
-```
-
-It reads those pages and compares them to:
-
-- `TOOL_CATALOG` in `lib/mcp/catalog.ts`: each tool's title, annotations, scopes, role permissions, and the arguments that need more.
-- `API_SCOPE_CATALOG` in `lib/integrations/bearer-routes.ts`: each scope's name and where it works.
-- `lib/mcp/clients.ts`: every client of **Connect an agent** has its own section in the guide, holding each snippet of its sign-in steps, rendered with `https://files.example.com/api/mcp`, and the presets.
-- `lib/oauth/urls.ts`: every field of the two sign-in metadata documents with the value Flare answers for `https://files.example.com`, and both forms of the `401` challenge.
-- `lib/oauth/constants.ts`: the lifetimes and limits of sign-in, in the reference's table and in the sentences of the guide that state them, and the prefixes of access tokens, refresh tokens, and client IDs.
-
-A failure prints each missing or wrong table row as the page should have it; paste the rows, then rewrite the surrounding prose to match the change. The test needs no database. It does not cover tool arguments, error messages, redirect URI rules, or interface labels, so read the tools, the modules under `lib/oauth`, and the components you changed against the pages yourself.
-
-The MCP database suite uses its own [test database](#database-tests):
-
-```sh
-node .agents/skills/verify/flare.mjs test __tests__/mcp/database.test.ts
-```
-
-Besides tokens, transfer URLs, and search, it runs agent sign-in against real PostgreSQL: registration, consent to a working connection, codes, refresh tokens, revocation, everything that ends an account's agents, pairs of operations that race, and cleanup. The other suites in `__tests__/mcp` and those in `__tests__/oauth` run without a database.
-
-The screenshots under `docs/images/agents/` and the recording `.github/assets/agents/connect-agent.webm` come from a production build on a disposable instance, signed in as a demonstration account. They use the dark scheme, a 1440×1000 window, 390×844 for the phone, dialogs and the sign-in cards photographed as elements, and the recording at 1440×1000. To refresh them:
-
-- **Sign real clients in.** The consent and permission screenshots use **Local demo**, a disposable OAuth client that registers a loopback callback, starts authorization with PKCE and exchanges the code after approval. Use **Read only** for the permission editor and disconnect afterward. The recording and other connected client examples use Claude Code and the Codex CLI. Each client adds the server at `http://localhost:PORT/api/mcp` with its own scratch configuration directory (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) and prints the address it wants opened, the capture browser opens that address as the demonstration account and chooses **Allow**, and the client's own listener receives the answer. Do not put a connection in a picture by registering a client under another product's name.
-- **Capture the server link first.** Open **Profile → Integrations → New connection → AI agent** for `connect-dialog.webp` and `connect-dialog-mobile.webp`. Verify that **Copy link** copies exactly the displayed MCP address. Choose **Manual setup** for the client screenshots.
-- **Give one instance a public HTTPS address.** **Manual setup** shows the steps for Claude and ChatGPT only when the instance's address is a public HTTPS one. Start the same build a second time with `NEXTAUTH_URL=https://files.example.com` behind a local TLS proxy, and let only the capture browser resolve that name to this computer (Chromium's `--host-resolver-rules`, with certificate errors ignored for the self-signed certificate). The Claude web setup and `profile-agents-card.webp` come from that instance. Both `connect-unavailable.webp` and `settings-mcp-server.webp` use a local address, because they show what a local address gets. No hosted client connected to either.
-- **Wait for Allow.** The consent screen turns **Allow** on half a second after the page is in front. Photograph it after that.
-- **Leave nothing that works.** Sign the clients out or disconnect them when the pictures are done, and never photograph a token that still works. The recording disconnects its agent on screen.
-- **Mind the limits.** An account may sign in 20 times in 15 minutes, and one address may register 10 clients an hour for each redirect host. Keep the session cookies between browser contexts, and let each client register once.
-- **Make the audit events first.** `audit-mcp.webp` shows the `mcp` category after two demonstration tokens worked on the files: reads, an upload, a move, tagging, a sharing change, and one deletion the read-only token was refused.
-- **Review each image** for stale labels, clipped text, and anything private, and every frame of the recording, then update the transcript in [Demos](/demos#connect-an-agent) if the recorded steps change. `settings-mcp-server.webp` is the whole card, with the note under the **Server URL** that only an address that is not a public HTTPS one shows.
-
-## Bundled fonts
-
-The application serves Inter from `app/fonts/Inter-latin.woff2` and `Inter-other.woff2`, which `app/globals.css` loads by relative address so the build copies them to `/assets/` under hashed names, and which every page's font preload names through the build manifest. `scripts/fonts/split-inter.py` makes both from `public/fonts/inter/Inter-VariableFont_opsz_wght.ttf`. After replacing that TTF, rebuild both files and copy the two `unicode-range` values the script prints into `app/globals.css`:
-
-```sh
-python3 -m venv /tmp/fonts && /tmp/fonts/bin/pip install fonttools brotli
-/tmp/fonts/bin/python scripts/fonts/split-inter.py
-```
-
-The split keeps every character, both variable axes and hinting. The Latin file also holds the arrows and key symbols of Flare's buttons, and of the layout features only the ones browsers apply by default plus tabular figures, so Flare's text is drawn as the TTF draws it; compare a screenshot of the sign-in page before and after to confirm. The TTF files stay in the repository: the handbook uses them, and custom CSS may load them by address.
-
-## Automatic coverage checks
-
-`npm run check:coverage` checks that the inventory lists every named-token route, verifies all named-token operations, scopes, and current role requirements against `openapi.json`, checks that every permission key is covered in the roles guide, and checks that supported environment variables appear in the configuration guide. It collects those variables from `process.env.NAME` and `FLARE_*` names in the `.ts`, `.tsx`, `.js`, `.mjs`, and `.sh` files under `lib/`, `app/`, `server/`, `client/`, and `scripts/`. It lists the email overrides with `lib/email/environment.ts`, the module the app uses to read them, so a new email setting needs its `FLARE_EMAIL_*` row in the configuration guide. The check loads that module, `lib/integrations/bearer-routes.ts`, and `lib/permissions/catalog.ts` without a bundler, so those three must import nothing but types.
-
-## Publish an application release
-
-A release is one video, the [changelog](./changelog), and the ways to deploy it. The changelog is the only place that describes a release in words. Its notes on GitHub are made from there and stay short: the video under its title, a link to the changelog, and one **Download & Deploy** section.
-
-1. **List the changes.** Add a section for the version at the top of `docs/site/changelog.md`, in the commit that raises the version in the root `package.json`:
-
-   ```md
-   ## 3.2.2
-
-   December 23, 2026 · [Updating from 3.2.1](https://flintsh.github.io/Flare/versions/v3.2.2/hosting/maintenance.html#upgrading-from-3-2-1-to-3-2-2) · [Video: What's in the box?](https://flare.example.com/….mp4)
-
-   <!-- plays on GitHub: https://github.com/user-attachments/assets/… -->
-
-   > [!WARNING]
-   > What people have to do before they update, or the security hole this fixes.
-
-   - Docker image to download: 91 MB on AMD64 (was 358 MB).
-   - A failed migration shows the statement that failed in the log.
-   ```
-
-   Write one line for each change that someone running or using Flare can notice, in one flat list. Say what is different now, and give the old value in brackets when both were measured. Leave out introductions, headings, pictures, praise, and work that changes nothing for them, such as refactoring. The box above the list is for things people can't afford to miss. Use `[!WARNING]` or `[!IMPORTANT]` when it concerns everyone who updates. It appears on GitHub as well, because nobody should have to find it in a video. Use `[!NOTE]` when it only concerns some, such as people who build their own image. That one stays in the changelog. Leave the box out when there is nothing to do.
-
-2. **Write the upgrade steps** in [Upgrade Flare](./hosting/maintenance#upgrade-flare) when updating takes more than pulling the image, and link them as **Updating from**. The notes on GitHub tell people to read them first.
-
-3. **Host the video** on a Flare instance and link it as **Video:** with its title, a few words that make people want to watch it. On GitHub, that title is the heading above the video. GitHub plays a video inside release notes only from its own attachments, so attach a copy to the pull request of the release with `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer) or by dropping it into a comment in the browser. Put the address it gets there behind `plays on GitHub`, under the date. That copy can be an H.264 MP4 file of up to 10 MB. Every release gets a video. Only an urgent fix goes out without one, and then both are left out.
-
-Links in a section need their full address, with the version in it for pages of the handbook. The changelog on the website comes from `main`, so it's there before the release's own handbook, and a correction shows up without another release.
-
-This prints the notes, or says what is missing:
-
-```sh
-node scripts/releases/notes.mjs 3.2.2
-```
-
-The **Release** workflow starts when a new version lands on `main`. It runs that check first and stops if the changelog isn't ready. Then it runs Code Quality, builds AMD64 and ARM64 images, and runs Docker Test on them. When everything has passed, it publishes those same images to Docker Hub and GHCR under the version and `latest`, creates the `vX.Y.Z` tag, and publishes the release with those notes. Before that, the images only have tags with the number of the workflow run, such as `3.2.2-51544659906-amd64`. Let the workflow create the tag: when it already exists, nothing is released. If a check fails by chance, re-run the failed jobs. If it needs a fix, push that to `main` and start the workflow with `gh workflow run release.yml`. It doesn't wait for the documentation checks, so run those before the version lands.
-
-This workflow always publishes a stable release. A prerelease requires a separate change to its channel and image handling before a prerelease version is pushed. The documentation workflow rebuilds the stable handbook and its dated archive after the successful release workflow; automatic page provenance continues to come from the selected Git tag.
-
-## Publish the site
-
-The [VitePress deployment guide](https://vitepress.dev/guide/deploy) describes the static hosting model. No database, authentication secret, server-side renderer, or app environment variables are needed for this site.
-
-### GitHub Pages
-
-The repository includes `.github/workflows/docs.yml`. When a pull request or a push changes the handbook or something it is made from, one job checks and browser-tests the current source, and another builds and tests the stable site, release archives, and rolling preview. Pull requests never upload a Pages artifact or deploy. Publishing is opt-in through the repository variable below.
-
-1. In repository **Settings → Pages**, choose **GitHub Actions** as the source.
-2. Add the repository Actions variable `DOCS_PAGES_ENABLED` with the value `true`.
-3. The workflow defaults to the repository subpath, such as `/Flare/`. If you use a custom domain at its root, set the Actions variable `DOCS_BASE` to `/` and configure that domain in Pages settings.
-4. Run the **Documentation** workflow on `main`, or push a docs change to `main`.
-
-The build job uploads only `docs/site/.vitepress/releases/` as the Pages artifact, and the deployment job reports the actual published URL. The product homepage comes from the publishing checkout; its documentation links open guides from GitHub's latest stable release, even when the workflow runs after a push containing unreleased application changes. `/rolling/` comes from the published rolling commit. The project homepage, navigation, and archive tooling can improve independently while application guidance remains tied to its release or rolling commit.
-
-Publishing runs after a successful **Release** or **Rolling Release** workflow from this repository's `main`, when a stable or rolling release is manually published or edited, on pushes to `main` that change the handbook, and on manual **Documentation** runs from `main`. The `workflow_run` trigger is necessary because tags and releases created with `GITHUB_TOKEN` do not trigger another push/release workflow. Failed release workflows, draft releases, and other prereleases do not publish docs. A push may build before rolling images are ready; the successful **Rolling Release** completion rebuilds the website with the newly published rolling commit. Publishing runs are serialized across trigger types so their builds and deployments cannot overtake one another. A failed build or browser check leaves the previous Pages deployment in place; fix the failure and rerun **Documentation** on `main`.
-
-Release events, completed release workflows, and manual publishing use the tooling checked out from `main`. The job that builds and tests the release site uploads it itself, and nothing is published until the source checks have passed too. No checkout reference or build artifact from a pull request or another workflow is used to publish. Git credentials are not persisted, and the workflow does not restore or save dependency caches. Only the separate deployment job receives Pages write permissions, after all checks pass.
-
-### Any other static host
-
-Use the repository as the build source, set the build root to the repository root, and configure:
-
-| Setting           | Value                                                          |
-| ----------------- | -------------------------------------------------------------- |
-| Node version      | `24`                                                           |
-| Install command   | `npm ci --prefix docs/site`                                    |
-| Build command     | `npm run build:releases --prefix docs/site`                    |
-| Publish directory | `docs/site/.vitepress/releases`                                |
-| Base path         | `DOCS_BASE=/` for a domain root; otherwise the mounted subpath |
-
-The repository root, complete Git history and tags, and GitHub release API access are required during the build. Screenshots and runnable examples come from the selected stable or rolling source directories. Keep `GH_TOKEN`, if needed, in the host's build environment; it must not be embedded in the site. Deploy only the output directory afterward. Ordinary `.html` URLs are intentional: deep links work on basic static hosts without a catch-all rewrite. Configure the host to serve `index.html` for directory URLs and `404.html` for missing pages.
-
-For an existing web server, build locally and copy the output into a dedicated static document root. Do not route documentation requests through the Flare application or expose the repository, `.env`, source maps containing private code, or build credentials.
-
-## Releases and older guides
-
-The [versions and changes page](./versions) lists dated archives for every published stable release since 2.1.0. Dates in the list come from the release's `published_at` metadata in UTC. They are separate from source commit dates and website build dates. A rebuild can update the website's presentation without changing the archived application documentation.
-
-The same page offers **Open rolling docs (unreleased)** as an explicit choice. Rolling pages show **Rolling preview · Unreleased**, an explanation that they describe a rolling build, and **Read stable docs** to return to the default handbook. Rolling is never selected automatically or remembered as the homepage default. Its update date uses the rolling release's `updated_at`, because `published_at` belongs to the first publication of the reused release. Its commit identifies the actual source; its build date identifies the website build. The rolling path is mutable and does not archive every development commit. Rolling pages request `noindex`; this limits search discovery and is not access control.
-
-Every page displays its Flare version and the source commit that supplied the documentation, with a link to that exact commit. Handbook pages show this stamp after their content and page links; the homepage shows it above the creator credit. A page from the rolling preview or an archived release also says so above its title, with a link to the stable docs. **Build details** opens the corresponding `build-info.json`, including the full hash and UTC build time. Release builds identify their tagged content and publishing source separately. Local previews with modified or untracked source show **Uncommitted changes**; they must not be presented as an exact clean-commit build. Source archives without Git metadata show that the commit is unavailable.
-
-The preview stamp is regenerated by `npm run assets`, which runs before `dev` and `build`; release builds generate provenance for each archived source. No release label, date, or hash needs to be maintained by hand. Keep release-sensitive notes in the relevant guide and tell users where to see their installed version. A version selector links to the matching archive; do not assume current stable instructions apply to an older installation.
-
-If a feature is renamed or removed, update navigation and incoming links in the same change. Keep a short redirect/link page when there are established external links. OpenAPI and example clients must change with the implementation; do not promise a versioning policy the server does not implement.
+Set `DOCS_BUILD_CONCURRENCY=1` if you run out of memory.

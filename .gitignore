@@ -42,10 +42,9 @@ npm-debug.log*
 CLAUDE.md
 AGENTS.md
 !/AGENTS.md
-# Handbook pages about agents; tools that match names without regard to case
-# would otherwise skip them.
+# The handbook page about agents; tools that match names without regard to case
+# would otherwise skip it.
 !/docs/site/guide/agents.md
-!/docs/site/admin/agents.md
 *.swp
 *.swo
 

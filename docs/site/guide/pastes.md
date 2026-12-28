@@ -1,105 +1,26 @@
 ---
-title: Text and code pastes
-description: Write or paste text and code in an editor that highlights it like the share page, then share it as a file with the same options as an upload.
+title: Pastes and short links
+description: Who can read a paste and what it's called, and what happens to a short link once you've given it out.
 ---
 
-# Text and code pastes
+# Pastes and short links
 
-**Paste** saves text straight into Flare as a file in your library, without creating it on your device first. Use it for code snippets, configuration examples, logs, notes and small text handoffs. The editor previews the syntax highlighting as you type.
+## Pastes
 
-<Screenshot src="/screenshots/workspace/paste.png" alt="Paste page with TypeScript code in the editor, colored, the name deploy typed with .ts shown after it, TypeScript Auto as the language, the options row and Create paste" caption="Paste, and Flare picks the language and the extension." />
+A paste is a text file in your library, with the same [access rules](./sharing#who-can-open-a-file) as any other file. It's public unless [your Default](./uploading#upload-settings-and-profiles) says otherwise. Flare warns you about common kinds of keys and lines like `PASSWORD=`, but a log can leak plenty that it doesn't recognize. A password is only for one paste, so set it again if the next one needs it too.
 
-## Create a paste
+Give a paste a name if you'll want it again, because search doesn't look at the text inside. Without one it's called `paste.txt`, `paste.py` and so on, unless it's Markdown or HTML with a title. An extension you type, like `.py`, sets the highlighting.
 
-1. Open **Paste**. On a computer, the editor is ready to type in.
-2. Paste or type your text. Flare [reads it](#flare-reads-what-you-paste): the language, a name, and anything worth a second look.
-3. Check the options row under the editor. It works as on [Upload](./uploading#choose-the-options): profile, **Public** or **Private** with an optional password, expiration, folder and tags, starting from your [Default](./upload-profiles#account-upload-defaults). The profile button reads **Default** until you pick a profile. An empty **Folder** or **Tags** button has a dashed outline, and the row wraps on a phone instead of scrolling sideways.
-4. Choose **Create paste**, or press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd> on a Mac) in the editor.
+You can't edit a paste later. Make a new one, send its link and delete the old one. A draft exists only in its tab, and closing or reloading the tab loses it. <kbd>Tab</kbd> indents, so press <kbd>Esc</kbd> first if you want to leave the editor with it.
 
-Creating the paste also copies its link. The button confirms **Copied** without a separate notification. The editor stays, read-only, showing exactly what you shared, with the link, **Copied**, **Manage** and **New paste** above it. **Manage** opens the paste's [sheet](./moving-around#a-sheet-for-every-file-and-link), where you can change who can open it and when it expires; hold <kbd>Ctrl</kbd> or <kbd>⌘</kbd> to open its share page instead. A role that can't view your files gets **Open**, the share page, in its place. If the browser didn't allow the copy, for example because you switched tabs while the paste was being created, the button reads **Copy link** instead; the paste was still created once. Choose **New paste** for another. Your options stay for the next paste, except the password, which clears.
+The share page shows text up to 1 MiB. Anything longer has to be copied or downloaded.
 
-<Screenshot src="/screenshots/workspace/paste-complete.png" alt="Trip notes in a plain text paste with Copied, Manage and New paste above the read-only editor" caption="The link is already on your clipboard, and the text stays as it was shared." />
+## Short links
 
-In the editor, <kbd>Tab</kbd> indents. To move on to the next control with the keyboard, press <kbd>Esc</kbd> and then <kbd>Tab</kbd>.
+Anyone can open a short link. It has no password and never expires, but the page behind it still has its own access rules.
 
-Text that is only spaces or empty lines can't be created. While the paste is being created, the editor and options are locked to avoid a duplicate.
+The ending, such as `launch` in `/u/launch`, can have up to 64 letters, numbers, `-` and `_`. If you leave it empty, you get six random characters. Case matters, so `/u/Launch` doesn't open `/u/launch`.
 
-### Your draft
+To send a link somewhere else, click its short address in the list and choose **Change**. Don't delete it for that, because anyone on your Flare can then take its ending. The ending itself can't be changed. The clicks and a QR code are there too.
 
-What you've written stays while you move around Flare: open **Files** and come back, and the text and name are still there. Reloading the page, closing the tab or signing out ends the draft, so while it has text the browser asks first, on whichever Flare page is open. If the draft gains text while a paste is being created, all of it stays, including the text just published. Drafts are kept in the tab's memory only, never in browser storage, because pastes often hold logs, keys and other private text.
-
-Choose **Open in Paste** on [Upload](./uploading#upload-from-your-browser) or any other [paste card](./moving-around#paste-anywhere). If you already have a draft, Flare adds the text after a blank line and tells you. If the text appears to contain a credential, the whole draft starts private. Review it before sharing.
-
-## Flare reads what you paste
-
-Everything here happens in your browser. Nothing about the text leaves the page until you create the paste.
-
-- **Its language.** Flare recognizes JSON, Markdown, HTML, XML, CSS and its variants, JavaScript, TypeScript, JSX and TSX, Python, Go, Rust, Java, C, C++, PHP, SQL, YAML, TOML, INI and `.env` files, shell scripts and diffs, and colors the text to match. The language button at the right of the bar above the editor names it with **Auto**. When Flare isn't sure, as with logs, stack traces and prose, it keeps **Plain text**. Choose a language from the menu to set it yourself. A recognized filename extension, including `.txt`, sets the language and hides **Detect automatically**. Remove the extension to get that option back. While you type, Flare waits for a pause before changing its mind, so the colors don't flicker.
-- **Its name.** With no name typed, the name field shows what the paste will be saved as: a Markdown paste starting with `# Release notes` becomes `release-notes.md`, an HTML page is named from its `<title>`, and anything else is `paste` with the language's extension, such as `paste.py`. Type your own name to replace it.
-- **A credential.** If the text looks like it holds a private key, an access token or key from a well-known service (GitHub, GitLab, Slack, Stripe, Google, AWS, OpenAI and others, or a Flare token), a password inside an address, or lines such as `DB_PASSWORD=…`, and the paste would be public without a password, a warning under the editor names what it found, with **Add a password** and **Make private**. A public paste with a password requires both the link and the password. A private paste is visible to you with `files.read` and to accounts with `content.read` (including Administrator). The warning never stops you creating the paste, and its absence doesn't mean the text is safe to share.
-<Screenshot src="/screenshots/workspace/paste-secret.png" alt="Paste detects a possible password in an INI file and offers Add a password and Make private below the editor" caption="A credential in a public paste is pointed out before you share it." />
-
-- **A single link.** A web address stays in your draft like any other text. To shorten it, paste it in [Links](./short-links).
-
-<Screenshot src="/screenshots/continuity/url-as-text.webp" alt="Paste editor containing a web address on the first line with Create paste available" caption="A web address stays in the editor as text." />
-
-- **A file.** If you paste a file or screenshot, **Paste accepts text** appears. Choose **Upload it** or **Upload them** to review the files on [Upload](./uploading). Uploads wait until you choose **Upload**. Your draft stays intact.
-
-Hand-offs between pages keep the text or file in the tab's memory, never in the address bar.
-
-## Choose a useful filename
-
-A recognized extension such as `.ts` or `.md` sets the language. Without one, `deploy` becomes `deploy.ts` when Flare detects TypeScript. A plain-text draft you name `notes` stays `notes`. Leave the name empty for the suggestion `paste.txt`, or choose **Plain text** while `notes` is in the field to get `notes.txt`.
-
-Choosing a language replaces a recognized extension and keeps the rest of the name. **Python** turns `notes.md` into `notes.py` and `report.final` into `report.final.py`.
-
-Flare saves a paste as `text/plain`. The share page uses the last extension to pick the highlighting, ignoring case.
-
-| Highlighting      | Extensions                                                                   |
-| ----------------- | ---------------------------------------------------------------------------- |
-| JavaScript, JSX   | `.js`, `.mjs`, `.cjs`, `.jsx`                                                |
-| TypeScript, TSX   | `.ts`, `.mts`, `.cts`, `.tsx`                                                |
-| Web               | `.html`, `.htm`, `.xhtml`, `.css`, `.scss`, `.sass`, `.less`, `.xml`, `.svg` |
-| Data and docs     | `.json`, `.yaml`, `.yml`, `.md`, `.markdown`, `.sql`                         |
-| Configuration     | `.toml`, `.ini`, `.env`, `.cfg`, `.properties`                               |
-| Shell and patches | `.sh`, `.bash`, `.zsh`, `.diff`, `.patch`                                    |
-| C and C++         | `.c`, `.h`, `.cpp`, `.cc`, `.cxx`, `.hpp`                                    |
-| Other languages   | `.py`, `.java`, `.rs`, `.php`, `.go`, `.wat`                                 |
-
-For example, `notes.MD` is Markdown and `report.final.py` is Python. Pastes saved with a `.csv` or `.tsv` extension get a [table preview](./sharing#what-recipients-can-preview) up to 1 MiB. Files ending in `.txt` or `.log` show plain text without coloring.
-
-Uploaded files with a code MIME type, such as `text/x-python` or `text/x-shellscript`, are highlighted by that type when it's one of the languages above. Code in other languages, such as Ruby or Kotlin, shows plain text. Files with another text type, such as `text/x-csharp`, are highlighted by their extension, like a paste. The extension also helps a recipient open the download in the right application.
-
-Markdown pastes wrap long lines to fit the screen, so they stay readable on a phone. Code, logs and other plain text keep their line breaks and scroll sideways, so columns stay aligned; the bottom edge fades while more lines follow.
-
-The share page is read-only. HTML and Markdown shown as text/code are not a hosted website or a collaborative editor. If you need to revise the content, create a new paste and distribute its new link; **Paste** does not edit an existing file.
-
-::: tip Review content before making it public
-Logs and configuration snippets can contain passwords, access tokens, email addresses, or internal URLs. The public setting permits anyone with the link to read them. Flare's [credential warning](#flare-reads-what-you-paste) catches common shapes only; choose your intended visibility before creating the paste.
-:::
-
-## Use profiles for repeatable sharing
-
-**Paste** uses the same [upload profiles](./upload-profiles) as other uploads. A profile can choose visibility, relative expiration and its action, folder, tags, randomized URL naming and share-page style. The options row starts from your Default; pick another profile from its first button, or change one option for this paste. The same **Profile** menu offers **Save as profile…** and **Save as default** to keep what the options show now; see [saving from the Upload page](./upload-profiles#save-from-the-upload-page).
-
-For example, create a **One-day snippets** profile with public visibility, a one-day expiration, and **Delete it**. Select it when sharing a temporary diagnostic snippet, or choose **Deleted after 1 day** on the expiration button for a single paste. After creation, change it in the paste's sheet, under **Expires**.
-
-## Manage pastes in your library
-
-Find a paste by its filename in **Files**. You can download it, add tags, move it to a folder, change visibility, update password protection or expiration, and delete it.
-
-Pastes count toward storage and are subject to upload restrictions. Library search matches filenames and saved OCR text; it does not provide full-text search across paste contents.
-
-A private paste stays accessible only to its owner with `files.read` and to accounts with `content.read` (including Administrator). A password does not turn a private paste into a link accessible to other users. See [sharing and privacy](./sharing).
-
-## If creation fails
-
-The error appears under the options and your text stays in the editor to try again. Check your connection, sign-in state, storage quota, and any instance restrictions. Your draft survives moving to another page in Flare but not a reload, so copy text you need to keep before reloading.
-
-If the request's outcome is unclear, check **Files** before submitting again. A request that reached the server but lost its response may already have created the paste.
-
-A password that breaks the rule turns the visibility button into **Check password**, and **Create paste** waits until you correct or remove it.
-
-## If Paste is missing
-
-Creating pastes requires both `pastes.create` and `files.upload`. Pastes are files owned by your account and follow its sharing, storage, size, and expiration policies. Your [roles](/admin/roles) can enable ordinary uploads without enabling paste creation.
+Clicks count requests and not people, so your own visits and chat previews are included.

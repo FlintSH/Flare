@@ -152,7 +152,7 @@
         "operationId": "uploadFile",
         "summary": "Upload one file",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Stream one multipart file. Select profile/folder in headers or query and naming in a profile or the account's default upload settings before sending bytes. All upload limits and quota apply; accounts with quotas.bypass or Administrator are exempt from the default quota but not file-size limits. No multipart idempotency key is implemented. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage.",
+        "description": "Requires the files:upload scope. Stream one multipart file. Select profile/folder in headers or query and naming in a profile or the account's default upload settings before sending bytes. All upload limits and quota apply; accounts with quotas.bypass or Administrator are exempt from the default quota but not file-size limits. No multipart idempotency key is implemented. After a 500 or a lost answer the file may be saved, even two minutes later, so wait and look for it with GET /api/files before sending it again. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -358,7 +358,7 @@
         "operationId": "completeChunkUploadCompatibility",
         "summary": "Complete a chunk upload (wrapped response)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Same finalization as the dedicated completion route but requires uploadId in JSON and wraps output in data. Completion retries return the same file while the file and session exist. Deleting the published file closes the session and retries return 404. If storage cannot list unjoined parts, completion returns 500 and leaves them in place. Retry with the same parts after a temporary error. If storage has joined them already, Flare retries publication. A final refusal such as exceeding quota after the join closes the session. Completing refreshes the inactivity timestamp. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Same finalization as the dedicated completion route but requires uploadId in JSON and wraps output in data. Completion retries return the same file while the file and session exist. Deleting the published file closes the session and retries return 404. If storage cannot list unjoined parts, completion returns 500 and leaves them in place. Retry with the same parts after a temporary error. If storage has joined them already, Flare retries publication. A final refusal after the join closes the session, such as exceeding quota, a type that contradicts the file's first bytes, or a role that may not use the folder, tags or expiration. An expiration that passed before completion returns 400 and keeps the session. Complete again with a new one. Completing refreshes the inactivity timestamp. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -451,7 +451,7 @@
         "operationId": "uploadChunkPart",
         "summary": "Upload raw part bytes through Flare",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 1 GiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 1 GiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Once storage has joined the parts, returns 409. Retry completion with the original parts. Also returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 1 GiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 1 GiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Sending a part number again replaces that part. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Once storage has joined the parts, returns 409. Retry completion with the original parts. Also returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -493,7 +493,7 @@
         "operationId": "completeChunkUpload",
         "summary": "Complete a chunk upload (unwrapped response)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Returns upload links directly without a data/success wrapper. Unique parts are sorted by PartNumber. Actual size must equal declared size. If a listed part has not arrived or the listed parts add up to another size, returns 400 and keeps the session: send the missing parts and complete again. If storage cannot list unjoined parts, completion returns 500 and leaves them in place. Retry with the same parts after a temporary error. If storage has joined them already, Flare retries publication. A final refusal such as exceeding quota after the join closes the session. Completing refreshes the inactivity timestamp. You can override permitted sharing options and clear the folder with folderId: null unless the token fixes upload settings. You cannot switch folders, profile or naming strategy. Repeated completion returns the existing file while metadata remains valid. Deleting the published file closes the session and retries return 404. Cancel an unfinished session with DELETE /api/files/chunks/{uploadId}. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Requires the files:upload scope. Returns upload links directly without a data/success wrapper. Unique parts are sorted by PartNumber. Actual size must equal declared size. If a listed part has not arrived or the listed parts add up to another size, returns 400 and keeps the session: send the missing parts and complete again. If storage cannot list unjoined parts, completion returns 500 and leaves them in place. Retry with the same parts after a temporary error. If storage has joined them already, Flare retries publication. A final refusal after the join closes the session, such as exceeding quota, a type that contradicts the file's first bytes, or a role that may not use the folder, tags or expiration. An expiration that passed before completion returns 400 and keeps the session. Complete again with a new one. Completing refreshes the inactivity timestamp. You can override permitted sharing options and clear the folder with folderId: null unless the token fixes upload settings. You cannot switch folders, profile or naming strategy. Repeated completion returns the existing file while metadata remains valid. Deleting the published file closes the session and retries return 404. Cancel an unfinished session with DELETE /api/files/chunks/{uploadId}. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -849,7 +849,7 @@
         "operationId": "getFileTimeline",
         "summary": "Count file timeline buckets across your account",
         "tags": ["Files"],
-        "description": "Database-aggregated counts only; no file metadata. Uses the same account-scoped filters as GET /api/files. Returns a fresh upload-time snapshot ceiling and nonempty calendar buckets, ordered newest or oldest. A non-date sort returns one undated bucket when there are matches. Empty results have no buckets. Fetch each visible window through GET /api/files with the same filters, snapshot, and date range intersected with the bucket. The snapshot does not freeze edits, deletions, or backdated inserts.",
+        "description": "Database-aggregated counts only; no file metadata. Uses the same account-scoped filters as GET /api/files. Returns a fresh upload-time snapshot ceiling and nonempty calendar buckets, ordered newest or oldest. A non-date sort returns one undated bucket when there are matches. Empty results have no buckets. Fetch each visible window through GET /api/files with the same filters, snapshot, and date range intersected with the bucket. page starts at 1 within that range. The snapshot does not freeze edits, deletions, or backdated inserts.",
         "x-flare-scope": "files:read",
         "x-flare-permissions": ["files.read"],
         "parameters": [
@@ -1045,7 +1045,7 @@
         }
       },
       "UploadTooLarge": {
-        "description": "File size, quota or part-size limit exceeded, or a JSON body over 1 MiB.",
+        "description": "File size, quota or part-size limit exceeded, or a JSON body over 1 MiB. Flare always sends error. A 413 without it comes from a proxy.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1319,9 +1319,21 @@
             "description": "The file ID other file routes use."
           },
           "url": { "type": "string", "format": "uri" },
-          "pageUrl": { "type": "string", "format": "uri" },
-          "rawUrl": { "type": "string", "format": "uri" },
-          "downloadUrl": { "type": "string", "format": "uri" },
+          "pageUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "The share page. Uses the vanity ID when the account has one."
+          },
+          "rawUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "The file itself."
+          },
+          "downloadUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "The file to save. Redirects to a signed address on S3."
+          },
           "copyText": { "type": "string", "format": "uri" },
           "name": { "type": "string" },
           "size": { "type": "integer", "minimum": 0, "description": "Bytes." },
@@ -1372,13 +1384,14 @@
       },
       "UploadShareStyle": {
         "type": "string",
-        "enum": ["minimal", "framed", "delivery"]
+        "enum": ["minimal", "framed", "delivery"],
+        "description": "The layout of the share page. Omission inherits the profile's, then the instance's default."
       },
       "UploadTagIds": {
         "type": "array",
         "items": { "type": "string", "minLength": 1, "maxLength": 100 },
         "maxItems": 20,
-        "description": "Owned tag IDs. Omission inherits selected profile tags."
+        "description": "Owned tag IDs, applied instead of the profile's. An empty array applies none. Omission inherits selected profile tags."
       },
       "UploadProfileId": {
         "type": ["string", "null"],
@@ -1416,7 +1429,7 @@
           "shareStyle": { "$ref": "#/components/schemas/UploadShareStyle" },
           "tagIds": {
             "type": "string",
-            "description": "JSON-encoded array of at most 20 owned tag IDs, for example [\"TAG_ID\"]."
+            "description": "JSON-encoded array of at most 20 owned tag IDs, for example [\"TAG_ID\"]. They replace the profile's tags."
           },
           "profileId": {
             "type": "string",
@@ -1437,11 +1450,11 @@
           "file": {
             "type": "string",
             "format": "binary",
-            "description": "One file. Let the HTTP client create the multipart boundary."
+            "description": "One file. Let the HTTP client create the multipart boundary. Use application/octet-stream if you do not know its type. A type that contradicts the file's first bytes returns 400."
           }
         },
         "required": ["file"],
-        "description": "One multipart file with optional string fields. Profile/folder/naming must be selected before streaming starts."
+        "description": "One multipart file with optional string fields. Profile/folder/naming must be selected before streaming starts. Unknown fields are ignored."
       },
       "ChunkInitRequest": {
         "type": "object",
@@ -1464,7 +1477,12 @@
             "maxLength": 255,
             "description": "Flare keeps the final path component and strips control characters. An empty result, . or .. returns 400."
           },
-          "mimeType": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "mimeType": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "Use application/octet-stream if you do not know the type. A type that contradicts the file's first bytes returns 400 at completion and closes the session."
+          },
           "size": {
             "type": "integer",
             "minimum": 1,
@@ -1475,7 +1493,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 1073741824,
-            "description": "Part size in bytes for resume and local storage placement. The file must fit in at most 10,000 parts of this size. For S3 parts sent through Flare, use at most the returned maxPartSize."
+            "description": "Part size in bytes for resume and local storage placement. Make every part except the last this size. The file must fit in at most 10,000 parts of this size. For S3 parts sent through Flare, use at most the returned maxPartSize. S3 needs at least 5 MiB for every part except the last. Flare accepts smaller ones, but completion then returns 500 every time."
           }
         },
         "required": ["filename", "mimeType", "size"],
@@ -1531,11 +1549,15 @@
               "storageProvider": { "type": "string", "enum": ["local", "s3"] },
               "maxPartSize": { "type": "integer" },
               "directMaxPartSize": { "type": "integer" },
-              "expiresAt": { "type": "string", "format": "date-time" },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Inactivity expiry timestamp for this chunk session, not the file's expiration."
+              },
               "completed": { "type": "boolean" },
               "parts": {
                 "type": "array",
-                "description": "Flare lists the parts from storage while the upload is open. After assembly or if listing fails, only recorded parts that Flare can match to the joined file appear; parts sent directly to S3 can be absent.",
+                "description": "Flare lists the parts from storage while the upload is open. If listing fails, all parts Flare recorded appear. After assembly, only recorded parts that Flare can match to the joined file appear. Parts sent directly to S3 can be absent in both cases.",
                 "items": {
                   "type": "object",
                   "properties": {
@@ -1719,7 +1741,7 @@
           "name": { "type": "string" },
           "urlPath": {
             "type": "string",
-            "description": "Relative URL path based on the account URL ID."
+            "description": "Relative URL path based on the account URL ID. Append it to the instance's address for the share page, or to /api/files there for the file. Percent-encode the name in it, because names from old versions can contain spaces or #."
           },
           "mimeType": { "type": "string" },
           "size": {

@@ -54,6 +54,15 @@ bun x prisma migrate dev
 bun run dev
 ```
 
+A few things that are easy to miss:
+
+- `bun run test` skips the tests that need a database and is green anyway. `node .agents/skills/verify/flare.mjs test [FILE]` runs those too.
+- Flare refuses `BEGIN` and `COMMIT` in a migration, so delete the ones Prisma writes when an enum loses a value. `CREATE INDEX CONCURRENTLY` needs a file of its own.
+- In Zod 4, the default of an object needs `.prefault()`, and `.partial()` resets every field you leave out that has a default.
+- The React Compiler silently skips a component with `try … finally`, or with a `throw` inside a `try`.
+- `overrides` in `package.json`: `glob` can go with `archiver` 8. `effect` and `deepmerge-ts` are patched versions of packages that Prisma 6 pins.
+- In a workflow, `uses:` names a full commit SHA, not a tag like `@v4`. A tag can be moved to other code, and the release workflow has the logins for Docker Hub and GitHub's registry.
+
 ## Making Commits
 
 No strict rules here on your commits, just make sure your commit messages describe what the change does in some capacity. The exact format isn't important to me. What matters is that anyone reading it can understand what was changed and why.

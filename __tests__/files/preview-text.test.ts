@@ -7,7 +7,7 @@ import {
 } from '@/components/file/viewer/preview-text'
 import { parseTable } from '@/components/file/viewer/viewers/parse-table'
 
-// The preview limit the handbook states (guide/sharing.md).
+// The preview limit the handbook states (guide/pastes.md).
 const MIB = 1024 * 1024
 const failed = (status?: number) => `Failed: ${status}`
 const TOO_LARGE = 'This file is too large to preview.'
