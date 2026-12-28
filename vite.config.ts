@@ -1,6 +1,6 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import { globSync } from 'node:fs'
+import { existsSync, globSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { type Plugin, defineConfig, normalizePath } from 'vite'
@@ -17,6 +17,41 @@ const memory =
   1024 ** 3
 // Leave space for Vite itself on small builders, even when CI skips tsc.
 const workers = Math.min(cores, 8, Math.floor((memory - 1.5) * 2))
+
+/**
+ * Start the package build with tsc. On larger builders Vite can transform
+ * modules during an incremental check. buildEnd runs before Vite empties
+ * dist/client, so a failed check still leaves the last build intact.
+ */
+function checkTypes(): Plugin | false {
+  if (
+    process.env.FLARE_PACKAGE_BUILD !== '1' ||
+    process.env.FLARE_SKIP_BUILD_TYPECHECK === '1'
+  )
+    return false
+
+  let checking: Promise<number>
+  async function finish(error?: Error) {
+    if ((await checking) !== 0 && !error)
+      throw new Error('Type checking failed')
+  }
+
+  return {
+    name: 'flare:check-types',
+    apply: 'build',
+    buildStart() {
+      const parallel =
+        cores > 1 &&
+        memory >= 8 &&
+        existsSync(path.join(rootDir, 'tsconfig.tsbuildinfo'))
+      checking = Bun.spawn(['bun', '--bun', 'x', 'tsc', '--noEmit'], {
+        stdio: ['inherit', 'inherit', 'inherit'],
+      }).exited
+      if (!parallel) return finish()
+    },
+    buildEnd: finish,
+  }
+}
 
 async function reactCompiler() {
   const plugin = await babel({
@@ -98,7 +133,7 @@ function checkClientChunks(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), reactCompiler(), checkClientChunks()],
+  plugins: [checkTypes(), react(), reactCompiler(), checkClientChunks()],
   resolve: {
     alias: {
       '@': rootDir,
