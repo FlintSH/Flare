@@ -13,6 +13,8 @@ PostgreSQL needs a volume, and so does Flare if you don't use S3. Mount Flare's 
 
 A volume holds 5 GB on the Hobby plan and 50 GB on Pro until you resize it. Once it's full, uploads fail without saying why.
 
+On Railway's trial, Flare stops after 30 days or $5 of usage. Another 30 days later, Railway [deletes your volumes](https://docs.railway.com/pricing/free-plan), unless you've upgraded.
+
 | In the Flare service | What it should be                                                                              |
 | -------------------- | ---------------------------------------------------------------------------------------------- |
 | `NEXTAUTH_URL`       | The address people open, such as `https://files.example.com`.                                  |

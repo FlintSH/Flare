@@ -62,7 +62,7 @@ If it fails with the right secret, a JSON parser got to the body first or your c
 | `408`, `429`, `5xx`, too late, too big or none | Waits 1, 5, 30 and 120 minutes between tries, then gives up |
 | Anything else, redirects included              | Gives up right away                                         |
 
-An event comes again if your response gets lost. Skip an `id` you've already handled.
+Events can arrive out of order. If your response gets lost, the event comes again. Skip an `id` you've already handled.
 
 If an event doesn't arrive, look at **Delivery history** first. It has the newest 50 deliveries from all your webhooks, and **Retry** for those that failed. `Could not deliver webhook.` can mean that the response was too slow or too big.
 
@@ -71,7 +71,7 @@ After a longer outage, an administrator can use **Retry failed** next to **Webho
 Some events never reach you:
 
 - Pausing a webhook cancels everything that's waiting, and uploads during the pause aren't sent later.
-- Once 1,000 events are waiting for a webhook, or 5,000 for your account, new ones are dropped. The history doesn't show them.
+- Once 1,000 events are waiting for a webhook, or 5,000 for your account, new ones are dropped. The history doesn't show them. If your program saves every `data.id`, compare those with [your file list](./files#list-your-files).
 - Deleting a file, changing its visibility, or adding or removing its password cancels an event that's still waiting.
 
 ## Replace the secret

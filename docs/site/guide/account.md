@@ -43,16 +43,17 @@ If Flare sends you straight to SSO, open `/auth/login?local=1` for the normal si
 
 Before you ask for help, try a passkey on every device you've used. If a browser is still signed in, export your files there soon. It's signed out 30 days after you signed in, or right away if your password is reset.
 
-An administrator can't remove a lost authenticator or a passkey requirement in Flare, not even by resetting your password. It takes [a command on the server](../admin/roles#get-back-in-through-the-database), which leaves your files alone.
+An administrator can't remove a lost authenticator or a passkey requirement in Flare, not even by resetting your password. It takes [a command on the server](../admin/roles#get-back-in-through-the-database), which leaves your files alone. If you're the only administrator and can't get in, the same command sets you a new password.
 
 ## A stolen device, or a sign-in you don't know
 
-1. Change your password under **Profile → Security**. This signs out every browser and disconnects the [AI agents](./agents) you signed in. **Sign out everywhere else** isn't enough: it leaves them connected.
-2. Sign in again. On the same page, remove the device's passkey and any you didn't add.
-3. Your new password doesn't stop screenshot tools, tokens or webhooks. Under **Profile → Integrations**, delete every one you didn't add, and delete or replace any that were on the stolen device.
-4. Choose **Replace token** under **Older setups** too. Every account has that [old upload token](./screenshot-tools), and anyone who was signed in could copy it.
-
-If you only use SSO, do this instead of step 1: secure your account at the provider, choose **Sign out everywhere else** and disconnect your agents under **Profile → Integrations**.
+1. Change your password under **Profile → Security**, or [reset it](#you-forgot-your-password-or-lost-your-codes) if you don't know it. That signs out every browser and disconnects the [AI agents](./agents) you signed in. If you don't have a password in Flare, choose **Sign out everywhere else** there and disconnect your agents under **Profile → Integrations**.
+2. Secure your email account, and your account at the SSO provider if you use one. Whoever is in there can get back into Flare with **Forgot your password?** or through SSO.
+3. Sign in again and choose **Sign out everywhere else**, in case somebody got back in that way. If the button isn't there, no other browser is signed in.
+4. On the same page, remove the device's passkey and any you didn't add. If signing in requires a passkey, also choose **Replace passkey recovery codes**.
+5. Your new password doesn't stop screenshot tools, tokens or webhooks. Under **Profile → Integrations**, delete everything you didn't add, and delete or replace what was on the stolen device.
+6. Choose **Replace token** under **Older setups** too. Every account has that [old upload token](./screenshot-tools), and anyone who was signed in could copy it.
+7. Go through your upload settings, invites, short links, public files and shared folders. What somebody changed there stays that way. If you're an administrator, they could also have made accounts, set other people's passwords or changed settings. Look yourself up in the [audit log](../admin/audit).
 
 ## Before you turn on two-factor or require a passkey
 

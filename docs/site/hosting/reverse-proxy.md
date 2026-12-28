@@ -74,7 +74,7 @@ FLARE_CLIENT_IP_HEADER: CF-Connecting-IP
 
 On Fly.io the header is `Fly-Client-IP`, and some CDNs use `True-Client-IP`.
 
-Deleting a file doesn't take it off the CDN, where public videos and thumbnails can stay for up to a year. Whenever a public file is deleted, expires, becomes private or gets a password, purge everything under `/api/files/` there.
+Deleting a file doesn't take it off the CDN, where public videos and thumbnails can stay for up to a year. Whenever a public file is deleted, expires, becomes private or gets a password, purge the CDN for Flare's whole hostname.
 
 Never add a rule that caches everything or overrides Flare's `Cache-Control` header, or the CDN may hand out private files.
 

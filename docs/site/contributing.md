@@ -96,7 +96,7 @@ To release a new version of Flare, raise `version` in the root `package.json`. T
 
    Links need their full address, with the version in it if they go to a handbook page. The notes on GitHub repeat every box except a `[!NOTE]`.
 
-2. If people have to do more than pull the image, write the steps under [What your version needs](./hosting/maintenance#from-your-version) and link them as **Updating from**. Then shorten the previous release's steps to one row of the table there, with a link to its handbook.
+2. Update [Rollback](./hosting/maintenance#rollback), which names the versions you can go back to. If people have to do more than pull the image, also write the steps under [What your version needs](./hosting/maintenance#from-your-version) and link them as **Updating from**. Then shorten the previous release's steps to one row of the table there, with a link to its handbook.
 
 3. Link the video in the date line. The notes on GitHub need a copy that was uploaded there: drop it into a comment on the pull request or run `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer). An H.264 MP4 of up to 10 MB works. Put the address of that copy behind `plays on GitHub`.
 

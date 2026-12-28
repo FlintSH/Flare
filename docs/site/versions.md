@@ -10,7 +10,7 @@ Since 3.0, **Documentation** at the top of **Settings** opens the handbook for y
 If **Settings → General** says **Rolling**, the docs can be newer than your Flare. Compare the commit there with the one at the end of a rolling docs page.
 
 ::: warning Old Docker examples install the newest Flare
-They use the image tag `latest`, which updates your Flare and its database. Without a backup, you may not be able to go back. Use the tag of the version you want, like `3.3.0`, and read its [upgrade notes](./hosting/maintenance#upgrade-flare) first.
+They use the image tag `latest`, which updates your Flare and its database. Without a backup, you may not be able to go back. Use the tag of the version you want, like `3.3.0`, and read the [upgrade notes](https://flintsh.github.io/Flare/hosting/maintenance.html#upgrade-flare) first.
 :::
 
 <VersionHistory />

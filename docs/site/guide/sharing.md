@@ -85,7 +85,7 @@ If you upload another file with the name of a deleted one, the old link opens th
 
 ## When a file expires
 
-Once the time you set under **Expires** is up, the link stops working. With **Then delete**, Flare also removes the file for good shortly after (there's no trash). With **Then make private**, it stays in your library.
+Once the time you set under **Expires** is up, the link stops working. With **Then delete**, Flare also removes the file for good shortly after (there's no trash), even if it's private by then. To stop that, set **Expires** to **Never** before the time is up. With **Then make private**, the file stays in your library.
 
 ## What counts as a view {#what-a-view-counts}
 

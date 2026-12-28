@@ -102,6 +102,8 @@ If Flare can't use one of these values, nobody can sign in, even with email off.
 
 ## Database connections
 
+What starts with `&` below goes at the end of `DATABASE_URL`. If yours has no `?` yet, write `?` instead of the first `&`. Otherwise it all becomes part of the database's name, and Flare starts with a new, empty database.
+
 A Flare container opens up to 7 connections, plus two for every physical CPU core. That's 15 on a machine with four cores. If PostgreSQL runs out (`sorry, too many clients already`), add `&connection_limit=5` to `DATABASE_URL`. Flare then opens at most 11, your limit plus 6. To get down to 7, also set `FLARE_PG_POOL_MAX=1`.
 
 Flare uses TLS if PostgreSQL offers it, but it doesn't check the certificate. To make it insist on both, add `&sslmode=require&sslaccept=strict` (and `&sslcert=/absolute/path/ca.pem` for a private CA). `sslmode=verify-full` looks like it should do that, but Flare treats it like the default.

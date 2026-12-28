@@ -21,7 +21,7 @@ There may also be a limit on everything you store together, shown in **Profile �
 
 A second `My Report.PDF` doesn't replace the first. Its link gets a random ending, like `my-report-3f9c2a71-b04.pdf`.
 
-Anyone with one of your links can [guess the links of your other public files](./sharing#who-can-open-a-file). To make that hard, choose **Random names** under **Profile → Uploads → Default → More**, and do the same in your other profiles. New links then have six random characters instead of the name.
+Anyone with one of your links can [guess the links of your other public files](./sharing#who-can-open-a-file). To make that hard, choose **Random names** under **Profile → Uploads → Default → More**, and do the same in your other profiles. New links then have six random characters instead of the name. Archives you make in Flare and files you unpack there still have their names in the link, unless you pick a profile with random names for them.
 
 A **Vanity URL** in **Profile → Account** puts a name you choose in place of the ID, but only in the links you get right after an upload. Links you copy later in **Files** still have the ID.
 
@@ -67,4 +67,4 @@ Check the visibility of every profile you make. A new one starts at **Public**, 
 
 **Use as default** copies a profile's settings into your Default. If you make that profile **Private** later on, your Default stays as it was, unless the profile is marked **Default** in the list.
 
-If you delete a folder you've set for a tool or token, its uploads go into the folder from its profile or your Default instead.
+If you delete the folder you've set for a tool or token, its next uploads go into the folder from its profile or your Default, even if that folder is shared.

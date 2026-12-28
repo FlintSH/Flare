@@ -63,11 +63,14 @@ Either [Flare isn't running](#flare-won-t-start), or your reverse proxy has the 
 
 ## Files or accounts are missing
 
-If you get the setup page again, don't fill it in. Flare is connected to a new, empty database. Compose creates one when you change `name:` in the Compose file or, without a `name:`, rename its folder.
+If you get the setup page again, don't fill it in. Flare is connected to a new, empty database:
 
-If `docker volume ls` still lists the old volumes, run `docker compose down`, change the name back and run `docker compose up -d`.
+- Compose creates one when you change `name:` in the Compose file or, without a `name:`, rename its folder. If `docker volume ls` still lists the old volumes, run `docker compose down`, change the name back and run `docker compose up -d`.
+- Flare creates one if the database in `DATABASE_URL` doesn't exist, for example because [a `?` is missing](./configuration#database-connections). Correct the address and run `docker compose up -d`.
 
-If only files are missing, check that the uploads volume is mounted at `/app/uploads`. Without it, files are gone as soon as an update replaces the container, and only [a backup](./maintenance#restore) brings them back.
+If only files are missing, look up what's mounted at `/app/uploads`. If that used to be another volume or folder, your older files are still in it. Copy the newer files from the current one into it, then mount it again.
+
+If nothing is mounted there, files are gone as soon as the container is replaced, and only [a backup](./maintenance#restore) brings them back. Mounting a folder replaces the container too, so first run `docker compose stop flare` and `docker compose cp flare:/app/uploads .`, and then mount that copy as `./uploads:/app/uploads`.
 
 Somebody may also have changed **Settings → Storage**. The older files are then [in the old storage](./storage#changing-backend-or-bucket), and S3 says `NoSuchKey`.
 
@@ -124,7 +127,7 @@ The files were restored or copied as another user. [Make user 1001 their owner](
 
 ## The CPU is always busy {#the-processor-cpu-is-always-busy}
 
-Flare [reads the text in every new image](../admin/#reading-text-in-images-and-visual-search), which can take a whole core. You can turn that off with **Read text in images** under **Settings → General**.
+Flare [reads the text in every new image](../admin/#reading-text-in-images-and-visual-search), which can take a whole core. You can turn that off with **Read text in images** under **Settings → General**. Images that are already waiting still get read, unless you also run `docker compose restart flare`.
 
 ## Link previews are wrong or old
 

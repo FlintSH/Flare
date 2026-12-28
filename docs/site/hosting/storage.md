@@ -135,9 +135,9 @@ Flare keeps running during the move, apart from one restart. The commands use th
 
    That sets everything to the newest file's storage. If the output isn't your new storage, upload another file and run the command again.
 
-7. Press **Scan storage** in **Settings → Maintenance**. It shouldn't find missing objects or files on another backend.
+7. Press **Scan storage** in **Settings → Maintenance**. It shouldn't find missing objects or files on another backend. With more than 50,000 files, it [can't look for missing ones](../admin/#when-a-scan-can-t-help), so rely on step 5.
 
-8. Wait a day, scan again and [delete the orphaned objects](../admin/#before-you-delete-anything) (mostly files that people deleted during the move). Then delete the old files from the disk. This command leaves finished exports and the search models there, so keep the volume mounted:
+8. Wait a day, scan again and [delete the orphaned objects](../admin/#before-you-delete-anything) (mostly files that people deleted during the move). That only works up to 50,000 files. Then delete the old files from the disk. This command leaves finished exports and the search models there, so keep the volume mounted:
 
    ```sh
    docker compose exec flare sh -c 'rm -rf /app/uploads/[!.]*'
@@ -145,9 +145,13 @@ Flare keeps running during the move, apart from one restart. The commands use th
 
    Last, delete the `[bucket]` block with your secret key from `rclone.conf`.
 
-To go back to the disk, do the same steps, but swap `/uploads` and `bucket:YOUR-BUCKET` in step 3 and leave out `:ro`. Uploads fail until you've run the `chown` from [Local storage](#local-storage), so do that after each copy. Don't run the `rm` in step 8: it would delete the files you've copied back.
+To go back to the disk, do the same steps, but swap `/uploads` and `bucket:YOUR-BUCKET` in step 3 and leave out `:ro`. Uploads fail until you've run the `chown` from [Local storage](#local-storage), so do that after each copy. Don't run the `rm` in step 8: it would delete the files you've copied back. Delete the old files in the bucket instead, or you keep paying for them. Leave `.exports` there: Flare deletes those itself.
 
-To move from one bucket to another, put both into `rclone.conf` and leave out the first `--volume` line. If you only change the region, endpoint or path style of your bucket, there's nothing to copy: do steps 4 and 6. In both cases, finished data exports can't be downloaded anymore. Until you've done step 6, new exports fail and profile pictures are missing. Files that people delete in the meantime stay in the bucket, and you have to [delete them there yourself](../admin/#blocked-deletions).
+To move from one bucket to another, put both into `rclone.conf` and leave out the first `--volume` line. Instead of running the `rm` in step 8, delete the files in the old bucket.
+
+If you only change the region, endpoint or path style of your bucket, there's nothing to copy: do steps 4 and 6.
+
+In the last two cases, finished data exports can't be downloaded anymore. Until you've done step 6, new exports fail and profile pictures are missing. Files that people delete in the meantime stay in the bucket you've switched to, and you have to [delete them there yourself](../admin/#blocked-deletions).
 
 ## Links and deleted files
 
@@ -161,6 +165,6 @@ You also pay for the parts of a large upload that an update has cut off. Wait a 
 
 A file can be up to 100 MB, even for administrators. You can change that with **Maximum upload size** in **Settings → Storage**. Your reverse proxy may [refuse large files earlier](./reverse-proxy#upload-size-and-time-limits).
 
-To stop one person from using up all the space, turn on **User quotas**. Everyone except administrators then gets 10 GB, or whatever you set. You can't set a different quota for one person, but a role with **Bypass storage quota** lifts it.
+To limit how much space each account can take, turn on **User quotas**. Everyone except administrators then gets 10 GB, or whatever you set. You can't set a different quota for one person, but a role with **Bypass storage quota** lifts it.
 
 A finished data export takes up about as much space as the account's files. Flare deletes it after 3 days, unless you change **Keep finished data exports for**.

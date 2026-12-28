@@ -13,7 +13,7 @@ A paste starts out public: [anyone with the link](./sharing#who-can-open-a-file)
 
 Set the options last. If you open another page of your Flare, your text stays but the options are reset, and a log you'd set to **Private** can end up public. The password is also reset after every paste. If you close or reload the tab, the text is gone too.
 
-You can't edit a paste once it's created. Give it a name if you'll want to find it in **Files** later: search doesn't look at the text inside.
+You can't edit a paste once it's created. Give it a name, because search doesn't look at the text inside. Without one, the link of a log ends in `paste.txt`. That's easy to guess, and if you delete the paste, its old link opens the next log you don't name.
 
 To leave the editor with the keyboard, press <kbd>Esc</kbd> and then <kbd>Tab</kbd>.
 

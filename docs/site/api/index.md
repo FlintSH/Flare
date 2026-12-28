@@ -22,7 +22,7 @@ Now you can [upload a file](./files#upload-a-file). Without **Share files** in y
 
 A token lasts 90 days unless you choose something else. After that, your script gets a `401` until you extend the token under **Connections**. You can also add scopes there.
 
-Never commit a token. If one gets out, delete it under **Connections** (a new password won't stop it).
+Never commit a token. If one gets out, delete it under **Connections** (a new password won't stop it). That doesn't undo what somebody did with it, so [check your files, short links and invites](../guide/agents#disconnect-an-agent) too.
 
 ## Refused with 401, 403 or 404
 
@@ -44,7 +44,7 @@ You'll see the agents' scopes in the form once you tick **Agent access**. If you
 | Scope            | In the app                   | Allows                                                                           | Doesn't allow                                                                                |
 | ---------------- | ---------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `files:upload`   | **Upload files**             | Upload files and pastes                                                          | List files, not even its own uploads                                                         |
-| `files:read`     | **Read files**               | List and search your files, including private ones and the text in images        | Open or download them                                                                        |
+| `files:read`     | **Read files**               | List and search your files, including private ones and the text in images        | Open private files or ones with a password                                                   |
 | `urls:read`      | **Read short links**         | List your short links                                                            | Create, change or delete them                                                                |
 | `urls:write`     | **Manage short links**       | Create, change and delete your short links                                       | List them                                                                                    |
 | `files:content`  | **Read file contents**       | Read and download your files, including private ones                             | Find them. That takes `files:read`                                                           |

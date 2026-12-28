@@ -51,7 +51,7 @@ The agent's uploads are public, unless you've changed your [default upload setti
 With any of the first three choices, an agent can make a link that works for 15 minutes and lets anyone download your whole account, including your email address. To prevent that, choose **Custom** and untick **Read short links**: the export doesn't work without it.
 :::
 
-Somebody can hide instructions for your agent in a file. Flare tells agents not to follow them, but that only lowers the risk. If your agent reads files from other people, don't let it delete or share anything.
+Somebody can hide instructions for your agent in a file. Flare tells agents not to follow them, but that only lowers the risk. If your agent reads files from other people, choose **Custom** and leave only **Read files** and **Read file contents** ticked. If it has to upload too, use a [token with private uploads](#use-a-token), without **Read short links** or anything that deletes or shares.
 
 With **Everything in my account**, the agent can also do things you may not think of:
 
@@ -96,7 +96,7 @@ Choose the agent under **Connections**, then **Disconnect** (or **Delete**, if i
 
 That doesn't undo what the agent did. If you aren't sure what that was, go through your upload settings, invites, short links, public files and shared folders. An administrator can see in the [audit log](../admin/audit) what it deleted.
 
-If somebody got into your account, a new password isn't enough: an agent with a token [goes on working](./account#what-a-change-signs-out-or-breaks) until you delete the token.
+If somebody got into your account, follow [these steps](./account#a-stolen-device-or-a-sign-in-you-don-t-know). A new password alone doesn't stop an agent with a token.
 
 The links an agent makes for uploads, downloads and exports work for up to 15 minutes without signing in. To stop one that got out, disconnect the agent or delete its token.
 

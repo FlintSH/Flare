@@ -9,13 +9,15 @@ When a disk dies, you can [get Flare back](#restore) with a dump of the database
 
 Run the commands on this page in the folder with `compose.yaml`. They use the names from [Deploy with Docker](./docker#_1-start-flare). If you have a different Compose file, put in its names:
 
-| In the commands           | From Flare's repository         | From Flare's README up to 2.0 |
-| ------------------------- | ------------------------------- | ----------------------------- |
-| services `flare` and `db` | `app` and `postgres`            | `flare` and `db`              |
-| database user `flare`     | `flare`                         | `flareuser`                   |
-| database `flare`          | `flare`                         | `flaredb`                     |
-| volume `flare_uploads`    | `FOLDER_uploads`                | the folder `./uploads`        |
-| `compose.yaml` and `.env` | `docker-compose.yml` and `.env` | only `docker-compose.yml`     |
+| In the commands           | From Flare's repository                       | From Flare's README up to 2.0 |
+| ------------------------- | --------------------------------------------- | ----------------------------- |
+| services `flare` and `db` | `app` and `postgres`                          | `flare` and `db`              |
+| database user `flare`     | `flare`                                       | `flareuser`                   |
+| database `flare`          | `flare`                                       | `flaredb`                     |
+| volume `flare_uploads`    | `FOLDER_uploads`                              | the folder `./uploads`        |
+| `compose.yaml` and `.env` | `docker-compose.yml`, since 3.0.1 also `.env` | only `docker-compose.yml`     |
+
+With [your own PostgreSQL](./docker#use-your-own-database-folder-or-user), run `pg_dump`, `pg_restore` and `psql` without `docker compose exec -T db`, and add its host with `-h`. Save the password in [`~/.pgpass`](https://www.postgresql.org/docs/current/libpq-pgpass.html), or the backup at night fails without telling you.
 
 ## Make a backup
 
@@ -48,7 +50,7 @@ To run the block every night, save it as `backup.sh` in the same folder and add 
 0 3 * * * cd /srv/flare && sh backup.sh
 ```
 
-Old dumps stay in `backups` until you delete them.
+Old dumps, and files people have deleted, stay in `backups` until you delete them.
 
 If this command prints nothing, the dump is complete:
 
@@ -84,8 +86,10 @@ Do what the row with your version says, and every row above it. If you use your 
 
 If you still use a `docker-compose.yml` or `.env` from before 3.0.1, look for two things in it:
 
-- `5432:5432` opens your database to the network, with a password that's public in Flare's repository. [Switch to the current file](https://flintsh.github.io/Flare/versions/v3.0.1/hosting/docker.html#upgrade-from-the-earlier-repository-compose-file). You keep your data. If the port could be reached from outside, somebody may have read or changed everything: go through **Users** and **Roles**, and replace your S3 key and SSO client secret.
-- `your-secret-key-here` or `securestuffhere` as `NEXTAUTH_SECRET` is public too. Up to 2.1, it gets anyone into any account. Replace it with the output of `openssl rand -hex 32`. Everyone has to sign in again, but nothing is lost.
+- `5432:5432` opens your database to the network, with a password that's public in Flare's repository. [Switch to the current file](https://flintsh.github.io/Flare/versions/v3.0.1/hosting/docker.html#upgrade-from-the-earlier-repository-compose-file). You keep your data.
+- `your-secret-key-here`, `your-secure-secret-key` or `securestuffhere` as `NEXTAUTH_SECRET` is public too. Up to 2.1, it gets anyone into any account. [Replace it](#encryption-keys) with the output of `openssl rand -hex 32`. Everyone has to sign in again.
+
+If strangers could get in through one of these, they may have read or changed everything. After the update, go through **Users**, **Roles** and **Settings**, replace your S3 key, SSO client secret and SMTP password, and have everyone [follow these steps](../guide/account#a-stolen-device-or-a-sign-in-you-don-t-know).
 
 | You have                                                                                                           | What to do                                                                                                                                                                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -121,7 +125,9 @@ In two cases you also need the dump from before the update, and you lose what pe
 - You want a version before 3.2.1, which can't read passwords that newer ones have saved.
 - The log said `Failed to run migrations`. Every older version stops at the same error.
 
-Write the old version in `.env` and run this:
+Write the old version in `.env` and run the block below.
+
+With your own PostgreSQL, don't run it: if Flare's user can't create databases, the block deletes `flare` and stops. Stop Flare, rename `flare` and create an empty one for Flare's user instead. Then run the `pg_restore` line under [Restore](#restore) with this dump and `docker compose up -d flare`.
 
 ```sh
 docker compose stop flare
@@ -157,11 +163,13 @@ docker run --rm \
 docker compose up -d flare
 ```
 
+If you [run Flare without root](./docker#use-your-own-database-folder-or-user), also [make user 1001 the owner](./storage#local-storage) of the files.
+
 If you've already started Flare on that server, first copy `NEXTAUTH_SECRET` from `backups/.env` (not `POSTGRES_PASSWORD`) and any `FLARE_EMAIL_ENCRYPTION_KEY` from `backups/compose.yaml`, or you might not get in. Then restore the dump with the block under [Rollback](#rollback), run the second block here and `docker compose restart flare`. Without the restart, uploads fail.
 
 An old dump undoes what people have changed since. Files they deleted are back, the ones they made private are public again, and if they'd removed an expiration date, the file may be deleted after all.
 
-Old passwords, tokens, passkeys and invites work again too, so if you've shut somebody out since, [do it again](../admin/roles#take-access-back). And anyone who has turned off their authenticator or the passkey requirement gets it back, which [can lock them out](../guide/account#you-forgot-your-password-or-lost-your-codes).
+Old passwords, sessions, tokens, passkeys and invites work again too, so if you've shut somebody out since, [do it again](../admin/roles#take-access-back). And anyone who has turned off their authenticator or the passkey requirement gets it back, which [can lock them out](../guide/account#you-forgot-your-password-or-lost-your-codes).
 
 ### Try a backup
 
@@ -170,6 +178,7 @@ On the same machine, copy `backups` into another folder (or another checkout) an
 - Write `name: flare-test`, or the commands change your real Flare.
 - Change the port to `127.0.0.1:3001:3000` and `NEXTAUTH_URL` to `http://localhost:3001`.
 - Set `FLARE_EMAIL_ENABLED: 'false'` under `environment:`, so that mail waiting in the dump isn't sent.
+- With your own PostgreSQL, create an empty database for the copy. Put its name in `DATABASE_URL` and after `-d` in the commands, or they change your real Flare.
 - If you mounted the uploads or the database by a full path, choose another folder. Otherwise the copy deletes your real files or damages your real database.
 
 Then run the first block from above. Before the second one, take the S3 key out of the copy and stop webhooks that are waiting:
@@ -213,7 +222,9 @@ You can repeat the command if it gets interrupted.
 
 ## Encryption keys
 
-`NEXTAUTH_SECRET` protects sign-ins and authenticators, and `FLARE_EMAIL_ENCRYPTION_KEY` protects the SMTP password and webhook secrets. If you've never set the second one, `NEXTAUTH_SECRET` does both jobs. A restored Flare needs the same keys, or it can't read any of this.
+`NEXTAUTH_SECRET` protects sign-ins and authenticators, and `FLARE_EMAIL_ENCRYPTION_KEY` protects the SMTP password and webhook secrets. If you've never set the second one, `NEXTAUTH_SECRET` does both jobs. A restored Flare can't read any of this without the keys from the time of the dump.
+
+Before you change one, save the old one outside `backups`, or the next backup overwrites it. Keep it until everyone is back in and you have no dumps from before the change.
 
 A new key only counts after `docker compose up -d flare` (a restart keeps the old one). `FLARE_EMAIL_ENCRYPTION_KEY` has to be [under `environment:`](./configuration) in `compose.yaml`, not only in `.env`.
 
@@ -221,9 +232,9 @@ If you change a `NEXTAUTH_SECRET` that does both jobs, follow both rows:
 
 | You change                                  | Before that                                                                                                       | After that                                                                                                                                  |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NEXTAUTH_SECRET`                           | Have everyone turn off their authenticator. Its codes won't work with the new key.                                | Everyone signs in again and sets up their authenticator. Keep the old key until they're all back in.                                        |
+| `NEXTAUTH_SECRET`                           | Have everyone turn off their authenticator. Its codes won't work with the new key.                                | Everyone signs in again and sets up their authenticator.                                                                                    |
 | `FLARE_EMAIL_ENCRYPTION_KEY`, or you add it | Turn off **Enable email** in **Settings → Email**, or [nobody can sign in](../admin/email#if-nobody-can-sign-in). | Enter the SMTP password again and turn email back on. Have everyone give their webhooks [a new secret](../api/webhooks#replace-the-secret). |
 
 If you've lost the old `NEXTAUTH_SECRET` and Flare sends email, [turn that off first](../admin/email#if-nobody-can-sign-in). People with an authenticator can then get in with a passkey or [a recovery code](../guide/account#you-lost-your-phone) and set it up again.
 
-If `NEXTAUTH_SECRET` has leaked, a new one isn't enough: API tokens and agents go on working, so have everyone delete theirs.
+If `NEXTAUTH_SECRET` leaked with a backup, or while you had 2.1 or older, a new one isn't enough: API tokens, agents and [old upload tokens](../guide/screenshot-tools) go on working. Go through **Users**, **Roles** and **Settings**, replace your S3 key, SSO client secret and SMTP password, and have everyone [follow these steps](../guide/account#a-stolen-device-or-a-sign-in-you-don-t-know). With your own PostgreSQL, also change its password.

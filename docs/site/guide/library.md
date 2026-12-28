@@ -35,7 +35,7 @@ Public files you add later are shared too. You get no warning when you drop file
 
 To stop sharing, choose **Share** and then **Disable link**. If you share the folder again, it gets a new link. The files in it have links of their own: anyone who saved one can still open that file until you [take it back](./sharing#take-a-link-back).
 
-To give somebody everything at once, select the files, choose **Create archive**, switch [the archive](#archives) to **Public** and send its link. Check your selection first: private files end up in the archive too.
+To give somebody everything at once, select the files (private ones end up in the archive too), choose **Create archive**, switch [the archive](#archives) to **Public**, give it a password and send its link. It's saved in the folder you have open. Without a password, everybody with that folder's link can open it too, and a name like `archive.zip` is easy to guess.
 
 ## Change or delete files
 
@@ -45,11 +45,11 @@ Click a file to change its name, access, expiry, folder or tags. Renaming it doe
 
 With **Select**, you can change up to 100 files at once. **Select visible files** only adds the ones on your screen, so scroll down and choose it again for more. You lose your selection if you change the search, a filter, the folder or the sort order.
 
-Be careful with **Access and expiration**. What you choose there applies to every selected file right away, and there's no undo. If you pick a time under **Expires**, all of them are deleted for good when it's up. To make them private instead, choose **Then make private** before you pick the time. If you've changed the wrong files, an administrator can look up their old access in the [audit log](../admin/audit), under **File update**.
+Be careful with **Access and expiration**. What you choose there applies to every selected file right away, and there's no undo. If you pick a time under **Expires**, all of them are deleted for good when it's up. To make them private instead, choose **Then make private** before you pick the time. If you've picked the wrong files, set **Expires** to **Never** before the time is up. An administrator can look up the files' old access in the [audit log](../admin/audit), under **File update**.
 
 When you delete files, Flare asks first, but there's no trash to get them back from.
 
-To tag more than 100 files, give the tag a [rule](#automatic-tags) and apply it to existing files. You can then delete them all [with the tag](#delete-a-folder-or-a-tag).
+To tag more than 100 files, give a new tag a [rule](#automatic-tags) and apply it to existing files. You can then delete them all [with the tag](#delete-a-folder-or-a-tag), but check them first: a rule for `log` also tags `catalog.pdf`.
 
 ## Delete a folder or a tag
 

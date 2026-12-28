@@ -47,7 +47,7 @@ You can't break anything with **Scan storage** under **Settings → Maintenance*
 | **Missing objects**  | Entries in the database without a stored file | The file's name, link and tags, even if the file turns up again |
 
 ::: warning After a restore, your newest uploads are listed as orphaned
-A [restored database](../hosting/maintenance#restore) doesn't know what people uploaded since the backup. Once those files are a day old, a scan lists them under **Orphaned objects**. Don't delete them until you've copied them out of the storage and uploaded them again. Flare warns you with **Possible database restore**, but the warning can be missing once somebody has uploaded something new.
+A [restored database](../hosting/maintenance#restore) doesn't know what people uploaded since the backup. Once those files are a day old, a scan lists them under **Orphaned objects**. Flare warns you there with **Possible database restore**, but the warning can be missing once somebody has uploaded something new. On S3, files from people who signed up after the backup are under [**Unrecognized S3 prefixes left untouched**](#when-a-scan-can-t-help) instead, without a warning. Don't delete any of them until you've copied them out of the storage and uploaded them again.
 :::
 
 If another Flare [shares your bucket](../hosting/storage#s3-r2-and-minio), you'll also find its profile pictures, favicon and data exports under **Orphaned objects**.
@@ -60,7 +60,7 @@ If you remove a file from the uploads folder or the bucket yourself, Flare goes 
 
 `Scan truncated. Bulk deletion and record removal are disabled.` means you've hit a limit you can't raise. A scan stops after 50,000 files or 25 seconds, and then Flare doesn't look for missing files at all.
 
-On S3, folders that don't belong to any account are listed as **Unrecognized S3 prefixes left untouched**. They may be from other programs or a deleted account, and you can only delete them in the bucket itself.
+On S3, folders that Flare can't assign to an account are listed as **Unrecognized S3 prefixes left untouched**. They can be from other programs or a deleted account, but also from somebody who got a new **URL ID** or signed up after the backup you've restored. Before you delete any, do [step 6 of a storage move](../hosting/storage#changing-backend-or-bucket), even if you've never made one, and scan again. Folders that Flare still uses are then off the list. Make sure nobody needs the rest. You can only delete them in the bucket itself.
 
 ## Blocked deletions
 

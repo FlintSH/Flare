@@ -64,13 +64,13 @@ Before you send `POST /api/files` a second time, find out what became of the fir
 
 Set your client's timeout to three minutes after the last byte. The response can take more than two while your account is busy with other uploads or an archive.
 
-| What happened                                                                          | What to do                                                                |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| The connection broke while you were sending                                            | Send it again. Nothing was saved.                                         |
-| You sent everything, then got no answer or any `5xx` except a `503` with `Retry-After` | Wait three minutes, then look for the file. Flare may still be saving it. |
-| `429`, or `503` with `Retry-After`                                                     | Send it again after `Retry-After` seconds.                                |
-| `413` with an `error` in JSON                                                          | The file is over the size limit or your quota.                            |
-| `413` without one                                                                      | A proxy allows less per request. Send the file in parts.                  |
+| What happened                                                                          | What to do                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The connection broke while you were sending                                            | Send it again. Nothing was saved.                                                                                                                                                                        |
+| You sent everything, then got no answer or any `5xx` except a `503` with `Retry-After` | Wait three minutes, then look for the file. Flare may still be saving it.                                                                                                                                |
+| `429`, or `503` with `Retry-After`                                                     | Send it again after `Retry-After` seconds.                                                                                                                                                               |
+| `413` with an `error` in JSON                                                          | The file is over the size limit or your quota.                                                                                                                                                           |
+| `413` without one                                                                      | A proxy allows less per request. Send the file in parts. If they get a `413` too, make them smaller (5 MiB at least) or [raise the proxy's limit](../hosting/reverse-proxy#upload-size-and-time-limits). |
 
 To look for the file, search for its name (with `files:read`). It's your upload if `name` is the same and `uploadedAt` is after you started.
 
@@ -196,4 +196,6 @@ You get a `404` for a private archive, and a `401` if you send your token. If th
 
 A large TAR, TAR.GZ or GZIP can take two minutes to list. With `"progress": true` you get a `202` until the list is ready. Ask again after `Retry-After` seconds. If `truncated` isn't `null` in the list, entries can be missing ([limits](../guide/library#archives)).
 
-If a download breaks off after 1,000 bytes, add `-H 'Range: bytes=1000-'` to get the rest (`curl -r` does nothing here). Check for a `206` before you append it. Flare only checks a ZIP entry for damage if you download it in one go. A damaged entry then gives you a `400`, or the download breaks off.
+If a download from a ZIP breaks off, start over: Flare only checks an entry for damage if you get it in one go. A damaged one gives you a `400` or breaks off every time.
+
+From the other formats, you can get just the rest. If you have 1,000 bytes, add `-H 'Range: bytes=1000-' -w '%{http_code}'` (`curl -r` does nothing here), save the rest to another file and append it if you see `206`.
