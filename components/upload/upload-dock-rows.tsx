@@ -4,16 +4,11 @@ import { AlertCircle, CheckCircle2, Folder } from 'lucide-react'
 
 import { openFileSheet } from '@/lib/client/file-sheet'
 import type { TrayFile } from '@/lib/uploads/tray'
-import { cn, formatBytes } from '@/lib/utils'
+import { formatBytes } from '@/lib/utils'
 
 import { progressLine, progressOf } from './tray-display'
 import { UploadFilename } from './upload-filename'
-import {
-  FileThumb,
-  ProgressRail,
-  RowActions,
-  type UploadRowProps,
-} from './upload-row'
+import { UploadRow, type UploadRowProps } from './upload-row'
 
 const DOCK_ROW_HEIGHT = 52
 const DOCK_VIEWPORT_HEIGHT = 268
@@ -77,36 +72,18 @@ export function UploadDockList({
             }}
             className="border-b border-border/40 last:border-b-0"
           >
-            <DockRow {...rowProps(file)} canViewFiles={canViewFiles} />
+            <UploadRow
+              {...rowProps(file)}
+              small
+              afterCopy={
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
+              }
+            >
+              <DockRowBody file={file} canViewFiles={canViewFiles} />
+            </UploadRow>
           </li>
         ))}
       </ul>
-    </div>
-  )
-}
-
-function DockRow({
-  canViewFiles,
-  ...props
-}: UploadRowProps & { canViewFiles: boolean }) {
-  const { file, liveFile, copied } = props
-  const { sending, paused, failed } = progressOf(file)
-  const showBar = sending || (paused && file.uploaded > 0)
-
-  return (
-    <div
-      className={cn(
-        'group relative flex h-[52px] items-center gap-2.5 px-3 py-1.5 transition-colors hover:bg-muted/30',
-        failed && 'bg-destructive/5',
-        copied && 'bg-primary/5'
-      )}
-    >
-      <FileThumb file={file} liveFile={liveFile} small />
-      <DockRowBody file={file} canViewFiles={canViewFiles} />
-      <RowActions {...props} small>
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" />
-      </RowActions>
-      {showBar && <ProgressRail percent={file.progress} paused={paused} />}
     </div>
   )
 }

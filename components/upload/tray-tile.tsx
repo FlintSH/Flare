@@ -32,11 +32,7 @@ import {
 
 import { openFileSheet } from '@/lib/client/file-sheet'
 import { allows } from '@/lib/permissions/actions'
-import {
-  LINK_FORMATS,
-  LINK_FORMAT_NAMES,
-  type LinkFormat,
-} from '@/lib/uploads/link-formats'
+import { LINK_FORMATS, LINK_FORMAT_NAMES } from '@/lib/uploads/link-formats'
 import type { TrayFile } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
@@ -104,21 +100,9 @@ export type TrayItemProps = UploadRowProps & {
  * One file on the Upload page, as a card like the library's: its picture,
  * then its name and link. While it is sent a bar runs along the picture.
  */
-export function TrayTile({
-  file,
-  liveFile,
-  format,
-  copied,
-  onCopy,
-  onPause,
-  onResume,
-  onCancel,
-  onRetry,
-  onRemove,
-  onDelete,
-  onMakePrivate,
-}: TrayItemProps) {
-  const failed = file.status === 'failed'
+export function TrayTile(props: TrayItemProps) {
+  const { file, liveFile, copied } = props
+  const { failed, sending, paused } = progressOf(file)
 
   return (
     <li
@@ -128,18 +112,14 @@ export function TrayTile({
         copied && 'ring-2 ring-primary/50'
       )}
     >
-      <TilePicture
-        file={file}
-        liveFile={liveFile}
-        format={format}
-        onCopy={onCopy}
-        onPause={onPause}
-        onResume={onResume}
-        onCancel={onCancel}
-        onRemove={onRemove}
-        onDelete={onDelete}
-        onMakePrivate={onMakePrivate}
-      />
+      <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-muted/60">
+        <TileMedia file={file} liveFile={liveFile} />
+        <TileTopControls {...props} />
+        <TileBottomBadges file={file} />
+        {(sending || (paused && file.uploaded > 0)) && (
+          <TileProgressBar file={file} paused={paused} />
+        )}
+      </div>
       <div className="flex min-h-[3.75rem] flex-1 flex-col border-t border-border/40 px-2.5 py-2 sm:px-3">
         <TileName file={file} />
         {file.folderPath && (
@@ -151,51 +131,9 @@ export function TrayTile({
             <span className="truncate">{file.folderPath}</span>
           </p>
         )}
-        <TileStatus
-          file={file}
-          format={format}
-          copied={copied}
-          onCopy={onCopy}
-          onRetry={onRetry}
-        />
+        <TileStatus {...props} />
       </div>
     </li>
-  )
-}
-
-function TilePicture({
-  file,
-  liveFile,
-  format,
-  onCopy,
-  onPause,
-  onResume,
-  onCancel,
-  onRemove,
-  onDelete,
-  onMakePrivate,
-}: Omit<TrayItemProps, 'copied' | 'onRetry'>) {
-  const { sending, paused } = progressOf(file)
-
-  return (
-    <div className="relative aspect-[4/3] shrink-0 overflow-hidden bg-muted/60">
-      <TileMedia file={file} liveFile={liveFile} />
-      <TileTopControls
-        file={file}
-        format={format}
-        onCopy={onCopy}
-        onPause={onPause}
-        onResume={onResume}
-        onCancel={onCancel}
-        onRemove={onRemove}
-        onDelete={onDelete}
-        onMakePrivate={onMakePrivate}
-      />
-      <TileBottomBadges file={file} />
-      {(sending || (paused && file.uploaded > 0)) && (
-        <TileProgressBar file={file} paused={paused} />
-      )}
-    </div>
   )
 }
 
@@ -237,17 +175,8 @@ function TileMedia({
   )
 }
 
-function TileTopControls({
-  file,
-  format,
-  onCopy,
-  onPause,
-  onResume,
-  onCancel,
-  onRemove,
-  onDelete,
-  onMakePrivate,
-}: Omit<TrayItemProps, 'liveFile' | 'copied' | 'onRetry'>) {
+function TileTopControls(props: TrayItemProps) {
+  const { file, onPause, onResume, onCancel, onRemove } = props
   const { status, name, result } = file
   const { sending, paused, finishing, going, failed } = progressOf(file)
   const canPause = (sending && !finishing) || status === 'waiting'
@@ -291,15 +220,7 @@ function TileTopControls({
           onClick={onRemove}
         />
       )}
-      {result && (
-        <TrayFileMenu
-          file={file}
-          format={format}
-          onCopy={onCopy}
-          onDelete={onDelete}
-          onMakePrivate={onMakePrivate}
-        />
-      )}
+      {result && <TrayFileMenu {...props} />}
     </div>
   )
 }
@@ -396,35 +317,41 @@ export function TileName({ file }: { file: TrayFile }) {
   )
 }
 
-function TileStatus({
-  file,
-  format,
-  copied,
-  onCopy,
-  onRetry,
-}: {
-  file: TrayFile
-  format: LinkFormat
-  copied: boolean
-  onCopy: (format: LinkFormat) => void
-  onRetry: () => void
-}) {
+function TileStatus({ file, format, copied, onCopy, onRetry }: TrayItemProps) {
   if (file.status === 'failed')
     return <TileFailure file={file} onRetry={onRetry} />
-  if (file.result)
+  if (!file.result) {
     return (
-      <TileLink
-        name={file.name}
-        link={file.result.link}
-        format={format}
-        copied={copied}
-        onCopy={onCopy}
-      />
+      <p className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">
+        {progressLine(file)}
+      </p>
     )
+  }
+  const { link } = file.result
   return (
-    <p className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">
-      {progressLine(file)}
-    </p>
+    <div className="mt-0.5 flex min-w-0 items-center gap-1">
+      <p
+        className="flex min-w-0 flex-1 text-xs text-muted-foreground"
+        title={link}
+      >
+        <EndFirst text={endingOf(link)} />
+      </p>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="-my-1 -mr-1 h-7 w-7 shrink-0"
+        aria-label={`Copy ${LINK_FORMAT_NAMES[format].toLowerCase()} for ${file.name}`}
+        title={copied ? 'Copied' : 'Copy'}
+        onClick={() => onCopy(format)}
+      >
+        {copied ? (
+          <Check className="h-4 w-4 text-success" />
+        ) : (
+          <Copy className="h-4 w-4" />
+        )}
+      </Button>
+    </div>
   )
 }
 
@@ -447,46 +374,6 @@ function TileFailure({
       {/* Not for a refusal of its type or size: sending it again
           would only be refused again. */}
       {!file.final && <RetryButton onClick={onRetry} />}
-    </div>
-  )
-}
-
-function TileLink({
-  name,
-  link,
-  format,
-  copied,
-  onCopy,
-}: {
-  name: string
-  link: string
-  format: LinkFormat
-  copied: boolean
-  onCopy: (format: LinkFormat) => void
-}) {
-  return (
-    <div className="mt-0.5 flex min-w-0 items-center gap-1">
-      <p
-        className="flex min-w-0 flex-1 text-xs text-muted-foreground"
-        title={link}
-      >
-        <EndFirst text={endingOf(link)} />
-      </p>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="-my-1 -mr-1 h-7 w-7 shrink-0"
-        aria-label={`Copy ${LINK_FORMAT_NAMES[format].toLowerCase()} for ${name}`}
-        title={copied ? 'Copied' : 'Copy'}
-        onClick={() => onCopy(format)}
-      >
-        {copied ? (
-          <Check className="h-4 w-4 text-success" />
-        ) : (
-          <Copy className="h-4 w-4" />
-        )}
-      </Button>
     </div>
   )
 }
@@ -516,14 +403,10 @@ export function TrayFileMenu({
   onDelete,
   onMakePrivate,
   compact = false,
-}: {
-  file: TrayFile
-  format: LinkFormat
-  onCopy: (format: LinkFormat) => void
-  onDelete?: () => void
-  onMakePrivate?: () => void
-  compact?: boolean
-}) {
+}: Pick<
+  TrayItemProps,
+  'file' | 'format' | 'onCopy' | 'onDelete' | 'onMakePrivate'
+> & { compact?: boolean }) {
   const link = file.result!.link
   return (
     <DropdownMenu modal={false}>

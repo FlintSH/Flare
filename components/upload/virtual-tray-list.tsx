@@ -4,7 +4,6 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { AlertCircle, Folder } from 'lucide-react'
 
 import type { TrayFile } from '@/lib/uploads/tray'
-import { cn } from '@/lib/utils'
 
 import { endingOf, progressLine, progressOf } from './tray-display'
 import {
@@ -14,7 +13,7 @@ import {
   TrayFileMenu,
   type TrayItemProps,
 } from './tray-tile'
-import { FileThumb, ProgressRail, RowActions } from './upload-row'
+import { UploadRow } from './upload-row'
 
 const ROW_HEIGHT = 60
 
@@ -98,20 +97,9 @@ export function VirtualTrayList({
 }
 
 function TrayRow(props: TrayItemProps) {
-  const { file, liveFile, format, copied, onCopy } = props
-  const { sending, paused, failed } = progressOf(file)
-  const showBar = sending || (paused && file.uploaded > 0)
-
+  const { file } = props
   return (
-    <div
-      className={cn(
-        'relative flex min-h-[60px] items-center gap-3 px-3 py-2 transition-colors',
-        failed && 'bg-destructive/5',
-        copied && 'bg-primary/5'
-      )}
-    >
-      <FileThumb file={file} liveFile={liveFile} />
-
+    <UploadRow {...props} afterCopy={<TrayFileMenu {...props} compact />}>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <div className="min-w-0 truncate">
@@ -123,20 +111,7 @@ function TrayRow(props: TrayItemProps) {
         </div>
         <RowStatusLine file={file} />
       </div>
-
-      <RowActions {...props}>
-        <TrayFileMenu
-          file={file}
-          format={format}
-          onCopy={onCopy}
-          onDelete={props.onDelete}
-          onMakePrivate={props.onMakePrivate}
-          compact
-        />
-      </RowActions>
-
-      {showBar && <ProgressRail percent={file.progress} paused={paused} />}
-    </div>
+    </UploadRow>
   )
 }
 
