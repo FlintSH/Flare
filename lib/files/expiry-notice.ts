@@ -18,13 +18,29 @@ export function recordedExpiry(uploadOptions: unknown): Date | null {
  * the worker is behind, or deleting the file failed. Such a file is private.
  */
 export function expiryPassed(uploadOptions: unknown): boolean {
+  const expiresAt = openExpiry(uploadOptions)
+  return expiresAt !== null && expiresAt.getTime() <= Date.now()
+}
+
+/** The recorded expiry, unless it was applied: its file may have been made public again. */
+function openExpiry(uploadOptions: unknown): Date | null {
   const expiresAt = recordedExpiry(uploadOptions)
+  if (!expiresAt) return null
+  const { lastAppliedExpiryEvent } = uploadOptions as {
+    lastAppliedExpiryEvent?: unknown
+  }
+  // 3.2.2 and earlier kept this from an earlier expiry when a new one was set.
+  return lastAppliedExpiryEvent && expiresAt.getTime() <= Date.now()
+    ? null
+    : expiresAt
+}
+
+/** Whole seconds until a file expires, 0 once it has; null without an expiry. */
+export function secondsToExpiry(uploadOptions: unknown): number | null {
+  const expiresAt = openExpiry(uploadOptions)
   return (
-    expiresAt !== null &&
-    expiresAt.getTime() <= Date.now() &&
-    // An applied expiry is over: its file may have been made public again.
-    !(uploadOptions as { lastAppliedExpiryEvent?: unknown })
-      .lastAppliedExpiryEvent
+    expiresAt &&
+    Math.max(0, Math.floor((expiresAt.getTime() - Date.now()) / 1000))
   )
 }
 

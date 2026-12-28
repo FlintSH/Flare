@@ -9,7 +9,13 @@ import { createLogger } from '@/lib/logger'
 import { EXPIRY_EFFECTS, allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
 import { getStorageProvider } from '@/lib/storage'
+import { queueStorageDeletion } from '@/lib/storage/deletion'
 import { isMissingObject } from '@/lib/storage/missing'
+import {
+  StorageTargetChangedError,
+  getStorageProviderForTarget,
+} from '@/lib/storage/target-provider'
+import { parseStorageTarget } from '@/lib/storage/targets'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'
 
 import { expiryPassed, recordedExpiry } from './expiry-notice'
@@ -38,6 +44,15 @@ export function isExpiryAction(value: unknown): value is ExpiryAction {
   return value === 'DELETE' || value === 'SET_PRIVATE'
 }
 
+// An offset can carry a four-digit year past 9999, which Prisma can't store.
+function assertStorable(instant: Date) {
+  if (instant.getUTCFullYear() > 9999)
+    throw new HttpError(
+      400,
+      'Invalid expiration date. Must be before the year 10000.'
+    )
+}
+
 /** The expiry a request asks for, or null without a time. */
 export function fileExpiry(
   expiresAt: string | Date | null | undefined,
@@ -47,6 +62,7 @@ export function fileExpiry(
   const instant = new Date(expiresAt)
   if (Number.isNaN(instant.getTime()) || !isExpiryAction(action))
     throw new Error('Invalid file expiration.')
+  assertStorable(instant)
   return { expiresAt: instant, action }
 }
 
@@ -168,6 +184,7 @@ export async function scheduleFileExpiration(
   const instant = new Date(expiresAt as string)
   if (instant <= new Date())
     throw new HttpError(400, 'Invalid expiration date. Must be in the future.')
+  assertStorable(instant)
   await prisma.$transaction(async (tx) => {
     await lockUserRow(tx, owner.id)
     const file = await ownedFile(tx, owner.id, fileId)
@@ -299,6 +316,27 @@ export async function getFilesExpirationInfo(
 }
 
 /**
+ * Where a file's bytes are: the storage it was saved in, which the settings may
+ * have left since. Only files from before that was recorded follow the settings.
+ * Null when the settings no longer reach it.
+ */
+async function storageOf(fileId: string) {
+  const file = await prisma.file.findUnique({
+    where: { id: fileId },
+    select: { storageTarget: true },
+  })
+  if (!file?.storageTarget) return getStorageProvider()
+  const target = parseStorageTarget(file.storageTarget)
+  if (!target) return null
+  try {
+    return await getStorageProviderForTarget(target)
+  } catch (error) {
+    if (error instanceof StorageTargetChangedError) return null
+    throw error
+  }
+}
+
+/**
  * Apply one job unless it was cancelled, replaced or already applied. Safe to
  * repeat: a retry, an expired claim or an older version can deliver it twice.
  */
@@ -310,7 +348,7 @@ export async function applyFileExpiration(
     throw new Error('Invalid file expiration.')
   // Lazy provider initialization reads config; resolve before consuming the
   // transaction connection so a cold worker also supports a one-connection pool.
-  const storage = action === 'DELETE' ? await getStorageProvider() : null
+  const storage = action === 'DELETE' ? await storageOf(fileId) : null
   await prisma.$transaction(
     async (tx) => {
       // Serializes deliveries with each other, quota changes and cancellation.
@@ -321,10 +359,21 @@ export async function applyFileExpiration(
       const options = jsonObject(file?.uploadOptions ?? null)
       if (file?.userId === userId && stillScheduled(options, current)) {
         if (action === 'DELETE') {
-          try {
-            await storage!.deleteFile(file.path)
-          } catch (error) {
-            if (!isMissingObject(error)) throw error
+          if (storage) {
+            try {
+              await storage.deleteFile(file.path)
+            } catch (error) {
+              if (!isMissingObject(error)) throw error
+            }
+          } else {
+            // As when its owner deletes it: the bytes wait in the deletion
+            // queue until the settings reach their storage again.
+            await queueStorageDeletion(
+              tx,
+              file.userId,
+              file.path,
+              parseStorageTarget(file.storageTarget)
+            )
           }
           await tx.file.delete({ where: { id: file.id } })
           await tx.user.update({
