@@ -14,9 +14,7 @@ import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 
-import type { IngestSettings } from '@/lib/uploads/ingest'
-import { type LinkFormat } from '@/lib/uploads/link-formats'
-import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
+import type { PauseState, TrayFile } from '@/lib/uploads/tray'
 import { cn, formatBytes } from '@/lib/utils'
 
 import { usePermissions } from '@/hooks/use-permissions'
@@ -32,53 +30,17 @@ import {
   filterTrayFiles,
   queueIsPaused,
 } from './batch-summary'
-import { BatchActions, BatchToolbar } from './batch-toolbar'
+import {
+  type BatchActionProps,
+  BatchActions,
+  BatchToolbar,
+} from './batch-toolbar'
 import { type TrayItemProps, TrayTile } from './tray-tile'
-import { textFileName, useTrayActions } from './use-upload-form'
+import { textFileName } from './use-upload-form'
 import { VirtualTrayList } from './virtual-tray-list'
 
 /** The library's card grid, a little denser. */
 const tileGrid = 'grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4'
-
-function buildTrayItemProps({
-  file,
-  tray,
-  format,
-  actions,
-  canDelete,
-  canShareOption,
-  onRequestDelete,
-}: {
-  file: TrayFile
-  tray: UploadTray
-  format: LinkFormat
-  actions: ReturnType<typeof useTrayActions>
-  canDelete: boolean
-  canShareOption: boolean
-  onRequestDelete: (file: TrayFile) => void
-}): TrayItemProps {
-  const canPrivate =
-    canShareOption &&
-    Boolean(file.result?.id) &&
-    file.outcome?.visibility === 'PUBLIC'
-  return {
-    file,
-    liveFile: tray.fileFor(file.key),
-    format,
-    copied: actions.copied.has(file.key),
-    onCopy: (as: LinkFormat) => void actions.copy([file], as),
-    onPause: () => tray.pause(file.key),
-    onResume: () => tray.resume(file.key),
-    onCancel: () => tray.cancel(file.key),
-    onRetry: () => tray.retry(file.key),
-    onRemove: () => tray.remove(file.key),
-    onDelete:
-      canDelete && file.result?.id ? () => onRequestDelete(file) : undefined,
-    onMakePrivate: canPrivate
-      ? () => void actions.makePrivate([file])
-      : undefined,
-  }
-}
 
 function platformHints() {
   return {
@@ -90,35 +52,19 @@ function platformHints() {
 }
 
 export function BatchSection({
-  summary,
-  tray,
-  pause,
   speed,
-  settings,
-  format,
-  onFormat,
-  canShareOption,
-  actions,
-  onReleaseHeld,
   onRequestDelete,
-}: {
-  summary: BatchSummary
-  tray: UploadTray
-  pause: PauseState
+  ...controls
+}: BatchActionProps & {
   speed: number | null
-  settings: IngestSettings
-  format: LinkFormat
-  onFormat: (next: LinkFormat) => void
-  canShareOption: boolean
-  actions: ReturnType<typeof useTrayActions>
-  onReleaseHeld: () => void
   onRequestDelete: (file: TrayFile) => void
 }) {
+  const { summary, tray, pause, format, actions, canShareOption } = controls
   const { can } = usePermissions()
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [viewMode, setViewMode] = useState<ViewMode>('auto')
   const canDelete = can('files.delete')
-  const { copyKey, canShare } = platformHints()
+  const hints = platformHints()
   const viewState = deriveBatchViewState(summary, pause, statusFilter, viewMode)
   const visibleFiles = filterTrayFiles(
     summary.newest,
@@ -126,16 +72,29 @@ export function BatchSection({
     viewState.pinActiveFirst
   )
 
-  const rowProps = (file: TrayFile): TrayItemProps =>
-    buildTrayItemProps({
+  const rowProps = (file: TrayFile): TrayItemProps => {
+    const canPrivate =
+      canShareOption &&
+      Boolean(file.result?.id) &&
+      file.outcome?.visibility === 'PUBLIC'
+    return {
       file,
-      tray,
+      liveFile: tray.fileFor(file.key),
       format,
-      actions,
-      canDelete,
-      canShareOption,
-      onRequestDelete,
-    })
+      copied: actions.copied.has(file.key),
+      onCopy: (as) => void actions.copy([file], as),
+      onPause: () => tray.pause(file.key),
+      onResume: () => tray.resume(file.key),
+      onCancel: () => tray.cancel(file.key),
+      onRetry: () => tray.retry(file.key),
+      onRemove: () => tray.remove(file.key),
+      onDelete:
+        canDelete && file.result?.id ? () => onRequestDelete(file) : undefined,
+      onMakePrivate: canPrivate
+        ? () => void actions.makePrivate([file])
+        : undefined,
+    }
+  }
   const tile = (file: TrayFile) => (
     <TrayTile key={file.key} {...rowProps(file)} />
   )
@@ -144,21 +103,7 @@ export function BatchSection({
     <section aria-labelledby="upload-batch-heading" className="space-y-3">
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <BatchHeading summary={summary} pause={pause} speed={speed} />
-        <BatchActions
-          summary={summary}
-          tray={tray}
-          pause={pause}
-          settings={settings}
-          format={format}
-          onFormat={onFormat}
-          copyKey={copyKey}
-          canShare={canShare}
-          canMakePrivate={canShareOption}
-          onReleaseHeld={onReleaseHeld}
-          onCopy={() => void actions.copy(summary.done)}
-          onShare={() => void actions.share(summary.done)}
-          onMakePrivate={() => void actions.makePrivate(summary.publicDone)}
-        />
+        <BatchActions {...controls} {...hints} />
       </div>
 
       {viewState.showBatchProgress && (
@@ -179,12 +124,8 @@ export function BatchSection({
 
       {(viewState.showFilterStrip || viewState.showViewSwitch) && (
         <BatchToolbar
-          summary={summary}
-          showFilterStrip={viewState.showFilterStrip}
-          showViewSwitch={viewState.showViewSwitch}
-          filter={viewState.activeFilter}
+          state={viewState}
           onFilter={setStatusFilter}
-          view={viewState.effectiveView}
           onView={setViewMode}
         />
       )}
@@ -200,6 +141,14 @@ export function BatchSection({
   )
 }
 
+type ChooseProps = {
+  dragging: boolean
+  scanning: { found: number } | null
+  onCancelScan: () => void
+  onChooseFiles: () => void
+  onChooseFolder: () => void
+}
+
 /** Nothing listed yet: where to drop or choose files and folders, and the tips. */
 export function EmptyDropZone({
   dragging,
@@ -209,13 +158,8 @@ export function EmptyDropZone({
   onChooseFiles,
   onChooseFolder,
   tips,
-}: {
-  dragging: boolean
+}: ChooseProps & {
   maxSize: number | null
-  scanning: { found: number } | null
-  onCancelScan: () => void
-  onChooseFiles: () => void
-  onChooseFolder: () => void
   tips: ReactNode
 }) {
   return (
@@ -283,13 +227,7 @@ export function ChooseMore({
   onCancelScan,
   onChooseFiles,
   onChooseFolder,
-}: {
-  dragging: boolean
-  scanning: { found: number } | null
-  onCancelScan: () => void
-  onChooseFiles: () => void
-  onChooseFolder: () => void
-}) {
+}: ChooseProps) {
   if (scanning) {
     return (
       <div className="flex min-h-14 items-center justify-between gap-2 px-3 text-sm sm:px-4">

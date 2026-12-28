@@ -232,33 +232,13 @@ export function copyLabelFor(done: number, newest: number) {
   return done === 1 ? 'Copy link' : `Copy ${linksLabel(done)}`
 }
 
-function livePriority(status: TrayFile['status']): number {
-  switch (status) {
-    case 'sending':
-      return 0
-    case 'paused':
-      return 1
-    case 'failed':
-      return 2
-    case 'waiting':
-      return 3
-    case 'held':
-      return 4
-    case 'done':
-      return 5
-  }
-}
-
-export function resolveStatusFilter(
-  filter: StatusFilter,
-  summary: BatchSummary
-): StatusFilter {
-  if (filter === 'active' && summary.sendingCount + summary.waiting === 0)
-    return 'all'
-  if (filter === 'paused' && summary.pausedCount === 0) return 'all'
-  if (filter === 'failed' && summary.failedCount === 0) return 'all'
-  if (filter === 'done' && summary.done.length === 0) return 'all'
-  return filter
+const livePriority: Record<TrayFile['status'], number> = {
+  sending: 0,
+  paused: 1,
+  failed: 2,
+  waiting: 3,
+  held: 4,
+  done: 5,
 }
 
 export function filterTrayFiles(
@@ -266,19 +246,16 @@ export function filterTrayFiles(
   filter: StatusFilter,
   pinActiveFirst: boolean
 ): readonly TrayFile[] {
-  const filtered =
-    filter === 'all'
-      ? rows
-      : rows.filter((file) => {
-          if (filter === 'active')
-            return file.status === 'sending' || file.status === 'waiting'
-          if (filter === 'paused') return file.status === 'paused'
-          if (filter === 'failed') return file.status === 'failed'
-          return file.status === 'done'
-        })
-  if (!pinActiveFirst || filter !== 'all') return filtered
-  return [...filtered].sort(
-    (a, b) => livePriority(a.status) - livePriority(b.status)
+  if (filter !== 'all') {
+    return rows.filter(({ status }) =>
+      filter === 'active'
+        ? status === 'sending' || status === 'waiting'
+        : status === filter
+    )
+  }
+  if (!pinActiveFirst) return rows
+  return [...rows].sort(
+    (a, b) => livePriority[a.status] - livePriority[b.status]
   )
 }
 
@@ -301,18 +278,18 @@ export function deriveBatchViewState(
     (summary.going || summary.pausedCount > 0 || summary.failedCount > 0)
   // A filter that returns every item just repeats All. A hidden filter
   // must not conceal files when a retry changes the mix of states.
-  const count = summary.newest.length
+  const counts = {
+    all: summary.newest.length,
+    active: summary.sendingCount + summary.waiting,
+    paused: summary.pausedCount,
+    failed: summary.failedCount,
+    done: summary.done.length,
+  }
   const showFilterStrip =
-    (count > 12 || summary.failedCount > 0 || summary.pausedCount > 0) &&
-    [
-      summary.sendingCount + summary.waiting,
-      summary.failedCount,
-      summary.pausedCount,
-      summary.done.length,
-    ].some((total) => total > 0 && total < count)
-  const activeFilter = showFilterStrip
-    ? resolveStatusFilter(statusFilter, summary)
-    : 'all'
+    (counts.all > 12 || counts.failed > 0 || counts.paused > 0) &&
+    Object.values(counts).some((total) => total > 0 && total < counts.all)
+  const activeFilter =
+    showFilterStrip && counts[statusFilter] > 0 ? statusFilter : 'all'
   const showViewSwitch = summary.newest.length > 4
   const showBatchProgress =
     (summary.going || isPaused) &&
@@ -320,6 +297,7 @@ export function deriveBatchViewState(
     summary.newest.length > 1
 
   return {
+    counts,
     effectiveView,
     activeFilter,
     pinActiveFirst,
