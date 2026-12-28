@@ -6,8 +6,6 @@ import {
   DEFAULT_TOOL_SWITCHES,
   switchesFor,
 } from '@/components/profile/tools/tool-switches'
-import { ConfirmDialog } from '@/components/shared/confirm-dialog'
-import { Button } from '@/components/ui/button'
 
 import { saveBlobAsFile } from '@/lib/client/save-file'
 import { ADMIN_SCOPES } from '@/lib/integrations/bearer-routes'
@@ -29,6 +27,7 @@ import {
   tokenChanges,
   tokenTool,
 } from './connection-model'
+import { EditActions, SubmitActions } from './dialog-actions'
 import { DialogStep } from './dialog-step'
 import { ScopePicker } from './scope-picker'
 import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
@@ -41,22 +40,21 @@ const DOWNLOAD_FAILED = 'Couldn’t make a new file. Try again.'
 const DELETE_FAILED = 'Couldn’t delete the connection. Try again.'
 const NO_SCOPES = 'Choose at least one allowed action.'
 
+type EditConnectionProps = {
+  token: Token
+  env: ConnectionsEnv
+  onDeleted: () => void
+}
+
 /**
  * One connection, opened from its row: change what it is called, what it may
  * do, what its uploads get and when it expires, without changing its token.
  * From here it can also get a new token (a tool: a new file) or be deleted.
  */
 export function EditConnectionDialog({
-  token,
-  env,
-  onDeleted,
   children,
-}: {
-  token: Token
-  env: ConnectionsEnv
-  onDeleted: () => void
-  children: ReactNode
-}) {
+  ...props
+}: EditConnectionProps & { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <SecretDialog
@@ -66,33 +64,20 @@ export function EditConnectionDialog({
       // As wide as New connection, which holds the same fields.
       className="sm:max-w-xl"
       // Only a tool's form opens with a line under its title.
-      described={token.tool !== null}
+      described={props.token.tool !== null}
     >
       {/* Every opening starts from what the connection holds now. */}
-      {(dialog) => (
-        <EditConnection
-          token={token}
-          env={env}
-          dialog={dialog}
-          onDeleted={onDeleted}
-        />
-      )}
+      {(dialog) => <EditConnection {...props} dialog={dialog} />}
     </SecretDialog>
   )
 }
 
 /** The dialog's steps: the form, the question before a new token, the token. */
 function EditConnection({
-  token,
-  env,
-  dialog,
   onDeleted,
-}: {
-  token: Token
-  env: ConnectionsEnv
-  dialog: DialogState
-  onDeleted: () => void
-}) {
+  ...props
+}: EditConnectionProps & { dialog: DialogState }) {
+  const { token, dialog } = props
   const [form, setForm] = useState<ConnectionForm>(() => ({
     name: token.name,
     scopes: token.scopes,
@@ -125,28 +110,17 @@ function EditConnection({
       </SecretStep>
     )
 
+  const step = { ...props, error, onError: setError }
   if (view === 'renew')
     return (
-      <RenewStep
-        token={token}
-        env={env}
-        dialog={dialog}
-        error={error}
-        onError={setError}
-        onBack={() => show('form')}
-        onSecret={setSecret}
-      />
+      <RenewStep {...step} onBack={() => show('form')} onSecret={setSecret} />
     )
 
   return (
     <EditForm
-      token={token}
-      env={env}
-      dialog={dialog}
+      {...step}
       form={form}
       changes={changes}
-      error={error}
-      onError={setError}
       onChange={(next) => {
         setForm((current) => ({ ...current, ...next }))
         setError('')
@@ -155,6 +129,14 @@ function EditConnection({
       onDeleted={onDeleted}
     />
   )
+}
+
+type EditStepProps = {
+  token: Token
+  env: ConnectionsEnv
+  dialog: DialogState
+  error: string
+  onError: (error: string) => void
 }
 
 /**
@@ -169,12 +151,7 @@ function RenewStep({
   onError,
   onBack,
   onSecret,
-}: {
-  token: Token
-  env: ConnectionsEnv
-  dialog: DialogState
-  error: string
-  onError: (error: string) => void
+}: EditStepProps & {
   onBack: () => void
   onSecret: (secret: string) => void
 }) {
@@ -226,19 +203,9 @@ function RenewStep({
       onSubmit={renew}
       error={error}
       footer={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={onBack}
-          >
-            Back
-          </Button>
-          <Button type="submit" disabled={busy}>
-            {renewLabel(tool, busy, switches)}
-          </Button>
-        </>
+        <SubmitActions dialog={dialog} onBack={onBack}>
+          {renewLabel(tool, busy, switches)}
+        </SubmitActions>
       }
     >
       {tool && (
@@ -274,15 +241,10 @@ function EditForm({
   onChange,
   onRenew,
   onDeleted,
-}: {
-  token: Token
-  env: ConnectionsEnv
-  dialog: DialogState
+}: EditStepProps & {
   form: ConnectionForm
   /** What saving would send; null while nothing changed. */
   changes: Record<string, unknown> | null
-  error: string
-  onError: (error: string) => void
   onChange: (next: Partial<ConnectionForm>) => void
   onRenew: () => void
   onDeleted: () => void
@@ -326,55 +288,21 @@ function EditForm({
       error={error}
       footerClassName="sm:justify-between"
       footer={
-        <>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmDialog
-              trigger={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
-                  disabled={busy}
-                >
-                  Delete
-                </Button>
-              }
-              confirmLabel="Delete"
-              destructive
-              title={`Delete ${token.name}?`}
-              description={
-                forTool
-                  ? `${toolName(tool)} stops uploading with the file you downloaded.`
-                  : 'Anything that uses its token stops working.'
-              }
-              onConfirm={() => void remove()}
-            />
-            {/* A tool this version does not know has no file to make again. */}
-            {(tool || !forTool) && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={onRenew}
-              >
-                {tool ? 'Download again' : 'Replace token'}
-              </Button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={dialog.close}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !changes}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </>
+        <EditActions
+          dialog={dialog}
+          canSave={!!changes}
+          name={token.name}
+          removalDescription={
+            forTool
+              ? `${toolName(tool)} stops uploading with the file you downloaded.`
+              : 'Anything that uses its token stops working.'
+          }
+          onDelete={() => void remove()}
+          renewLabel={
+            tool ? 'Download again' : forTool ? null : 'Replace token'
+          }
+          onRenew={onRenew}
+        />
       }
     >
       <NameField

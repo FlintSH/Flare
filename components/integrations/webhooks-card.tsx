@@ -2,7 +2,6 @@ import { type FormEvent, useId, useRef, useState } from 'react'
 
 import { Send } from 'lucide-react'
 
-import { ConfirmDialog } from '@/components/shared/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -24,6 +23,7 @@ import {
   useRun,
 } from './commands'
 import { NO_NAME, NameField } from './connection-fields'
+import { EditActions, SubmitActions } from './dialog-actions'
 import { DialogStep } from './dialog-step'
 import { RowButton, RowText, rowClassName } from './row-parts'
 import { type DialogState, SecretDialog, useCloseGuard } from './secret-dialog'
@@ -128,75 +128,8 @@ export function WebhooksCard({
         </Card>
       }
     >
-      {(dialog) => <NewWebhook dialog={dialog} refresh={refresh} />}
+      {(dialog) => <WebhookForm dialog={dialog} refresh={refresh} />}
     </SecretDialog>
-  )
-}
-
-function NewWebhook({
-  dialog,
-  refresh,
-}: {
-  dialog: DialogState
-  refresh: Refresh
-}) {
-  const [fields, setFields] = useState({ name: '', url: '' })
-  const [error, setError] = useState('')
-  const [secret, setSecret] = useState('')
-  useCloseGuard(dialog, { unsaved: !!(fields.name.trim() || fields.url) })
-
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!fields.name.trim()) return setError(NO_NAME)
-    await runInDialog(dialog, setError, async () => {
-      const result = await sendCommand<{ secret: string }>(
-        { action: 'create-webhook', ...fields },
-        SAVE_FAILED
-      )
-      void refresh()
-      dialog.onSecret()
-      setSecret(result.secret)
-    })
-  }
-
-  if (secret)
-    return (
-      <SecretStep
-        secret={{ kind: 'webhook', value: secret }}
-        onDone={dialog.close}
-      />
-    )
-  return (
-    <DialogStep
-      title="New webhook"
-      description="You’ll see the signing secret only once."
-      onSubmit={create}
-      error={error}
-      footer={
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={dialog.busy}
-            onClick={dialog.close}
-          >
-            Cancel
-          </Button>
-          <Button type="submit" disabled={dialog.busy}>
-            {dialog.busy ? 'Creating…' : 'Create webhook'}
-          </Button>
-        </>
-      }
-    >
-      <WebhookFields
-        {...fields}
-        onChange={(next) => {
-          setFields((current) => ({ ...current, ...next }))
-          setError('')
-        }}
-        disabled={dialog.busy}
-      />
-    </DialogStep>
   )
 }
 
@@ -245,11 +178,10 @@ function WebhookRow({
         }
       >
         {(dialog) => (
-          <EditWebhook
-            hook={hook}
+          <WebhookForm
             dialog={dialog}
             refresh={refresh}
-            onDeleted={onDeleted}
+            edit={{ hook, onDeleted }}
           />
         )}
       </SecretDialog>
@@ -292,26 +224,29 @@ function WebhookRow({
   )
 }
 
-function EditWebhook({
-  hook,
+/** A new webhook starts empty. An edit compares the draft with the latest row. */
+function WebhookForm({
   dialog,
   refresh,
-  onDeleted,
+  edit,
 }: {
-  hook: Hook
   dialog: DialogState
   refresh: Refresh
-  onDeleted: () => void
+  edit?: { hook: Hook; onDeleted: () => void }
 }) {
-  const [fields, setFields] = useState({ name: hook.name, url: hook.url })
+  const original = edit?.hook ?? { name: '', url: '' }
+  const [fields, setFields] = useState({
+    name: original.name,
+    url: original.url,
+  })
   const [view, setView] = useState<'form' | 'replace'>('form')
   const [error, setError] = useState('')
   const [secret, setSecret] = useState('')
 
   const name = fields.name.trim()
   const changes = {
-    ...(name && name !== hook.name && { name }),
-    ...(fields.url !== hook.url && { url: fields.url }),
+    ...(name && name !== original.name && { name }),
+    ...(fields.url !== original.url && { url: fields.url }),
   }
   const changed = Object.keys(changes).length > 0
   const show = (next: typeof view) => {
@@ -323,6 +258,75 @@ function EditWebhook({
     back: view === 'replace' ? () => show('form') : undefined,
   })
 
+  // Creating and replacing both end on a signing secret shown once.
+  async function issueSecret(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!edit && !name) return setError(NO_NAME)
+    await runInDialog(dialog, setError, async () => {
+      const result = await sendCommand<{ secret: string }>(
+        edit
+          ? { action: 'rotate-webhook-secret', id: edit.hook.id }
+          : { action: 'create-webhook', ...fields },
+        SAVE_FAILED
+      )
+      void refresh()
+      dialog.onSecret()
+      setSecret(result.secret)
+    })
+  }
+
+  if (secret)
+    return (
+      <SecretStep
+        secret={{ kind: 'webhook', value: secret }}
+        onDone={dialog.close}
+      />
+    )
+
+  if (view === 'replace')
+    return (
+      <DialogStep
+        title="Replace secret"
+        description="Flare starts signing events with the new secret immediately. Update your receiver or it will reject them."
+        onSubmit={issueSecret}
+        error={error}
+        footer={
+          <SubmitActions dialog={dialog} onBack={() => show('form')}>
+            {dialog.busy ? 'Replacing…' : 'Replace secret'}
+          </SubmitActions>
+        }
+      />
+    )
+
+  const inputs = (
+    <WebhookFields
+      {...fields}
+      onChange={(next) => {
+        setFields((current) => ({ ...current, ...next }))
+        setError('')
+      }}
+      disabled={dialog.busy}
+    />
+  )
+
+  if (!edit)
+    return (
+      <DialogStep
+        title="New webhook"
+        description="You’ll see the signing secret only once."
+        onSubmit={issueSecret}
+        error={error}
+        footer={
+          <SubmitActions dialog={dialog}>
+            {dialog.busy ? 'Creating…' : 'Create webhook'}
+          </SubmitActions>
+        }
+      >
+        {inputs}
+      </DialogStep>
+    )
+
+  const { hook, onDeleted } = edit
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!changed) return
@@ -338,19 +342,6 @@ function EditWebhook({
     })
   }
 
-  async function replace(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    await runInDialog(dialog, setError, async () => {
-      const result = await sendCommand<{ secret: string }>(
-        { action: 'rotate-webhook-secret', id: hook.id },
-        SAVE_FAILED
-      )
-      void refresh()
-      dialog.onSecret()
-      setSecret(result.secret)
-    })
-  }
-
   const remove = () =>
     runInDialog(dialog, setError, async () => {
       await sendCommand({ action: 'delete-webhook', id: hook.id }, SAVE_FAILED)
@@ -358,39 +349,6 @@ function EditWebhook({
       void refresh()
       dialog.closeTo(onDeleted)
     })
-
-  if (secret)
-    return (
-      <SecretStep
-        secret={{ kind: 'webhook', value: secret }}
-        onDone={dialog.close}
-      />
-    )
-
-  if (view === 'replace')
-    return (
-      <DialogStep
-        title="Replace secret"
-        description="Flare starts signing events with the new secret immediately. Update your receiver or it will reject them."
-        onSubmit={replace}
-        error={error}
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={dialog.busy}
-              onClick={() => show('form')}
-            >
-              Back
-            </Button>
-            <Button type="submit" disabled={dialog.busy}>
-              {dialog.busy ? 'Replacing…' : 'Replace secret'}
-            </Button>
-          </>
-        }
-      />
-    )
 
   return (
     <DialogStep
@@ -400,58 +358,18 @@ function EditWebhook({
       error={error}
       footerClassName="sm:justify-between"
       footer={
-        <>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <ConfirmDialog
-              trigger={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-destructive hover:bg-danger/10 hover:text-destructive"
-                  disabled={dialog.busy}
-                >
-                  Delete
-                </Button>
-              }
-              confirmLabel="Delete"
-              destructive
-              title={`Delete ${hook.name}?`}
-              description="This stops deliveries and deletes the webhook’s history."
-              onConfirm={() => void remove()}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              disabled={dialog.busy}
-              onClick={() => show('replace')}
-            >
-              Replace secret
-            </Button>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={dialog.busy}
-              onClick={dialog.close}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={dialog.busy || !changed}>
-              {dialog.busy ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </>
+        <EditActions
+          dialog={dialog}
+          canSave={changed}
+          name={hook.name}
+          removalDescription="This stops deliveries and deletes the webhook’s history."
+          onDelete={() => void remove()}
+          renewLabel="Replace secret"
+          onRenew={() => show('replace')}
+        />
       }
     >
-      <WebhookFields
-        {...fields}
-        onChange={(next) => {
-          setFields((current) => ({ ...current, ...next }))
-          setError('')
-        }}
-        disabled={dialog.busy}
-      />
+      {inputs}
     </DialogStep>
   )
 }

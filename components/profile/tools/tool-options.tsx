@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from 'react'
+import { Fragment, type ReactNode, useId } from 'react'
 
 import { Camera, Monitor, Terminal, Video } from 'lucide-react'
 
@@ -14,15 +14,13 @@ import {
   uploaderClientCatalog,
 } from '@/lib/uploads/uploader-clients/catalog'
 
-import type { ToolSwitches } from './tool-switches'
+import { type ToolSwitches, hasSwitches } from './tool-switches'
 
 /** One on/off option in a tool's settings list. */
 function SwitchRow({
   icon,
   label,
-  checked,
-  onCheckedChange,
-  disabled,
+  ...control
 }: {
   icon: ReactNode
   label: string
@@ -39,12 +37,7 @@ function SwitchRow({
           {label}
         </Label>
       </div>
-      <Switch
-        id={id}
-        checked={checked}
-        onCheckedChange={onCheckedChange}
-        disabled={disabled}
-      />
+      <Switch id={id} {...control} />
     </div>
   )
 }
@@ -93,46 +86,6 @@ function DependencyNotice({ commands }: { commands: string[] }) {
   )
 }
 
-type OptionsProps<Id extends keyof ToolSwitches> = {
-  value: ToolSwitches[Id]
-  onChange: (value: ToolSwitches[Id]) => void
-  disabled?: boolean
-}
-
-function FlameshotOptions({
-  value,
-  onChange,
-  disabled,
-}: OptionsProps<'flameshot'>) {
-  return (
-    <>
-      <DependencyNotice
-        commands={uploaderClientCatalog.flameshot.dependencies(value)}
-      />
-      <Group title="Environment settings">
-        <div className="divide-y rounded-lg border bg-card">
-          <SwitchRow
-            icon={<OptionLogo src="/wayland.svg" />}
-            label="Wayland clipboard support"
-            checked={value.useWayland}
-            onCheckedChange={(useWayland) => onChange({ ...value, useWayland })}
-            disabled={disabled}
-          />
-          <SwitchRow
-            icon={<OptionLogo src="/hyprland.svg" />}
-            label="Hyprland compatibility"
-            checked={value.useCompositor}
-            onCheckedChange={(useCompositor) =>
-              onChange({ ...value, useCompositor })
-            }
-            disabled={disabled}
-          />
-        </div>
-      </Group>
-    </>
-  )
-}
-
 /** One choice in a radio group drawn as a bordered row. */
 function RadioRow({
   value,
@@ -154,17 +107,19 @@ function RadioRow({
   )
 }
 
-function SpectacleOptions({
+function SpectacleModes({
   value,
   onChange,
   disabled,
-}: OptionsProps<'spectacle'>) {
+}: {
+  value: ToolSwitches['spectacle']
+  onChange: (value: ToolSwitches['spectacle']) => void
+  disabled?: boolean
+}) {
   const recording = value.scriptType === 'recording'
+  const modes = recording ? SPECTACLE_RECORDING_MODES : SPECTACLE_CAPTURE_MODES
   return (
     <>
-      <DependencyNotice
-        commands={uploaderClientCatalog.spectacle.dependencies(value)}
-      />
       <Group title="Script type">
         <RadioGroup
           value={value.scriptType}
@@ -193,70 +148,30 @@ function SpectacleOptions({
           </RadioRow>
         </RadioGroup>
       </Group>
-      {recording ? (
-        <Group title="Recording mode">
-          <RadioGroup
-            value={value.recordingMode}
-            onValueChange={(recordingMode) =>
-              onChange({
-                ...value,
-                recordingMode: recordingMode as typeof value.recordingMode,
-              })
-            }
-            disabled={disabled}
-            className="grid grid-cols-1 gap-2"
-          >
-            {Object.entries(SPECTACLE_RECORDING_MODES).map(
-              ([mode, { label }]) => (
-                <RadioRow key={mode} value={mode}>
-                  {label}
-                </RadioRow>
-              )
-            )}
-          </RadioGroup>
-        </Group>
-      ) : (
-        <Group title="Capture mode">
-          <RadioGroup
-            value={value.captureMode}
-            onValueChange={(captureMode) =>
-              onChange({
-                ...value,
-                captureMode: captureMode as typeof value.captureMode,
-              })
-            }
-            disabled={disabled}
-            className="grid grid-cols-2 gap-2"
-          >
-            {Object.entries(SPECTACLE_CAPTURE_MODES).map(
-              ([mode, { label }]) => (
-                <RadioRow key={mode} value={mode}>
-                  {label}
-                </RadioRow>
-              )
-            )}
-          </RadioGroup>
-        </Group>
-      )}
-      <Group title="Environment settings">
-        <div className="divide-y rounded-lg border bg-card">
-          <SwitchRow
-            icon={<OptionLogo src="/wayland.svg" />}
-            label="Wayland clipboard support"
-            checked={value.useWayland}
-            onCheckedChange={(useWayland) => onChange({ ...value, useWayland })}
-            disabled={disabled}
-          />
-          <SwitchRow
-            icon={<Monitor className="h-5 w-5 shrink-0" />}
-            label="Include mouse pointer"
-            checked={value.includePointer}
-            onCheckedChange={(includePointer) =>
-              onChange({ ...value, includePointer })
-            }
-            disabled={disabled}
-          />
-        </div>
+      <Group title={recording ? 'Recording mode' : 'Capture mode'}>
+        <RadioGroup
+          value={recording ? value.recordingMode : value.captureMode}
+          onValueChange={(mode) =>
+            onChange(
+              recording
+                ? {
+                    ...value,
+                    recordingMode: mode as typeof value.recordingMode,
+                  }
+                : { ...value, captureMode: mode as typeof value.captureMode }
+            )
+          }
+          disabled={disabled}
+          className={
+            recording ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'
+          }
+        >
+          {Object.entries(modes).map(([mode, { label }]) => (
+            <RadioRow key={mode} value={mode}>
+              {label}
+            </RadioRow>
+          ))}
+        </RadioGroup>
       </Group>
     </>
   )
@@ -323,22 +238,63 @@ export function ToolOptions({
   onSwitchesChange: (switches: ToolSwitches) => void
   disabled?: boolean
 }) {
-  if (tool === 'flameshot')
-    return (
-      <FlameshotOptions
-        value={switches.flameshot}
-        onChange={(flameshot) => onSwitchesChange({ ...switches, flameshot })}
-        disabled={disabled}
-      />
-    )
-  if (tool === 'spectacle')
-    return (
-      <SpectacleOptions
-        value={switches.spectacle}
-        onChange={(spectacle) => onSwitchesChange({ ...switches, spectacle })}
-        disabled={disabled}
-      />
-    )
   if (tool === 'itake') return <ITakeSteps name={name} />
-  return null
+  if (!hasSwitches(tool)) return null
+
+  const { flameshot, spectacle } = switches
+  const commands =
+    tool === 'flameshot'
+      ? uploaderClientCatalog.flameshot.dependencies(flameshot)
+      : uploaderClientCatalog.spectacle.dependencies(spectacle)
+
+  function switchProps<
+    Id extends keyof ToolSwitches,
+    Field extends keyof ToolSwitches[Id],
+  >(id: Id, field: Field) {
+    return {
+      checked: switches[id][field],
+      onCheckedChange: (checked: ToolSwitches[Id][Field]) =>
+        onSwitchesChange({
+          ...switches,
+          [id]: { ...switches[id], [field]: checked },
+        }),
+      disabled,
+    }
+  }
+
+  // Switching tools remounts the controls. The parent keeps each tool's draft.
+  return (
+    <Fragment key={tool}>
+      <DependencyNotice commands={commands} />
+      {tool === 'spectacle' && (
+        <SpectacleModes
+          value={spectacle}
+          onChange={(spectacle) => onSwitchesChange({ ...switches, spectacle })}
+          disabled={disabled}
+        />
+      )}
+      <Group title="Environment settings">
+        <div className="divide-y rounded-lg border bg-card">
+          <SwitchRow
+            icon={<OptionLogo src="/wayland.svg" />}
+            label="Wayland clipboard support"
+            {...switchProps(tool, 'useWayland')}
+          />
+          {tool === 'flameshot' ? (
+            <SwitchRow
+              icon={<OptionLogo src="/hyprland.svg" />}
+              label="Hyprland compatibility"
+              {...switchProps('flameshot', 'useCompositor')}
+            />
+          ) : (
+            <SwitchRow
+              icon={<Monitor className="h-5 w-5 shrink-0" />}
+              label="Include mouse pointer"
+              {...switchProps('spectacle', 'includePointer')}
+            />
+          )}
+        </div>
+      </Group>
+    </Fragment>
+  )
 }

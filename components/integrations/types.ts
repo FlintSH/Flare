@@ -26,7 +26,7 @@ export type Token = {
 
 export type Hook = { id: string; name: string; url: string; enabled: boolean }
 
-export type Delivery = {
+type Delivery = {
   id: string
   eventId: string
   webhookId: string
