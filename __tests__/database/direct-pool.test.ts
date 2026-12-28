@@ -175,6 +175,18 @@ describe('planDirectPool', () => {
       plan: { options: { database: 'postgres' } },
     })
   })
+
+  it('takes the names of the database and the schema as they stand, as Prisma does', () => {
+    const url = 'postgresql://flare:pw@db.internal/my%20flare?schema=%20odd%20'
+    expect(planDirectPool(url)).toMatchObject({
+      plan: {
+        options: {
+          database: 'my%20flare',
+          connection: { search_path: '" odd "' },
+        },
+      },
+    })
+  })
 })
 
 describe('viaDirectPool', () => {
