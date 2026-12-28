@@ -1,9 +1,18 @@
 import { Prisma } from '@prisma/client'
 
+import {
+  type DirectSignInRow,
+  resolveDirectSignInRow,
+  signInCteSql,
+} from '@/lib/auth/account'
+import { getToken } from '@/lib/auth/jwt'
+import { sessionFromSignIn } from '@/lib/auth/server'
 import { planDirectPool, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
-import { HttpError } from '@/lib/http/errors'
+import { AccessError, HttpError } from '@/lib/http/errors'
+import { requestPermissions } from '@/lib/integrations/bearer-routes'
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '@/lib/library/contract'
+import { hasPermission } from '@/lib/permissions/catalog'
 import { visualMatchIds } from '@/lib/search/visual/search'
 
 import { getFilesExpirationInfo, isExpiryAction } from './expiry'
@@ -104,6 +113,255 @@ export async function fileListPage(userId: string, query: URLSearchParams) {
   }
 }
 
+const FILTER_PARAM_NAMES = [
+  'ids',
+  'folder',
+  'tag',
+  'search',
+  'types',
+  'dateFrom',
+  'dateTo',
+  'visibility',
+  'snapshot',
+] as const
+
+function hasAnyFilterParam(query: URLSearchParams): boolean {
+  for (let i = 0; i < FILTER_PARAM_NAMES.length; i++) {
+    if (query.has(FILTER_PARAM_NAMES[i])) return true
+  }
+  return false
+}
+
+const unfilteredListSqlCache = new Map<string, string>()
+const unfilteredListWithSignInSqlCache = new Map<string, string>()
+
+function getUnfilteredListWithSignInSql(sortBy: string): string {
+  const sort = fileSort(sortBy)
+  const key = `${sort.field}:${sort.direction}`
+  let sql = unfilteredListWithSignInSqlCache.get(key)
+  if (!sql) {
+    const place = `f."${sort.field}"`
+    const direction = sort.direction
+    sql = `
+      WITH signin AS MATERIALIZED (
+        ${signInCteSql('$2', '$5', '$6')}
+      ), ids AS MATERIALIZED (
+        SELECT f.id FROM "File" f
+        WHERE ($1::boolean OR (SELECT COUNT(*) FROM generate_series(1, 1000000000)) > 0)
+          AND EXISTS (SELECT 1 FROM signin)
+          AND f."userId" = $2
+        ORDER BY ${place} ${direction}, f.id LIMIT $3::int OFFSET $4::bigint
+      )
+      SELECT si.*,
+        (SELECT COUNT(*)::int FROM "File" f WHERE si."id" IS NOT NULL AND f."userId" = $2) AS "__total",
+        COALESCE((
+          SELECT json_agg(json_build_object(
+            'id', f.id, 'name', f.name, 'urlPath', f."urlPath",
+            'mimeType', f."mimeType", 'size', f.size,
+            'uploadedAt', to_char(f."uploadedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
+            'folderId', folder.id,
+            'user', json_build_object('urlId', si."urlId"),
+            'tags', COALESCE((
+              SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
+                ORDER BY tag."normalizedName")
+              FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
+              WHERE ft."fileId" = f.id AND ft.excluded = false
+                AND tag."userId" = f."userId"), '[]'::json),
+            'hasPassword', COALESCE(f.password, '') <> '',
+            'expiresAt', to_char(exp."scheduledAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'expiryAction', CASE
+              WHEN exp."scheduledAt" IS NULL THEN NULL
+              WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
+              ELSE 'DELETE'
+            END
+          ) ORDER BY ${place} ${direction}, f.id)
+          FROM ids JOIN "File" f ON f.id = ids.id
+          LEFT JOIN "VaultFolder" folder
+            ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
+          LEFT JOIN LATERAL (
+            SELECT job."scheduledAt", job.payload ->> 'action' AS action
+            FROM "Event" job
+            WHERE job.payload ->> 'fileId' = f.id
+              AND jsonb_typeof(job.payload -> 'fileId') = 'string'
+              AND job.type IN ('file.schedule-expiration', 'file.expired')
+              AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
+              AND job."scheduledAt" IS NOT NULL
+            ORDER BY job."scheduledAt" ASC LIMIT 1
+          ) exp ON true
+        ), '[]')::text AS "__files"
+      FROM (SELECT 1) AS _
+      LEFT JOIN signin si ON true`
+    unfilteredListWithSignInSqlCache.set(key, sql)
+  }
+  return sql
+}
+
+/**
+ * 1-RTT fast path for unfiltered browser-session `GET /api/files`: combines
+ * live session + account + config-revision lookup with the unfiltered page
+ * query in a single PostgreSQL round-trip. Returns `null` when preconditions
+ * are not met or the direct pool is unavailable so the caller runs the
+ * standard path with identical auth/error ordering.
+ */
+export async function fileListPageJsonWithSession(
+  request: Request,
+  query: URLSearchParams
+): Promise<string | null> {
+  if (
+    request.headers.get('authorization') ||
+    !request.headers.get('cookie') ||
+    query.has('galleryAnchor') ||
+    query.has('galleryDirection') ||
+    hasAnyFilterParam(query) ||
+    poolLists >= POOL_LISTS
+  ) {
+    return null
+  }
+  let parsed: ReturnType<typeof parseListQuery>
+  try {
+    parsed = parseListQuery(query)
+  } catch {
+    return null
+  }
+  const token = await getToken(request)
+  if (!token?.id || !token.sessionId) return null
+
+  poolLists++
+  type CombinedRow = Partial<DirectSignInRow> & {
+    __total: number
+    __files: string
+  }
+  let row: CombinedRow | null
+  try {
+    const sql = getUnfilteredListWithSignInSql(parsed.sortBy)
+    row = await viaDirectPool<CombinedRow | null>(
+      async (directQuery) => {
+        const [first] = await directQuery<CombinedRow>(sql, [
+          true,
+          token.id,
+          parsed.limit,
+          parsed.offset,
+          token.sessionId,
+          token.sessionVersion,
+        ])
+        return first ?? null
+      },
+      async () => null
+    )
+  } finally {
+    poolLists--
+  }
+  if (!row) return null
+  if (!row.id || !row.sessionId) throw new AccessError(401, 'Unauthorized')
+
+  const { __total, __files, ...signInRow } = row
+  const signIn = await resolveDirectSignInRow(
+    token,
+    signInRow as DirectSignInRow
+  )
+  const session = await sessionFromSignIn(token, signIn)
+  if (!session?.user || session.user.emailAccessRequired) {
+    throw new AccessError(401, 'Unauthorized')
+  }
+  const required = requestPermissions('GET', '/api/files')
+  if (
+    !required ||
+    required.some((permission) => !hasPermission(session.user, permission))
+  ) {
+    throw new AccessError(
+      403,
+      'You do not have permission to perform this action.'
+    )
+  }
+  const pageCount = Math.ceil(__total / parsed.limit)
+  return `{"data":${__files},"pagination":{"total":${__total},"pageCount":${pageCount},"page":${parsed.page},"limit":${parsed.limit}},"success":true}`
+}
+
+function getUnfilteredListSql(sortBy: string, hasOwner: boolean): string {
+  const sort = fileSort(sortBy)
+  const key = `${sort.field}:${sort.direction}:${hasOwner ? 1 : 0}`
+  let sql = unfilteredListSqlCache.get(key)
+  if (!sql) {
+    const place = `f."${sort.field}"`
+    const direction = sort.direction
+    const ownerExpr = hasOwner
+      ? '$5::json'
+      : `(SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = $2)`
+    sql = `
+      WITH ids AS MATERIALIZED (
+        SELECT f.id FROM "File" f
+        WHERE ($1::boolean OR (SELECT COUNT(*) FROM generate_series(1, 1000000000)) > 0)
+          AND f."userId" = $2
+        ORDER BY ${place} ${direction}, f.id LIMIT $3::int OFFSET $4::bigint
+      )
+      SELECT (SELECT COUNT(*)::int FROM "File" f WHERE f."userId" = $2) AS total,
+        COALESCE(json_agg(json_build_object(
+          'id', f.id, 'name', f.name, 'urlPath', f."urlPath",
+          'mimeType', f."mimeType", 'size', f.size,
+          'uploadedAt', to_char(f."uploadedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
+          'folderId', folder.id,
+          'user', ${ownerExpr},
+          'tags', COALESCE((
+            SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
+              ORDER BY tag."normalizedName")
+            FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
+            WHERE ft."fileId" = f.id AND ft.excluded = false
+              AND tag."userId" = f."userId"), '[]'::json),
+          'hasPassword', COALESCE(f.password, '') <> '',
+          'expiresAt', to_char(exp."scheduledAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+          'expiryAction', CASE
+            WHEN exp."scheduledAt" IS NULL THEN NULL
+            WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
+            ELSE 'DELETE'
+          END
+        ) ORDER BY ${place} ${direction}, f.id), '[]')::text AS files
+      FROM ids JOIN "File" f ON f.id = ids.id
+      LEFT JOIN "VaultFolder" folder
+        ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
+      LEFT JOIN LATERAL (
+        SELECT job."scheduledAt", job.payload ->> 'action' AS action
+        FROM "Event" job
+        WHERE job.payload ->> 'fileId' = f.id
+          AND jsonb_typeof(job.payload -> 'fileId') = 'string'
+          AND job.type IN ('file.schedule-expiration', 'file.expired')
+          AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
+          AND job."scheduledAt" IS NOT NULL
+        ORDER BY job."scheduledAt" ASC LIMIT 1
+      ) exp ON true`
+    unfilteredListSqlCache.set(key, sql)
+  }
+  return sql
+}
+
+async function readUnfilteredFilePageDirect(
+  userId: string,
+  sortBy: string,
+  limit: number,
+  offset: number,
+  ownerUrlId?: string
+): Promise<{ total: number; filesJson: string } | null> {
+  if (poolLists >= POOL_LISTS) return null
+  poolLists++
+  try {
+    const hasOwner = typeof ownerUrlId === 'string'
+    const sql = getUnfilteredListSql(sortBy, hasOwner)
+    const params: unknown[] = hasOwner
+      ? [true, userId, limit, offset, JSON.stringify({ urlId: ownerUrlId })]
+      : [true, userId, limit, offset]
+    return await viaDirectPool<{ total: number; filesJson: string } | null>(
+      async (query) => {
+        const [row] = await query<{ total: number; files: string }>(sql, params)
+        return { total: row.total, filesJson: row.files }
+      },
+      async () => null
+    )
+  } finally {
+    poolLists--
+  }
+}
+
 /**
  * Same page as `fileListPage`, returning pre-serialized JSON for the HTTP
  * response path so paginated `GET /api/files` avoids parsing and re-stringifying
@@ -123,6 +381,21 @@ export async function fileListPageJson(
     galleryAnchor,
     galleryDirection,
   } = parseListQuery(query)
+
+  if (!galleryAnchor && !galleryDirection && !hasAnyFilterParam(query)) {
+    const direct = await readUnfilteredFilePageDirect(
+      userId,
+      sortBy,
+      limit,
+      offset,
+      ownerUrlId
+    )
+    if (direct) {
+      const pageCount = Math.ceil(direct.total / limit)
+      return `{"data":${direct.filesJson},"pagination":{"total":${direct.total},"pageCount":${pageCount},"page":${page},"limit":${limit}},"success":true}`
+    }
+  }
+
   const visualIds = search ? await visualMatchIds(userId, search) : []
   const { where, sql } = fileListFilters(userId, query, visualIds)
 
@@ -255,7 +528,7 @@ async function readFilePageRaw(
   // The IDs come first, so a page far down doesn't read the rows before it.
   // A search reads every file to find its matches, so its total and its page
   // share one pass.
-  const [ids, totalExpr] = isSearch
+  const [ids, total] = isSearch
     ? [
         Prisma.sql`hits AS MATERIALIZED (
           SELECT f.id, ${place} AS place FROM "File" f
@@ -263,56 +536,22 @@ async function readFilePageRaw(
         ), ids AS MATERIALIZED (
           SELECT id FROM hits ORDER BY place ${direction}, id ${range}
         )`,
-        Prisma.sql`(SELECT COUNT(*)::int FROM hits)`,
+        Prisma.sql`FROM hits`,
       ]
     : [
         Prisma.sql`ids AS MATERIALIZED (
           SELECT f.id FROM "File" f WHERE ${FRESH_PLAN} AND ${filters}
           ORDER BY ${place} ${direction}, f.id ${range}
         )`,
-        offset === 0
-          ? Prisma.sql`CASE WHEN (SELECT COUNT(*)::int FROM ids) < ${limit}::int
-              THEN (SELECT COUNT(*)::int FROM ids)
-              ELSE (SELECT COUNT(*)::int FROM "File" f WHERE ${filters})
-            END`
-          : Prisma.sql`CASE WHEN (SELECT COUNT(*)::int FROM ids) > 0
-                AND (SELECT COUNT(*)::int FROM ids) < ${limit}::int
-              THEN (${offset}::bigint + (SELECT COUNT(*)::int FROM ids))::int
-              ELSE (SELECT COUNT(*)::int FROM "File" f WHERE ${filters})
-            END`,
+        Prisma.sql`FROM "File" f WHERE ${filters}`,
       ]
   const ownerJson =
     typeof ownerUrlId === 'string'
       ? Prisma.sql`${JSON.stringify({ urlId: ownerUrlId })}::json`
       : Prisma.sql`(SELECT json_build_object('urlId', "urlId") FROM "User" WHERE id = ${userId})`
   const statement = Prisma.sql`
-    WITH ${ids},
-    file_tags AS (
-      SELECT ft."fileId",
-        json_agg(json_build_object('id', tag.id, 'name', tag.name)
-          ORDER BY tag."normalizedName") AS tags
-      FROM ids
-      JOIN "VaultFileTag" ft ON ft."fileId" = ids.id AND ft.excluded = false
-      JOIN "VaultTag" tag ON tag.id = ft."tagId" AND tag."userId" = ${userId}
-      GROUP BY ft."fileId"
-    ),
-    exp AS (
-      SELECT DISTINCT ON (ids.id)
-        ids.id AS "fileId",
-        ${isoUtc(Prisma.sql`job."scheduledAt"`)} AS "expiresAt",
-        CASE WHEN job.payload ->> 'action' IN ('DELETE', 'SET_PRIVATE')
-          THEN job.payload ->> 'action'
-          ELSE 'DELETE'
-        END AS "expiryAction"
-      FROM ids
-      JOIN "Event" job ON job.payload ->> 'fileId' = ids.id
-      WHERE jsonb_typeof(job.payload -> 'fileId') = 'string'
-        AND job.type IN ('file.schedule-expiration', 'file.expired')
-        AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
-        AND job."scheduledAt" IS NOT NULL
-      ORDER BY ids.id, job."scheduledAt" ASC
-    )
-    SELECT ${totalExpr} AS total,
+    WITH ${ids}
+    SELECT (SELECT COUNT(*)::int ${total}) AS total,
       COALESCE(json_agg(json_build_object(
         'id', f.id, 'name', f.name, 'urlPath', f."urlPath",
         'mimeType', f."mimeType", 'size', f.size,
@@ -320,16 +559,33 @@ async function readFilePageRaw(
         'visibility', f.visibility, 'views', f.views, 'downloads', f.downloads,
         'folderId', folder.id,
         'user', ${ownerJson},
-        'tags', COALESCE(file_tags.tags, '[]'::json),
+        'tags', COALESCE((
+          SELECT json_agg(json_build_object('id', tag.id, 'name', tag.name)
+            ORDER BY tag."normalizedName")
+          FROM "VaultFileTag" ft JOIN "VaultTag" tag ON tag.id = ft."tagId"
+          WHERE ft."fileId" = f.id AND ft.excluded = false
+            AND tag."userId" = f."userId"), '[]'::json),
         'hasPassword', COALESCE(f.password, '') <> '',
-        'expiresAt', exp."expiresAt",
-        'expiryAction', exp."expiryAction"
+        'expiresAt', ${isoUtc(Prisma.sql`exp."scheduledAt"`)},
+        'expiryAction', CASE
+          WHEN exp."scheduledAt" IS NULL THEN NULL
+          WHEN exp.action IN ('DELETE', 'SET_PRIVATE') THEN exp.action
+          ELSE 'DELETE'
+        END
       ) ORDER BY ${place} ${direction}, f.id), '[]')::text AS files
     FROM ids JOIN "File" f ON f.id = ids.id
     LEFT JOIN "VaultFolder" folder
       ON folder.id = f."vaultFolderId" AND folder."userId" = f."userId"
-    LEFT JOIN file_tags ON file_tags."fileId" = f.id
-    LEFT JOIN exp ON exp."fileId" = f.id`
+    LEFT JOIN LATERAL (
+      SELECT job."scheduledAt", job.payload ->> 'action' AS action
+      FROM "Event" job
+      WHERE job.payload ->> 'fileId' = f.id
+        AND jsonb_typeof(job.payload -> 'fileId') = 'string'
+        AND job.type IN ('file.schedule-expiration', 'file.expired')
+        AND job.status IN ('SCHEDULED', 'PENDING', 'PROCESSING')
+        AND job."scheduledAt" IS NOT NULL
+      ORDER BY job."scheduledAt" ASC LIMIT 1
+    ) exp ON true`
   const [row] = await viaListPool<{ total: number; files: string }>(statement)
   return { total: row.total, filesJson: row.files }
 }

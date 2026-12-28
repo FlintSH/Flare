@@ -35,12 +35,21 @@ export function accountForSession(session: Session): Account | undefined {
 }
 
 /**
- * The session a sign-in cookie's token stands for, from the live account row
- * and browser session record, or null once it has ended. Records the audit actor.
+ * Validates `signIn` against `token`, notes session activity, records the
+ * audit actor, and builds the `Session` object.
  */
-export async function sessionFor(token: AuthJWT): Promise<Session | null> {
-  const signIn = await findSignIn(token)
-  if (!signIn) return null
+export async function sessionFromSignIn(
+  token: AuthJWT,
+  signIn: {
+    account: Account
+    browserSession: {
+      id: string
+      userId: string
+      lastSeenAt: Date
+      expiresAt: Date
+    }
+  }
+): Promise<Session | null> {
   const { account, browserSession } = signIn
   if (
     token.sessionVersion !== account.sessionVersion ||
@@ -69,6 +78,16 @@ export async function sessionFor(token: AuthJWT): Promise<Session | null> {
   }
   sessionAccounts.set(session, account)
   return session
+}
+
+/**
+ * The session a sign-in cookie's token stands for, from the live account row
+ * and browser session record, or null once it has ended. Records the audit actor.
+ */
+export async function sessionFor(token: AuthJWT): Promise<Session | null> {
+  const signIn = await findSignIn(token)
+  if (!signIn) return null
+  return sessionFromSignIn(token, signIn)
 }
 
 async function resolveSessionForRequest(

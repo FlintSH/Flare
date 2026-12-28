@@ -19,7 +19,7 @@ import {
   gzipBytes,
   worthCompressing,
 } from '@/lib/http/compression'
-import { readJson } from '@/lib/http/request'
+import { hasQuery, readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
 import { getStorageProvider } from '@/lib/storage'
@@ -585,11 +585,22 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
         ...select,
       } as typeof deliveredFields & S)
     : (deliveredFields as typeof deliveredFields & S)
-  const [session, found, password] = await Promise.all([
-    getAccessSession(),
-    findFileInternal(locator, fields, true),
-    requestPassword(request),
-  ])
+  let session: Session
+  let found: Found<typeof deliveredFields & S> | null
+  let password: string | null
+  if (request.method !== 'POST' && !hasQuery(request)) {
+    password = null
+    ;[session, found] = await Promise.all([
+      getAccessSession(),
+      findFileInternal(locator, fields, true),
+    ])
+  } else {
+    ;[session, found, password] = await Promise.all([
+      getAccessSession(),
+      findFileInternal(locator, fields, true),
+      requestPassword(request),
+    ])
+  }
   const answer: Refusal = refusals[refusal]
   if (!found) return answer.missing()
   // TypeScript can't see the selected fields through the generic payload.
@@ -669,6 +680,8 @@ export type Delivery = {
   requester?: string | null
   /** Maximum time opening a local stream and writing its counter may hold a slot. */
   prepareTimeoutMs?: number
+  /** Canonical file URL path for warm local raw fast-path hinting. */
+  hintUrlPath?: string
 }
 
 /**
@@ -719,6 +732,278 @@ function entityTag(file: DeliveredFile, size: number): string | null {
 }
 
 const GZIP_CACHE_MAX_BYTES = 8 * 1024 * 1024
+const RAW_CACHE_MAX_BYTES = 4 * 1024 * 1024
+const RAW_CACHE_FILE_MAX_BYTES = 64 * 1024
+const LOCAL_RAW_HINT_MAX = 512
+
+type LocalRawHint = { filePath: string; fullPath: string }
+const localRawHints = new Map<string, LocalRawHint>()
+
+function rememberLocalRawHint(
+  urlPath: string | undefined,
+  filePath: string,
+  fullPath: string
+) {
+  if (!urlPath) return
+  if (localRawHints.has(urlPath)) localRawHints.delete(urlPath)
+  else if (localRawHints.size >= LOCAL_RAW_HINT_MAX) {
+    const oldest = localRawHints.keys().next().value
+    if (oldest !== undefined) localRawHints.delete(oldest)
+  }
+  localRawHints.set(urlPath, { filePath, fullPath })
+}
+
+const rawFastSelect = { ...deliveredFields, isPaste: true } as const
+type RawFastFile = Found<typeof rawFastSelect>
+
+/**
+ * 1-RTT fast path for warm public local `/raw` requests: verifies the file on
+ * disk via `stat` + LRU cache hit first, then validates live DB visibility,
+ * password, expiry, path, and `Config` revision while atomically incrementing
+ * `views` (`SKIP LOCKED`, `synchronous_commit = off`) in a single PostgreSQL
+ * round-trip. Returns `null` on any miss or condition change so the caller
+ * runs the full standard path with zero views counted.
+ */
+export async function servePublicRawFast(
+  request: Request,
+  locator: { userUrlId: string; filename: string },
+  delivery: Delivery
+): Promise<Response | null> {
+  if (
+    request.method !== 'GET' ||
+    request.signal.aborted ||
+    !sendsStreamsWithoutLength() ||
+    !delivery.disposition ||
+    delivery.count !== 'views' ||
+    request.headers.has('range') ||
+    request.headers.get('cookie') ||
+    hasQuery(request)
+  )
+    return null
+
+  const names = withDashes(locator.filename)
+  if (names.length !== 1) return null
+  const directPath = `/${locator.userUrlId}/${names[0]}`
+  const hint = localRawHints.get(directPath)
+  if (!hint) return null
+  const cachedRev = cachedConfigRevision()
+  if (!cachedRev) return null
+  const columns = buildScalarSelectSql(rawFastSelect)
+  if (!columns) return null
+
+  const requester =
+    delivery.requester !== undefined
+      ? delivery.requester
+      : fileRequester(request)
+  const release = await acquireFileStreamSlot(requester, request.signal)
+  if (release === 'aborted') return new Response(null, { status: 204 })
+  if (release === 'busy') return busyStreamResponse()
+
+  let prepare: ReturnType<typeof createPrepareScope> | undefined
+  let fallbackFile: RawFastFile | null = null
+  let response: Response | null = null
+  try {
+    const signal = (prepare = createPrepareScope(
+      request,
+      delivery.prepareTimeoutMs
+    )).signal
+    let stats: Awaited<ReturnType<typeof stat>>
+    try {
+      const stating = stat(hint.fullPath)
+      stating.catch(() => {})
+      stats = await untilAborted(stating, signal)
+    } catch {
+      localRawHints.delete(directPath)
+      return null
+    }
+
+    const { size } = stats
+    const acceptsGzip = acceptsEncoding(
+      request.headers.get('accept-encoding'),
+      'gzip'
+    )
+    const cachedGzip =
+      worthCompressing(size) && acceptsGzip
+        ? gzipCacheGet(hint.fullPath, stats)
+        : null
+    const cachedRaw =
+      size > 0 && size <= RAW_CACHE_FILE_MAX_BYTES
+        ? rawCacheGet(hint.fullPath, stats)
+        : null
+    if (!cachedGzip && !cachedRaw) {
+      localRawHints.delete(directPath)
+      return null
+    }
+
+    const lookup = await viaDirectPool<{
+      file: RawFastFile | null
+      configRev: ConfigRevision | null
+      viewCounted: boolean
+    } | null>(
+      async (query) => {
+        const [row] = await query<
+          RawFastFile & {
+            __cfgId: string | null
+            __cfgXmin: string | null
+            __viewCounted: boolean
+            id?: string | null
+          }
+        >(
+          `WITH cfg AS (
+             SELECT "id", xmin::text AS "xmin"
+             FROM "Config" WHERE "key" = 'flare_config'
+           ),
+           found AS (
+             SELECT ${columns}
+             FROM "File" f
+             WHERE f."urlPath" = $1
+             LIMIT 1
+           ),
+           eligible AS (
+             SELECT f."id"
+             FROM "File" f
+             JOIN found ON found."id" = f."id"
+             JOIN cfg ON cfg."id" = $2 AND cfg."xmin" = $3
+             WHERE f."visibility" = 'PUBLIC'
+               AND COALESCE(f."password", '') = ''
+               AND f."path" = $4
+               AND (
+                 f."uploadOptions"->>'expiresAt' IS NULL
+                 OR f."uploadOptions"->>'lastAppliedExpiryEvent' IS NOT NULL
+               )
+             FOR NO KEY UPDATE OF f SKIP LOCKED
+           ),
+           sync_off AS MATERIALIZED (
+             SELECT set_config('synchronous_commit', 'off', true)
+             WHERE EXISTS (SELECT 1 FROM eligible)
+           ),
+           bumped AS (
+             UPDATE "File" t
+             SET "views" = LEAST(t."views"::bigint + 1, 2147483647)
+             FROM eligible, sync_off
+             WHERE t."id" = eligible."id"
+             RETURNING t."id"
+           )
+           SELECT cfg."id" AS "__cfgId",
+                  cfg."xmin" AS "__cfgXmin",
+                  EXISTS (SELECT 1 FROM bumped) AS "__viewCounted",
+                  found.*
+           FROM (SELECT 1) AS _
+           LEFT JOIN cfg ON true
+           LEFT JOIN found ON true`,
+          [directPath, cachedRev.id, cachedRev.xmin, hint.filePath]
+        )
+        const configRev =
+          row?.__cfgId && row.__cfgXmin
+            ? { id: row.__cfgId, xmin: row.__cfgXmin }
+            : null
+        if (!row?.id) return { file: null, configRev, viewCounted: false }
+        const {
+          __cfgId: _cfgId,
+          __cfgXmin: _cfgXmin,
+          __viewCounted,
+          ...file
+        } = row
+        return {
+          file: file as unknown as RawFastFile,
+          configRev,
+          viewCounted: Boolean(__viewCounted),
+        }
+      },
+      async () => null
+    )
+
+    if (!lookup) return null
+    noteRequestConfigRevision(lookup.configRev)
+    if (!lookup.file || !lookup.viewCounted) {
+      localRawHints.delete(directPath)
+      return null
+    }
+    if (request.signal.aborted) return new Response(null, { status: 204 })
+
+    const rawFile =
+      lookup.file.isPaste && lookup.file.mimeType === 'text/plain'
+        ? { ...lookup.file, mimeType: 'text/plain; charset=utf-8' }
+        : lookup.file
+
+    setAuditTarget({ type: 'file', id: rawFile.id, name: rawFile.name })
+
+    const storage = await getStorageProvider()
+    if (
+      !storage.localPath ||
+      storage.localPath(rawFile.path) !== hint.fullPath
+    ) {
+      localRawHints.delete(directPath)
+      fallbackFile = rawFile
+    } else {
+      const cacheControl = cacheHeaders(rawFile, delivery.publicCache)
+      const isText = showsText(rawFile, delivery)
+      const guard: Record<string, string> = {
+        ...(delivery.sandbox ? { 'Content-Security-Policy': 'sandbox' } : {}),
+        'X-Content-Type-Options': 'nosniff',
+        ...(isText ? { Vary: 'Accept-Encoding' } : {}),
+      }
+      const etag = entityTag(rawFile, size)
+      const known = knownTag(request, etag)
+      if (known) {
+        response = new Response(null, {
+          status: 304,
+          headers: { ...guard, ...cacheControl, ETag: known },
+        })
+      } else {
+        const packs = isText && worthCompressing(size) && acceptsGzip
+        if (packs) {
+          const room = reserveSizedBody(size)
+          if (!cachedGzip || room === null) {
+            room?.release()
+            fallbackFile = rawFile
+          } else {
+            const headers = new Headers({
+              'Content-Type': rawFile.mimeType,
+              'Content-Disposition': contentDisposition(
+                rawFile.name,
+                delivery.disposition
+              ),
+              ...guard,
+              ...delivery.headers,
+              ...cacheControl,
+              ...(etag && { ETag: `W/${etag}` }),
+              'Content-Encoding': 'gzip',
+              'Content-Length': String(cachedGzip.byteLength),
+            })
+            room.holdUntilSent()
+            response = new Response(cachedGzip, { status: 200, headers })
+          }
+        } else if (!cachedRaw) {
+          fallbackFile = rawFile
+        } else {
+          const headers = new Headers({
+            'Content-Type': rawFile.mimeType,
+            'Content-Disposition': contentDisposition(
+              rawFile.name,
+              delivery.disposition
+            ),
+            ...guard,
+            ...delivery.headers,
+            ...cacheControl,
+            ...(etag && { ETag: etag }),
+            'Accept-Ranges': 'bytes',
+            'Content-Length': String(size),
+          })
+          response = new Response(cachedRaw, { status: 200, headers })
+        }
+      }
+    }
+  } finally {
+    prepare?.dispose()
+    release()
+  }
+  if (response) return response
+  if (fallbackFile) {
+    return serveFile(request, fallbackFile, { ...delivery, count: undefined })
+  }
+  return null
+}
 
 type PackedBytes = Awaited<ReturnType<typeof gzipBytes>>
 
@@ -733,6 +1018,8 @@ type GzipCacheEntry = {
 
 const gzipCache = new Map<string, GzipCacheEntry>()
 let gzipCacheBytes = 0
+const rawCache = new Map<string, GzipCacheEntry>()
+let rawCacheBytes = 0
 
 function gzipCacheGet(
   fullPath: string,
@@ -783,6 +1070,82 @@ function gzipCacheSet(
     packed,
   })
   gzipCacheBytes += bytes
+}
+
+function rawCacheGet(
+  fullPath: string,
+  stats: Pick<GzipCacheEntry, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs' | 'mode'>
+): PackedBytes | null {
+  const entry = rawCache.get(fullPath)
+  if (!entry) return null
+  if (
+    entry.ino !== stats.ino ||
+    entry.size !== stats.size ||
+    entry.mtimeMs !== stats.mtimeMs ||
+    entry.ctimeMs !== stats.ctimeMs ||
+    entry.mode !== stats.mode
+  ) {
+    rawCache.delete(fullPath)
+    rawCacheBytes -= entry.packed.byteLength
+    return null
+  }
+  rawCache.delete(fullPath)
+  rawCache.set(fullPath, entry)
+  return entry.packed
+}
+
+function rawCacheSet(
+  fullPath: string,
+  stats: Pick<GzipCacheEntry, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs' | 'mode'>,
+  packed: PackedBytes
+) {
+  const bytes = packed.byteLength
+  if (bytes > RAW_CACHE_MAX_BYTES) return
+  const existing = rawCache.get(fullPath)
+  if (existing) {
+    rawCache.delete(fullPath)
+    rawCacheBytes -= existing.packed.byteLength
+  }
+  while (rawCacheBytes + bytes > RAW_CACHE_MAX_BYTES && rawCache.size > 0) {
+    const oldest = rawCache.entries().next().value
+    if (!oldest) break
+    rawCache.delete(oldest[0])
+    rawCacheBytes -= oldest[1].packed.byteLength
+  }
+  rawCache.set(fullPath, {
+    ino: stats.ino,
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    ctimeMs: stats.ctimeMs,
+    mode: stats.mode,
+    packed,
+  })
+  rawCacheBytes += bytes
+}
+
+async function readHandleBytes(
+  handle: FileHandle,
+  size: number,
+  signal: AbortSignal
+): Promise<{ bytes: PackedBytes; complete: boolean }> {
+  const buffer = Buffer.allocUnsafe(size)
+  let offset = 0
+  try {
+    while (offset < size) {
+      signal.throwIfAborted()
+      const reading = handle.read(buffer, offset, size - offset, offset)
+      reading.catch(() => {})
+      const { bytesRead } = await untilAborted(reading, signal)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+  } finally {
+    if (signal.aborted) void handle.close().catch(() => {})
+    else await handle.close().catch(() => {})
+  }
+  signal.throwIfAborted()
+  const bytes = offset === size ? buffer : buffer.subarray(0, offset)
+  return { bytes, complete: offset === size }
 }
 
 function checkLocalFile(fullPath: string, signal: AbortSignal): Promise<void> {
@@ -1039,7 +1402,10 @@ export async function serveFile(
             ])
             if (request.signal.aborted)
               return new Response(null, { status: 204 })
-            if (cacheable && complete) gzipCacheSet(fullPath, stats, packed)
+            if (cacheable && complete) {
+              gzipCacheSet(fullPath, stats, packed)
+              rememberLocalRawHint(delivery.hintUrlPath, file.path, fullPath)
+            }
             headers.set('Content-Encoding', 'gzip')
             headers.set('Content-Length', String(packed.byteLength))
             headers.delete('Accept-Ranges')
@@ -1051,6 +1417,49 @@ export async function serveFile(
           } finally {
             if (!held) room.release()
           }
+        }
+        const rawCacheable =
+          !range &&
+          size > 0 &&
+          size <= RAW_CACHE_FILE_MAX_BYTES &&
+          file.visibility === 'PUBLIC' &&
+          !file.password
+        if (rawCacheable) {
+          const cachedRaw = rawCacheGet(fullPath, stats)
+          if (cachedRaw) {
+            await countDelivery(request, file, delivery, signal)
+            if (delivery.count) {
+              const restating = stat(fullPath)
+              restating.catch(() => {})
+              await untilAborted(restating, signal)
+            }
+            if (request.signal.aborted)
+              return new Response(null, { status: 204 })
+            return new Response(cachedRaw, { status: 200, headers })
+          }
+          const opening = open(fullPath, 'r')
+          let handle: FileHandle
+          try {
+            handle = await untilAborted(opening, signal)
+          } catch (error) {
+            void opening.then((h) => h.close()).catch(() => {})
+            throw error
+          }
+          const [{ bytes, complete }] = await Promise.all([
+            readHandleBytes(handle, size, signal),
+            countDelivery(request, file, delivery, signal),
+          ])
+          if (delivery.count) {
+            const restating = stat(fullPath)
+            restating.catch(() => {})
+            await untilAborted(restating, signal)
+          }
+          if (request.signal.aborted) return new Response(null, { status: 204 })
+          if (complete) {
+            rawCacheSet(fullPath, stats, bytes)
+            rememberLocalRawHint(delivery.hintUrlPath, file.path, fullPath)
+          }
+          return new Response(bytes, { status: 200, headers })
         }
         await checkLocalFile(fullPath, signal)
         await countDelivery(request, file, delivery, signal)

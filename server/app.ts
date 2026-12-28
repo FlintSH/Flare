@@ -11,7 +11,6 @@ import { loggers } from '@/lib/logger'
 import { withRequestContext } from '@/lib/runtime/request-scope'
 
 import { responseSentCheck } from './connections'
-import { renderServerErrorPage } from './html/error-page'
 import {
   applySecurityHeaders,
   evaluatePageMiddleware,
@@ -141,7 +140,9 @@ export function createApp(): Hono {
     const original = c.res
     if (original) {
       applySecurityHeaders(pathname, original)
-      let finalRes = await compressResponse(rawRequest, original)
+      const compressed = compressResponse(rawRequest, original)
+      let finalRes =
+        compressed instanceof Promise ? await compressed : compressed
       // Hono answers HEAD with the GET response's headers and drops its body.
       // Declare the length GET sends, and stop a stream behind the body.
       if (rawRequest.method === 'HEAD') finalRes = await headResponse(finalRes)
@@ -170,17 +171,21 @@ export function createApp(): Hono {
             headers: { ...headers, 'Cache-Control': 'private, no-store' },
           }
         )
-      : await renderServerErrorPage(c.req.raw, { status, headers }).catch(
-          () =>
-            new Response('Internal server error', {
-              status,
-              headers: {
-                ...headers,
-                'Content-Type': 'text/plain; charset=utf-8',
-                'Cache-Control': 'private, no-store',
-              },
-            })
-        )
+      : await import('./html/error-page')
+          .then(({ renderServerErrorPage }) =>
+            renderServerErrorPage(c.req.raw, { status, headers })
+          )
+          .catch(
+            () =>
+              new Response('Internal server error', {
+                status,
+                headers: {
+                  ...headers,
+                  'Content-Type': 'text/plain; charset=utf-8',
+                  'Cache-Control': 'private, no-store',
+                },
+              })
+          )
 
     return applySecurityHeaders(pathname, response)
   })

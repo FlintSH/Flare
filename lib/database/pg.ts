@@ -253,13 +253,16 @@ type DirectClient = { sql: BunSqlClient; running: number }
 class DirectPool {
   private readonly clients: DirectClient[]
   private readonly writers: DirectClient[] = []
+  readonly run: DirectQuery
 
   constructor(
     private readonly open: () => BunSqlClient,
+    private readonly openFirstWriter: () => BunSqlClient,
     private readonly max: number,
     first: BunSqlClient
   ) {
     this.clients = [{ sql: first, running: 0 }]
+    this.run = (text, values, kind) => this.query(text, values, kind)
   }
 
   async query<R>(
@@ -269,8 +272,12 @@ class DirectPool {
   ): Promise<R[]> {
     const client =
       kind === 'write'
-        ? this.pick(this.writers, Math.min(this.max, WRITE_MAX))
-        : this.pick(this.clients, this.max)
+        ? this.pick(
+            this.writers,
+            Math.min(this.max, WRITE_MAX),
+            this.openFirstWriter
+          )
+        : this.pick(this.clients, this.max, this.open)
     client.running++
     try {
       return Array.from(await client.sql.unsafe(text, values))
@@ -279,14 +286,19 @@ class DirectPool {
     }
   }
 
-  private pick(clients: DirectClient[], max: number) {
+  private pick(
+    clients: DirectClient[],
+    max: number,
+    openFirst: () => BunSqlClient
+  ) {
     let least = clients[0]
     for (const client of clients) {
       if (client.running === 0) return client
       if (client.running < least.running) least = client
     }
     if (clients.length >= max) return least
-    const added = { sql: this.open(), running: 0 }
+    const opener = clients.length === 0 ? openFirst : this.open
+    const added = { sql: opener(), running: 0 }
     clients.push(added)
     return added
   }
@@ -361,6 +373,7 @@ async function openPool(plan: DirectPoolPlan): Promise<DirectPool> {
     return new DirectPool(
       () =>
         new SqlCtor({ idleTimeout: DEFAULT_IDLE_TIMEOUT_SECONDS, ...options }),
+      () => new SqlCtor({ idleTimeout: 0, ...options }),
       plan.max,
       first
     )
@@ -424,9 +437,12 @@ function readyPool(): DirectPool | null {
   if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')
     return null
   if (!getBunSqlConstructor() || !process.env.DATABASE_URL?.trim()) return null
-  const now = Date.now()
-  if (state.status === 'ready' && now >= state.pausedUntil) return state.pool!
-  if (state.status === 'idle' && now >= state.pausedUntil) void connect()
+  if (state.pausedUntil !== 0) {
+    if (Date.now() < state.pausedUntil) return null
+    state.pausedUntil = 0
+  }
+  if (state.status === 'ready') return state.pool!
+  if (state.status === 'idle') void connect()
   return null
 }
 
@@ -470,7 +486,7 @@ export async function viaDirectPool<T>(
   const pool = readyPool()
   if (!pool) return fallback()
   try {
-    return await fast((...query) => pool.query(...query))
+    return await fast(pool.run)
   } catch (error) {
     // An ordinary query error leaves the connection usable. Anything else,
     // such as a refused or dropped connection, pauses the pool.

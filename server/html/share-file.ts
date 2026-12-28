@@ -813,17 +813,37 @@ export async function renderFileSharePage(
 
   const type = fileKind(file)
   const referer = request.headers.get('referer')
-  const [storage, videoFrame, personal, backLink] = await Promise.all([
-    getStorageProvider(config).catch(() => null),
-    // The page never waits for ffmpeg: it names a frame made before, and
-    // otherwise starts one for its player.
-    type.kind === 'video' ? readyVideoPoster(file) : null,
-    ownerEmbed(file, appearance.sharing).catch(() => null),
+  const needsVideo = type.kind === 'video'
+  const needsPersonal = appearance.sharing.personalEmbeds
+  const needsBackLink = Boolean(
     referer && file.folderId && file.visibility === 'PUBLIC'
-      ? sharedFolderBackLink(file, referer)
-      : null,
-  ])
-  const signedStorage = storage?.kind === 's3'
+  )
+
+  let signedStorage = false
+  let videoFrame: Awaited<ReturnType<typeof readyVideoPoster>> = null
+  let personal: PersonalEmbed | null = null
+  let backLink: PublicBackLinkTarget | null = null
+
+  if (needsVideo || needsPersonal || needsBackLink) {
+    const [storage, resolvedVideo, resolvedPersonal, resolvedBackLink] =
+      await Promise.all([
+        getStorageProvider(config).catch(() => null),
+        // The page never waits for ffmpeg: it names a frame made before, and
+        // otherwise starts one for its player.
+        needsVideo ? readyVideoPoster(file) : null,
+        needsPersonal
+          ? ownerEmbed(file, appearance.sharing).catch(() => null)
+          : null,
+        needsBackLink ? sharedFolderBackLink(file, referer!) : null,
+      ])
+    signedStorage = storage?.kind === 's3'
+    videoFrame = resolvedVideo
+    personal = resolvedPersonal
+    backLink = resolvedBackLink
+  } else {
+    const storage = await getStorageProvider(config).catch(() => null)
+    signedStorage = storage?.kind === 's3'
+  }
 
   // This request passed the access check and is being counted. A public page
   // that would come out the same as last time is sent again before rendering
@@ -836,26 +856,7 @@ export async function renderFileSharePage(
     !file.password &&
     providedPassword === undefined &&
     acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
-      ? JSON.stringify([
-          origin,
-          userUrlId,
-          file.id,
-          file.name,
-          file.urlPath,
-          file.mimeType,
-          file.size,
-          file.uploadedAt,
-          file.uploadOptions,
-          file.folderId,
-          file.user.name,
-          file.user.image,
-          personal,
-          embedCardUsesViews(appearance.sharing, personal) ? file.views : 0,
-          signedStorage,
-          videoFrame,
-          backLink,
-          expiresAt && [expiryNotice(expiresAt), expiresSoon(expiresAt)],
-        ])
+      ? `${origin}\0${userUrlId}\0${file.id}\0${file.name}\0${file.urlPath}\0${file.mimeType}\0${file.size}\0${file.uploadedAt.getTime()}\0${file.uploadOptions ? JSON.stringify(file.uploadOptions) : ''}\0${file.folderId ?? ''}\0${file.user.name ?? ''}\0${file.user.image ?? ''}\0${personal ? JSON.stringify(personal) : ''}\0${embedCardUsesViews(appearance.sharing, personal) ? file.views : 0}\0${signedStorage ? 1 : 0}\0${videoFrame ? `${videoFrame.width}x${videoFrame.height}` : ''}\0${backLink ? JSON.stringify(backLink) : ''}\0${expiresAt ? `${expiryNotice(expiresAt)}\0${expiresSoon(expiresAt) ? 1 : 0}` : ''}`
       : null
   const reused = key ? reusedPage(config, key) : null
   if (reused) {

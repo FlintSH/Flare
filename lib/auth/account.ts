@@ -110,6 +110,58 @@ async function accountWithPrisma(
 
 type ConfigRevCols = { configId: string | null; configXmin: string | null }
 
+export type DirectSignInRow = AccountRead &
+  ConfigRevCols & {
+    sessionId: string
+    lastSeenAt: Date
+    expiresAt: Date
+  }
+
+export function signInCteSql(
+  userParam: string,
+  sessionParam: string,
+  versionParam: string
+): string {
+  return `SELECT ${ACCOUNT_COLUMNS}, s."id" AS "sessionId", s."lastSeenAt", s."expiresAt",
+           c."id" AS "configId", c.xmin::text AS "configXmin"
+         FROM "User" u JOIN "BrowserSession" s ON s."userId" = u."id"
+         LEFT JOIN "Config" c ON c."key" = 'flare_config'
+         WHERE u."id" = ${userParam} AND s."id" = ${sessionParam} AND s."sessionVersion" = ${versionParam} AND s."revokedAt" IS NULL
+           AND s."expiresAt" > (NOW() AT TIME ZONE 'UTC')`
+}
+
+export async function resolveDirectSignInRow(
+  token: AuthJWT,
+  row: DirectSignInRow
+): Promise<{
+  account: Account
+  browserSession: {
+    id: string
+    userId: string
+    lastSeenAt: Date
+    expiresAt: Date
+  }
+}> {
+  const {
+    sessionId,
+    lastSeenAt,
+    expiresAt,
+    configId,
+    configXmin,
+    everyone,
+    ...user
+  } = row
+  const configRev = toConfigRevision(configId, configXmin)
+  noteRequestConfigRevision(configRev)
+  const emailConfig = await withConfigRevision(configRev, getEmailConfig)
+  const account = accountFrom(user, [everyone, emailConfig])
+  void oncePerRequest(`account:${token.id}`, async () => account)
+  return {
+    account,
+    browserSession: { id: sessionId, userId: token.id, lastSeenAt, expiresAt },
+  }
+}
+
 function toConfigRevision(
   configId: string | null,
   configXmin: string | null
@@ -225,8 +277,8 @@ export async function findSignIn(token: AuthJWT) {
          FROM "User" u JOIN "BrowserSession" s ON s."userId" = u."id"
          LEFT JOIN "Config" c ON c."key" = 'flare_config'
          WHERE u."id" = $1 AND s."id" = $2 AND s."sessionVersion" = $3 AND s."revokedAt" IS NULL
-           AND s."expiresAt" > $4::text::timestamptz AT TIME ZONE 'UTC'`,
-        [id, sessionId, sessionVersion, new Date().toISOString()]
+           AND s."expiresAt" > (NOW() AT TIME ZONE 'UTC')`,
+        [id, sessionId, sessionVersion]
       )
       if (!row) return { direct: true, found: null, configRev: null }
       const {

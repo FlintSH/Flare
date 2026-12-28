@@ -2,21 +2,16 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { isIP } from 'node:net'
 
-import { auditSettled } from '@/lib/audit'
-import { countsSettled } from '@/lib/database/counts'
-import { closePgPool, openDirectPool } from '@/lib/database/pg'
-import { prisma } from '@/lib/database/prisma'
+import { openDirectPool } from '@/lib/database/pg'
 import {
   listenHost,
   listenPort,
   recordListenPort,
 } from '@/lib/http/listen-address'
 import { loggers } from '@/lib/logger'
-import { runStartupTasks } from '@/lib/startup'
 
 import { createApp } from './app'
 import { CONNECTION_LIMITS, createRequestHandler, listen } from './connections'
-import { untilDelivered } from './delivery'
 
 const logger = loggers.startup
 
@@ -84,6 +79,7 @@ async function startVite(flarePort: number) {
 }
 
 async function startServer() {
+  openDirectPool()
   const port = listenPort()
   const app = createApp()
   const serve = (hostname: string, port: number) =>
@@ -113,8 +109,7 @@ async function startServer() {
     boundPort = announce('Flare server', prodServer)
   }
 
-  void runStartupTasks()
-  openDirectPool()
+  void import('@/lib/startup').then(({ runStartupTasks }) => runStartupTasks())
 
   let shuttingDown = false
   const shutdown = async (signal: NodeJS.Signals) => {
@@ -132,6 +127,19 @@ async function startServer() {
       // Development doesn't wait for them.
       await server.stop(vite !== undefined)
       await vite?.close()
+      const [
+        { countsSettled },
+        { auditSettled },
+        { closePgPool },
+        { prisma },
+        { untilDelivered },
+      ] = await Promise.all([
+        import('@/lib/database/counts'),
+        import('@/lib/audit'),
+        import('@/lib/database/pg'),
+        import('@/lib/database/prisma'),
+        import('./delivery'),
+      ])
       await Promise.all([countsSettled(), auditSettled()])
       await closePgPool()
       await prisma.$disconnect()

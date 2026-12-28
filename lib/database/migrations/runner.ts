@@ -11,6 +11,7 @@ import {
   pendingMigrations,
   readHistory,
   recordApplied,
+  recordBatchApplied,
   recordFailure,
   recordFinish,
   recordRollback,
@@ -189,6 +190,24 @@ export async function applyMigrations(
       return await client.$transaction(
         async (tx) => {
           await createHistory(tx)
+          if (
+            migrations.length > 1 &&
+            migrations.every(
+              (m): m is { name: string; script: string } => m.script !== null
+            )
+          ) {
+            for (const migration of migrations) {
+              options.signal?.throwIfAborted()
+              options.onApply?.(migration.name)
+            }
+            options.signal?.throwIfAborted()
+            const body = migrations
+              .map((m) => `EXECUTE ${quote(m.script)};`)
+              .join(' ')
+            await tx.$executeRawUnsafe(`DO ${quote(`BEGIN ${body} END`)}`)
+            await recordBatchApplied(tx, migrations)
+            return migrations.map(({ name }) => name)
+          }
           return applyEach(tx, migrations, options)
         },
         { timeout: ONE_DAY_MS }

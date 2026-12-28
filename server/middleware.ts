@@ -1,8 +1,28 @@
 import { requestPathname } from '@/lib/http/request'
-import { checkAuthentication } from '@/lib/middleware/auth-checker'
 import { PUBLIC_PATHS, isFileUrlPath } from '@/lib/middleware/constants'
 import { CONSENT_PATH } from '@/lib/oauth/constants'
 import { isSetupPath } from '@/lib/setup/navigation'
+
+let authCheckerMod: typeof import('@/lib/middleware/auth-checker') | undefined
+let authCheckerLoading:
+  Promise<typeof import('@/lib/middleware/auth-checker')> | undefined
+
+function loadAuthChecker() {
+  if (authCheckerMod) return authCheckerMod
+  if (!authCheckerLoading) {
+    authCheckerLoading = import('@/lib/middleware/auth-checker').then(
+      (mod) => {
+        authCheckerMod = mod
+        return mod
+      },
+      (error) => {
+        authCheckerLoading = undefined
+        throw error
+      }
+    )
+  }
+  return authCheckerLoading
+}
 
 const GLOBAL_SECURITY_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ['X-Content-Type-Options', 'nosniff'],
@@ -42,6 +62,8 @@ export async function evaluatePageMiddleware(
     isSetupPath(pathname)
   )
     return null
+  const mod = loadAuthChecker()
+  const { checkAuthentication } = mod instanceof Promise ? await mod : mod
   return checkAuthentication(request)
 }
 

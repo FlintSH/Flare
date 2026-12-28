@@ -1,6 +1,8 @@
 import { promisify } from 'node:util'
 import { gzip, gzipSync } from 'node:zlib'
 
+import { preEncodedBody } from './response'
+
 const gzipAsync = promisify(gzip)
 
 /**
@@ -119,8 +121,8 @@ export async function gzipBytes(
     return (await gzipAsync(bytes)) as Buffer<ArrayBuffer>
   }
   return typeof Bun !== 'undefined'
-    ? Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>)
-    : (gzipSync(bytes) as Buffer<ArrayBuffer>)
+    ? Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 })
+    : (gzipSync(bytes, { level: 1 }) as Buffer<ArrayBuffer>)
 }
 
 function withHeaders(
@@ -143,10 +145,10 @@ function withHeaders(
  * both forms apart.
  * HEAD keeps the uncompressed headers.
  */
-export async function compressResponse(
+export function compressResponse(
   request: Request,
   response: Response
-): Promise<Response> {
+): Response | Promise<Response> {
   if (!compressible(response)) return response
   response.headers.append('Vary', 'Accept-Encoding')
   const declared = response.headers.get('content-length')
@@ -158,6 +160,26 @@ export async function compressResponse(
   )
     return response
 
+  const preEncoded = preEncodedBody(response)
+  if (preEncoded && preEncoded.byteLength <= SYNC_GZIP_BYTES) {
+    if (!worthCompressing(preEncoded.byteLength)) return response
+    const gzipped =
+      typeof Bun !== 'undefined'
+        ? Bun.gzipSync(preEncoded, { level: 1 })
+        : (gzipSync(preEncoded, { level: 1 }) as Buffer<ArrayBuffer>)
+    const headers = response.headers
+    headers.set('Content-Encoding', 'gzip')
+    headers.set('Content-Length', String(gzipped.byteLength))
+    return withHeaders(response, headers, gzipped)
+  }
+
+  return compressResponseAsync(response, declared)
+}
+
+async function compressResponseAsync(
+  response: Response,
+  declared: string | null
+): Promise<Response> {
   const headers = response.headers
   let bytes: Uint8Array
   if (declared !== null) {
