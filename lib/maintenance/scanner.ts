@@ -25,6 +25,7 @@ import {
   type StoredMissingFile,
   type StoredOrphanCandidate,
   type StoredStorageScan,
+  pick,
   readStoredScan,
   saveStoredScan,
 } from './store'
@@ -163,11 +164,8 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
   const {
     referenced: referencedByFiles,
     total: fileCount,
-    otherTargetFileCount,
-    unknownTargetFileCount,
     activeTargetFileCount,
-    missingTotalCount,
-    missingFiles,
+    ...fileStats
   } = await compareFiles(
     new Set(listing.objects.map((obj) => obj.path)),
     target,
@@ -247,11 +245,9 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     .sort((a, b) => b.bytes - a.bytes)
 
   // Inspect expired local chunk sessions & orphaned local multipart directories.
-  // Track every upload ID referenced by a session metadata file (active or expired)
+  // `refs.activeUploadIds` holds every session metadata upload ID (active or expired)
   // so an expired session is not double-counted alongside its multipart directory.
-  const trackedLocalUploadIds = new Set<string>()
   for (const session of refs.chunkSessions) {
-    trackedLocalUploadIds.add(session.s3UploadId)
     if (startedAt - session.lastActivity > CHUNK_SESSION_TTL_MS) {
       addTempArtifact({
         id: `session:${session.id}`,
@@ -268,7 +264,7 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     for (const dirName of mpDirs) {
       if (
         !LOCAL_MULTIPART_DIR_PATTERN.test(dirName) ||
-        trackedLocalUploadIds.has(dirName)
+        refs.activeUploadIds.has(dirName)
       )
         continue
       const summary = await inspectLocalMultipartDir(dirName).catch(() => null)
@@ -314,7 +310,7 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     !missingCheckSkipped &&
     activeTargetFileCount > 0 &&
     (listing.objects.length === 0 ||
-      missingTotalCount / activeTargetFileCount > 0.5)
+      fileStats.missingTotalCount / activeTargetFileCount > 0.5)
 
   const restoreReasons: string[] = []
   if (orphansTotalCount > 0 && fileCount === 0) {
@@ -369,8 +365,7 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     referencedObjects,
     skippedRecentCount,
     skippedSymlinks: listing.skippedSymlinks,
-    otherTargetFileCount,
-    unknownTargetFileCount,
+    ...fileStats,
     suspectedUnmount,
     suspectedRestore,
     restoreReasons,
@@ -379,8 +374,6 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     orphans,
     orphanPrefixes,
     missingCheckSkipped,
-    missingTotalCount,
-    missingFiles,
     tempArtifactsTotalCount,
     tempArtifactsTotalBytes,
     tempArtifacts,
@@ -396,19 +389,10 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
     action: 'maintenance.scan',
     targetType: 'setting',
     targetName: 'Maintenance',
-    details: {
-      scanId: scan.scanId,
-      provider: scan.provider,
-      objectsScanned: scan.objectsScanned,
-      orphansTotalCount: scan.orphansTotalCount,
-      orphansTotalBytes: scan.orphansTotalBytes,
-      missingTotalCount: scan.missingTotalCount,
-      unknownTargetFileCount: scan.unknownTargetFileCount,
-      tempArtifactsTotalCount: scan.tempArtifactsTotalCount,
-      truncated: scan.truncated,
-      suspectedUnmount: scan.suspectedUnmount,
-      suspectedRestore: scan.suspectedRestore,
-    },
+    details: pick(
+      scan,
+      'scanId provider objectsScanned orphansTotalCount orphansTotalBytes missingTotalCount unknownTargetFileCount tempArtifactsTotalCount truncated suspectedUnmount suspectedRestore'
+    ),
   })
   return scan
 }

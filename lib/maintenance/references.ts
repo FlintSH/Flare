@@ -1,13 +1,15 @@
+import { Prisma } from '@prisma/client'
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type FlareConfig, getConfig } from '@/lib/config'
 import { faviconVersion } from '@/lib/customization/favicon'
 import { prisma } from '@/lib/database/prisma'
-import { OCR_MODEL, ocrModelDirectory } from '@/lib/ocr/model'
+import { OCR_MODEL, ocrModelDirectory, ocrModelState } from '@/lib/ocr/model'
 import {
   VISUAL_MODEL,
   modelDirectory as visualModelDirectory,
+  modelState as visualModelState,
 } from '@/lib/search/visual/model'
 import { safeJoin, validateStoragePath } from '@/lib/security/paths'
 import {
@@ -23,6 +25,21 @@ import type { BlockedStorageDeletionItem, OrphanCategory } from './types'
 export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'uploads', '.parts')
 export const LOCAL_MULTIPART_DIR_PATTERN = /^local-[A-Za-z0-9-]+$/
+export const EXPIRY_EVENT_TYPES = [
+  'file.schedule-expiration',
+  'file.expired',
+] as const
+
+export const DRIFTED_USERS_FROM = Prisma.sql`
+  FROM "User" u
+  LEFT JOIN (
+    SELECT "userId", SUM(size) AS actual_mb
+    FROM "File"
+    GROUP BY "userId"
+  ) f ON f."userId" = u.id
+  WHERE ABS(u."storageUsed" - COALESCE(f.actual_mb, 0)) > 0.01
+     OR u."storageUsed" < 0
+`
 
 export function matchesStorageTarget(
   rawTarget: unknown,
@@ -43,6 +60,7 @@ export function managedLocalModels(
       purpose: 'OCR text recognition',
       enabled: general.ocr.enabled,
       dir: ocrModelDirectory(),
+      readState: ocrModelState,
     },
     {
       id: VISUAL_MODEL.id,
@@ -51,6 +69,7 @@ export function managedLocalModels(
       purpose: 'Visual search',
       enabled: general.visualSearch.enabled,
       dir: visualModelDirectory(),
+      readState: visualModelState,
     },
   ]
 }
@@ -162,16 +181,11 @@ function extractUserStoragePrefix(
   return first
 }
 
-interface ChunkSessionInventory {
-  sessions: ActiveChunkSessionRef[]
-  unreadableCount: number
-}
-
 /**
  * Reads all chunked upload session metadata files currently in `tmp/uploads`,
  * reporting how many session files could not be read or parsed safely.
  */
-async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
+async function readChunkSessionInventory() {
   let entries: string[]
   try {
     entries = await readdir(CHUNK_TEMP_DIR)
@@ -218,31 +232,13 @@ async function readChunkSessionInventory(): Promise<ChunkSessionInventory> {
   return { sessions, unreadableCount }
 }
 
-export interface ProtectedReferenceSet {
-  /**
-   * Canonical `uploads/...` paths currently owned by config, active sessions,
-   * or DB rows other than files.
-   */
-  paths: Set<string>
-  /** Known user `urlId` values and historical file/deletion/session prefixes. */
-  knownUrlIds: Set<string>
-  /** Active chunk session `s3UploadId`s so multipart cleanup skips live uploads. */
-  activeUploadIds: Set<string>
-  /** Every local chunk session file discovered in `tmp/uploads`. */
-  chunkSessions: ActiveChunkSessionRef[]
-  /** Session files that could not be read, so what they own is unknown. */
-  unreadableSessions: number
-}
-
 /**
  * Builds the allowlist of storage paths that Flare currently owns across
  * avatars (versioned & legacy), favicons, data exports, storage deletions
  * (including `writePending`), and active chunked uploads. Files are too many
  * to hold: only their folders are read, and a scan compares their paths itself.
  */
-export async function collectProtectedReferences(
-  activeTarget: StorageTarget
-): Promise<ProtectedReferenceSet> {
+export async function collectProtectedReferences(activeTarget: StorageTarget) {
   const [fileFolders, users, exportsRows, deletions, config, sessionInventory] =
     await Promise.all([
       prisma.$queryRaw<{ path: string; storageTarget: unknown }[]>`
@@ -347,29 +343,23 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
   const withoutPrefix = canonical.slice('uploads/'.length)
   const pathVariants = [canonical, withoutPrefix]
 
+  const byPath = { where: { path: { in: pathVariants } }, select: { id: true } }
   const [fileHit, deletionHit, exportHit, config, { sessions }] =
     await Promise.all([
-      prisma.file.findFirst({
-        where: { path: { in: pathVariants } },
-        select: { id: true },
-      }),
-      prisma.storageDeletion.findFirst({
-        where: { path: { in: pathVariants } },
-        select: { id: true },
-      }),
-      prisma.dataExport.findFirst({
-        where: { path: { in: pathVariants } },
-        select: { id: true },
-      }),
+      prisma.file.findFirst(byPath),
+      prisma.storageDeletion.findFirst(byPath),
+      prisma.dataExport.findFirst(byPath),
       getConfig(),
       readChunkSessionInventory(),
     ])
 
-  if (fileHit || deletionHit || exportHit) return true
-
-  if (sessions.some((session) => session.fileKey === canonical)) {
+  if (
+    fileHit ||
+    deletionHit ||
+    exportHit ||
+    sessions.some((s) => s.fileKey === canonical)
+  )
     return true
-  }
 
   if (canonical.startsWith('uploads/avatars/')) {
     const filename = canonical.slice('uploads/avatars/'.length)
@@ -391,27 +381,6 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
   )
 }
 
-type SavedStorageConfig = FlareConfig['settings']['general']['storage']
-
-/**
- * Matches `getStorageProviderForTarget` in `lib/storage/target-provider.ts`:
- * local targets remain reachable even when S3 is active, and S3 targets remain
- * reachable when saved S3 settings still name the same bucket/region/endpoint.
- */
-export function isTargetReachableByWorker(
-  target: StorageTarget,
-  savedStorage: SavedStorageConfig
-): boolean {
-  if (target.provider === 'local') return true
-  if (!savedStorage.s3.bucket.trim()) return false
-  return sameStorageTarget(s3StorageTarget(savedStorage.s3), target)
-}
-
-export type StorageDeletionDisposition =
-  | { kind: 'active_write_pending' }
-  | { kind: 'blocked'; reason: BlockedStorageDeletionItem['reason'] }
-  | { kind: 'reachable' }
-
 export function classifyStorageDeletionRow(
   row: {
     provider: string
@@ -420,9 +389,12 @@ export function classifyStorageDeletionRow(
     writePending: boolean
     createdAt: Date
   },
-  savedStorage: SavedStorageConfig,
+  savedStorage: FlareConfig['settings']['general']['storage'],
   staleWriteBefore: Date
-): StorageDeletionDisposition {
+):
+  | { kind: 'active_write_pending' }
+  | { kind: 'blocked'; reason: BlockedStorageDeletionItem['reason'] }
+  | { kind: 'reachable' } {
   if (row.writePending) {
     return row.createdAt.getTime() <= staleWriteBefore.getTime()
       ? { kind: 'blocked', reason: 'stale_write_pending' }
@@ -437,7 +409,12 @@ export function classifyStorageDeletionRow(
   ) {
     return { kind: 'blocked', reason: 'unknown_target' }
   }
-  if (!isTargetReachableByWorker(parsedTarget, savedStorage)) {
+  // Matches `getStorageProviderForTarget`: local targets stay reachable even when S3 is active.
+  if (
+    parsedTarget.provider !== 'local' &&
+    (!savedStorage.s3.bucket.trim() ||
+      !sameStorageTarget(s3StorageTarget(savedStorage.s3), parsedTarget))
+  ) {
     return { kind: 'blocked', reason: 'target_changed' }
   }
   return { kind: 'reachable' }
