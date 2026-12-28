@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { brotliCompress, constants as zlibConstants } from 'node:zlib'
@@ -193,6 +195,46 @@ async function listPackages() {
   )
 }
 
+/**
+ * Start tsc before loading Vite. Its first run needs several GB on its own,
+ * so only overlap an incremental check on a machine that can fit both.
+ */
+async function buildClient() {
+  const checking =
+    process.env.FLARE_SKIP_BUILD_TYPECHECK === '1'
+      ? undefined
+      : Bun.spawn(['bun', '--bun', 'x', 'tsc', '--noEmit'], {
+          stdio: ['inherit', 'inherit', 'inherit'],
+        }).exited
+  const minimum = 8 * 1024 ** 3
+  const parallel =
+    availableParallelism() > 1 &&
+    process.availableMemory() >= minimum &&
+    (process.constrainedMemory() || Infinity) >= minimum &&
+    existsSync('tsconfig.tsbuildinfo')
+
+  async function checkTypes() {
+    if (checking && (await checking) !== 0)
+      throw new Error('Type checking failed')
+  }
+
+  if (!parallel) await checkTypes()
+  try {
+    const { build } = await import('vite')
+    // buildEnd runs before Vite empties dist/client. A failed check must
+    // leave the previous build in place.
+    await build({
+      plugins: [{ name: 'flare:check-types', buildEnd: checkTypes }],
+    })
+  } finally {
+    // Let tsc finish writing its incremental file even if Vite failed to load.
+    await checking
+  }
+}
+
+const withClient = process.argv[2] === '--build-client'
+if (withClient) await buildClient()
+
 const started = performance.now()
 process.env.NODE_ENV = 'production'
 
@@ -211,7 +253,7 @@ await bundle({
 await listPackages()
 
 // The Dockerfile names a folder for the image's Bun.
-const bunFolder = process.argv[2]
+const bunFolder = process.argv[withClient ? 3 : 2]
 if (bunFolder) await compileIntoBun(bunFolder)
 
 const compressedCount = await precompressClientAssets(
