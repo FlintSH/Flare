@@ -42,6 +42,7 @@ vi.mock('@/lib/email/account', async (original) => {
   const { assertFreshIdentity } = await import('@/lib/auth/security/service')
   const { prisma } = await import('@/lib/database/prisma')
   const { HttpError } = await import('@/lib/http/errors')
+  const { getEmailConfig } = await import('@/lib/email/config')
   const { currentAddressMustVerify } = await import('@/lib/email/eligibility')
   const { claimEmail } = await import('@/lib/users/email-claim')
   type Account = Parameters<
@@ -65,7 +66,7 @@ vi.mock('@/lib/email/account', async (original) => {
       await prove(account, password)
       if (email === account.user.email)
         throw new HttpError(400, 'Choose a different email address.')
-      if (currentAddressMustVerify(account.user, account.config))
+      if (currentAddressMustVerify(account.user, await getEmailConfig()))
         throw new HttpError(
           400,
           'Your current email must be verified before changing it.'
