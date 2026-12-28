@@ -55,7 +55,7 @@ export interface InvitePolicyView {
   activeCount: number
 }
 
-export const INVITE_EXPIRY_OPTIONS: readonly {
+const INVITE_EXPIRY_OPTIONS: readonly {
   hours: number | null
   label: string
 }[] = [
@@ -67,7 +67,7 @@ export const INVITE_EXPIRY_OPTIONS: readonly {
   { hours: null, label: 'Never' },
 ]
 
-export const INVITE_USE_OPTIONS: readonly (number | null)[] = [
+const INVITE_USE_OPTIONS: readonly (number | null)[] = [
   1,
   5,
   10,

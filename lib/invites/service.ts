@@ -4,16 +4,13 @@ import { z } from 'zod'
 import { readConfig } from '@/lib/config'
 import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
-import {
-  type Permission,
-  type RoleSummary,
-  hasPermission,
-} from '@/lib/permissions/catalog'
-import { EVERYONE_ROLE, canGrantRole } from '@/lib/permissions/policy'
+import { type RoleSummary, hasPermission } from '@/lib/permissions/catalog'
+import { canGrantRole } from '@/lib/permissions/policy'
 import { setEveryonePermission } from '@/lib/permissions/roles'
 import {
   PermissionError,
   type UserAccess,
+  findEveryoneRole,
   getActingAccess,
   getUserAccess,
   requireActorPermission,
@@ -25,9 +22,7 @@ import { isLinkToken } from '@/lib/security/link-token'
 import type { InviteCreateInput } from './policy'
 import {
   INVITE_LINK_MESSAGES,
-  type InviteLimits,
   type InviteLinkStatus,
-  type InvitePolicyView,
   type InviteStatus,
   type InviteView,
   MAX_ACTIVE_INVITES,
@@ -67,7 +62,7 @@ const inviteSelect = {
 type InviteRecord = Prisma.InviteGetPayload<{ select: typeof inviteSelect }>
 
 /** Ended links can never work again; this also includes paused links. */
-function currentInviteWhere(now: Date): Prisma.InviteWhereInput {
+function currentInviteWhere(now = new Date()): Prisma.InviteWhereInput {
   return {
     revokedAt: null,
     AND: [
@@ -79,14 +74,39 @@ function currentInviteWhere(now: Date): Prisma.InviteWhereInput {
   }
 }
 
-async function readInviteLimits(client: Client): Promise<InviteLimits> {
-  return (await readConfig(client)).settings.general.registrations.inviteLimits
+/** People who can create accounts directly gain nothing from invite limits. */
+async function inviteLimitsFor(client: Client, access: UserAccess) {
+  return hasPermission(access, 'users.create')
+    ? null
+    : (await readConfig(client)).settings.general.registrations.inviteLimits
 }
 
-/** People who can create accounts directly gain nothing from invite limits. */
-function limitsFor(access: UserAccess, limits: InviteLimits) {
-  return hasPermission(access, 'users.create') ? null : limits
+function activeInviteCount(client: Client, creatorId: string) {
+  return client.invite.count({ where: { creatorId, ...currentInviteWhere() } })
 }
+
+function invitePermission(access: UserAccess, own: boolean) {
+  if (own && hasPermission(access, 'invites.create')) return 'invites.create'
+  if (hasPermission(access, 'invites.manage')) return 'invites.manage'
+  return null
+}
+
+function lockInvite(
+  tx: Prisma.TransactionClient,
+  where: { id: string } | { tokenHash: string }
+) {
+  return 'id' in where
+    ? tx.$queryRaw<
+        { id: string }[]
+      >`SELECT "id" FROM "Invite" WHERE "id" = ${where.id} FOR UPDATE`
+    : tx.$queryRaw<
+        { id: string }[]
+      >`SELECT "id" FROM "Invite" WHERE "tokenHash" = ${where.tokenHash} FOR UPDATE`
+}
+
+const presentRoles = (
+  roles: readonly { id: string; name: string; color: string }[]
+) => roles.map(({ id, name, color }) => ({ id, name, color }))
 
 /**
  * Whether the creator could still create this invite, by the checks
@@ -130,14 +150,11 @@ function present(
     revokedAt: record.revokedAt?.toISOString() ?? null,
     createdAt: record.createdAt.toISOString(),
     creator: record.creator,
-    roles: record.roles.map(({ id, name, color }) => ({ id, name, color })),
+    roles: presentRoles(record.roles),
     members: record.members,
     memberCount: record._count.members,
     token: own && current ? readInviteToken(record.token) : null,
-    canRevoke:
-      current &&
-      ((own && hasPermission(viewer, 'invites.create')) ||
-        hasPermission(viewer, 'invites.manage')),
+    canRevoke: current && invitePermission(viewer, own) !== null,
   }
 }
 
@@ -149,25 +166,6 @@ export const inviteListQuerySchema = z.object({
 })
 export type InviteListQuery = z.infer<typeof inviteListQuerySchema>
 
-export async function getInvitePolicy(
-  userId: string,
-  access: UserAccess
-): Promise<InvitePolicyView> {
-  const [limits, activeCount] = await Promise.all([
-    readInviteLimits(prisma),
-    prisma.invite.count({
-      where: { creatorId: userId, ...currentInviteWhere(new Date()) },
-    }),
-  ])
-  return {
-    canCreate: hasPermission(access, 'invites.create'),
-    canManage: hasPermission(access, 'invites.manage'),
-    canGrantRoles: hasPermission(access, 'users.roles'),
-    limits: limitsFor(access, limits),
-    activeCount,
-  }
-}
-
 /** A caller's own last check, run under the role lock. Throw to refuse. */
 type InviteCheck = (tx: Prisma.TransactionClient) => Promise<void>
 
@@ -177,20 +175,15 @@ export async function listInvites(
   query: InviteListQuery,
   check?: InviteCheck
 ) {
-  const required: Permission =
-    query.scope === 'all' ? 'invites.manage' : 'invites.create'
-  if (
-    !hasPermission(access, required) &&
-    !(query.scope === 'mine' && hasPermission(access, 'invites.manage'))
-  )
+  if (!invitePermission(access, query.scope === 'mine'))
     throw new PermissionError('Permission denied')
-  const now = new Date()
+  const activeWhere = currentInviteWhere()
   const where: Prisma.InviteWhereInput = {
     ...(query.scope === 'mine' ? { creatorId: userId } : {}),
     ...(query.status === 'active'
-      ? currentInviteWhere(now)
+      ? activeWhere
       : query.status === 'ended'
-        ? { NOT: currentInviteWhere(now) }
+        ? { NOT: activeWhere }
         : {}),
   }
   const readPage = async (client: Client) => {
@@ -213,17 +206,27 @@ export async function listInvites(
         return readPage(tx)
       })
     : await readPage(prisma)
-  const creators = await getActingAccess([
-    ...new Set(
-      records
-        .filter((record) => inviteStatus(record) === 'active')
-        .map((record) => record.creatorId)
-    ),
+  const [creators, limits, activeCount] = await Promise.all([
+    getActingAccess([
+      ...new Set(
+        records
+          .filter((record) => inviteStatus(record) === 'active')
+          .map((record) => record.creatorId)
+      ),
+    ]),
+    inviteLimitsFor(prisma, access),
+    activeInviteCount(prisma, userId),
   ])
   return {
     invites: records.map((record) => present(record, userId, access, creators)),
     pagination: { total, pageCount, page, limit: query.limit },
-    policy: await getInvitePolicy(userId, access),
+    policy: {
+      canCreate: hasPermission(access, 'invites.create'),
+      canManage: hasPermission(access, 'invites.manage'),
+      canGrantRoles: hasPermission(access, 'users.roles'),
+      limits,
+      activeCount,
+    },
   }
 }
 
@@ -232,14 +235,14 @@ export async function createInvite(
   input: InviteCreateInput,
   check?: InviteCheck
 ) {
-  const { invite, token } = await prisma.$transaction(async (tx) => {
+  const { invite, token, access } = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
     const access = await requireActorPermission(tx, actorId, 'invites.create')
     const roles = input.roleIds.length
       ? await validateRoleAssignment(tx, actorId, null, input.roleIds)
       : []
     await check?.(tx)
-    const limits = limitsFor(access, await readInviteLimits(tx))
+    const limits = await inviteLimitsFor(tx, access)
     if (limits) {
       if (input.maxUses === null || input.maxUses > limits.usesPerInvite)
         throw new PermissionError(
@@ -258,11 +261,8 @@ export async function createInvite(
         )
     }
     // lockRoleChanges serializes creation, so concurrent requests cannot exceed a limit.
-    const active = await tx.invite.count({
-      where: { creatorId: actorId, ...currentInviteWhere(new Date()) },
-    })
     const allowed = limits?.activeInvites ?? MAX_ACTIVE_INVITES
-    if (active >= allowed)
+    if ((await activeInviteCount(tx, actorId)) >= allowed)
       throw new PermissionError(
         `You can have ${allowed} active ${allowed === 1 ? 'invite' : 'invites'} at a time. Revoke one or wait for one to be used or expire.`,
         409
@@ -291,9 +291,8 @@ export async function createInvite(
       },
       select: inviteSelect,
     })
-    return { invite: created, token: generated.token }
+    return { invite: created, token: generated.token, access }
   })
-  const access = await getUserAccess(actorId)
   return {
     ...present(invite, actorId, access, new Map([[actorId, access]])),
     token,
@@ -301,13 +300,10 @@ export async function createInvite(
 }
 
 export async function revokeInvite(actorId: string, id: string) {
-  const record = await prisma.$transaction(async (tx) => {
+  const { record, access } = await prisma.$transaction(async (tx) => {
     // Same lock order as registration: global role lock first, then the row.
     await lockRoleChanges(tx)
-    const locked = await tx.$queryRaw<
-      { id: string }[]
-    >`SELECT "id" FROM "Invite" WHERE "id" = ${id} FOR UPDATE`
-    const invite = locked.length
+    const invite = (await lockInvite(tx, { id })).length
       ? await tx.invite.findUnique({
           where: { id },
           select: {
@@ -319,32 +315,30 @@ export async function revokeInvite(actorId: string, id: string) {
           },
         })
       : null
-    const access = await getUserAccess(actorId, tx)
-    const own = invite?.creatorId === actorId
-    if (
-      !invite ||
-      (!hasPermission(access, 'invites.manage') &&
-        !(own && hasPermission(access, 'invites.create')))
-    )
-      throw new PermissionError('Invite not found', 404)
-    await requireActorPermission(
-      tx,
-      actorId,
-      own && hasPermission(access, 'invites.create')
-        ? 'invites.create'
-        : 'invites.manage'
-    )
+    const permission =
+      invite &&
+      invitePermission(
+        await getUserAccess(actorId, tx),
+        invite.creatorId === actorId
+      )
+    if (!permission) throw new PermissionError('Invite not found', 404)
+    const access = await requireActorPermission(tx, actorId, permission)
     // Already ended links ('revoked', 'used', 'expired') keep their terminal status;
     // paused links still report inviteStatus === 'active' and can be revoked.
-    return inviteStatus(invite) !== 'active'
-      ? tx.invite.findUniqueOrThrow({ where: { id }, select: inviteSelect })
-      : tx.invite.update({
-          where: { id },
-          data: { revokedAt: new Date() },
-          select: inviteSelect,
-        })
+    const record =
+      inviteStatus(invite) !== 'active'
+        ? await tx.invite.findUniqueOrThrow({
+            where: { id },
+            select: inviteSelect,
+          })
+        : await tx.invite.update({
+            where: { id },
+            data: { revokedAt: new Date() },
+            select: inviteSelect,
+          })
+    return { record, access }
   })
-  return present(record, actorId, await getUserAccess(actorId), new Map())
+  return present(record, actorId, access, new Map())
 }
 
 /** Read-only preview for the registration page; registration rechecks under lock. */
@@ -370,7 +364,7 @@ export async function inspectInvite(token: unknown): Promise<
   return {
     status,
     inviterName: record.creator.name,
-    roles: record.roles.map(({ id, name, color }) => ({ id, name, color })),
+    roles: presentRoles(record.roles),
   }
 }
 
@@ -383,9 +377,7 @@ export async function redeemInvite(
   token: unknown
 ) {
   if (!isLinkToken(token)) throw new InviteError('invalid')
-  const locked = await tx.$queryRaw<
-    { id: string }[]
-  >`SELECT "id" FROM "Invite" WHERE "tokenHash" = ${hashInviteToken(token)} FOR UPDATE`
+  const locked = await lockInvite(tx, { tokenHash: hashInviteToken(token) })
   if (!locked.length) throw new InviteError('invalid')
   const invite = await tx.invite.findUniqueOrThrow({
     where: { id: locked[0].id },
@@ -419,11 +411,9 @@ export async function redeemInvite(
 }
 
 export async function everyoneCanInvite() {
-  const everyone = await prisma.role.findUnique({
-    where: { systemKey: EVERYONE_ROLE },
-    select: { permissions: true },
-  })
-  return Boolean(everyone?.permissions.includes('invites.create'))
+  return Boolean(
+    (await findEveryoneRole())?.permissions.includes('invites.create')
+  )
 }
 
 /**

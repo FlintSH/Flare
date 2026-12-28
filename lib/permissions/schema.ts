@@ -8,15 +8,14 @@ const permissionSchema = z.custom<Permission>(
     typeof value === 'string' && ALL_PERMISSIONS.includes(value as Permission),
   'Unknown permission'
 )
+const positionField = (min: number) =>
+  z.number().int().min(min).max(ROLE_LIMITS.position.max)
+
 const roleFields = z.strictObject({
   name: z.string().trim().min(1).max(ROLE_LIMITS.name),
   description: z.string().trim().max(ROLE_LIMITS.description),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color'),
-  position: z
-    .number()
-    .int()
-    .min(ROLE_LIMITS.position.min)
-    .max(ROLE_LIMITS.position.max),
+  position: positionField(ROLE_LIMITS.position.min),
   permissions: z
     .array(permissionSchema)
     .max(ALL_PERMISSIONS.length)
@@ -37,14 +36,7 @@ export const roleCreateSchema = roleFields.extend({
 // other role with its own message.
 export const roleUpdateSchema = roleFields
   .partial()
-  .extend({
-    position: z
-      .number()
-      .int()
-      .min(EVERYONE_POSITION)
-      .max(ROLE_LIMITS.position.max)
-      .optional(),
-  })
+  .extend({ position: positionField(EVERYONE_POSITION).optional() })
   .refine(
     (value) => Object.keys(value).length > 0,
     'Provide a role field to update'

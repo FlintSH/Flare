@@ -5,15 +5,14 @@ import { lockRoleChanges } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 
-import type { Permission, RoleSummary } from './catalog'
+import type { Permission } from './catalog'
 import { EVERYONE_POSITION, isEveryoneRole, roleCanHold } from './policy'
 import { roleCreateSchema, roleUpdateSchema } from './schema'
 import {
   PermissionError,
   type UserAccess,
   assertAccessibleAdministrator,
-  assertCanGrantPermissions,
-  assertCanManageRole,
+  assertMayChangeRole,
   ensureBuiltInRoles,
   requireActorPermission,
   roleSelect,
@@ -31,12 +30,14 @@ function parseRole<Fields>(schema: z.ZodType<Fields>, body: unknown): Fields {
   return parsed.data
 }
 
-function assertMayChange(
-  actor: UserAccess,
-  role: Pick<RoleSummary, 'position' | 'permissions'>
+function withRoleManager<T>(
+  actorId: string,
+  run: (tx: Prisma.TransactionClient, actor: UserAccess) => Promise<T>
 ) {
-  assertCanManageRole(actor, role)
-  assertCanGrantPermissions(actor, role.permissions)
+  return prisma.$transaction(async (tx) => {
+    await lockRoleChanges(tx)
+    return run(tx, await requireActorPermission(tx, actorId, 'roles.manage'))
+  })
 }
 
 async function findRole(tx: Prisma.TransactionClient, id: string) {
@@ -77,10 +78,8 @@ export async function createRole(
   check?: RoleChangeCheck
 ) {
   const role = parseRole(roleCreateSchema, body)
-  return prisma.$transaction(async (tx) => {
-    await lockRoleChanges(tx)
-    const actor = await requireActorPermission(tx, actorId, 'roles.manage')
-    assertMayChange(actor, role)
+  return withRoleManager(actorId, async (tx, actor) => {
+    assertMayChangeRole(actor, role)
     await check?.(tx, { before: [], after: role.permissions })
     if ((await tx.role.count()) >= MAX_ROLES)
       throw new PermissionError(
@@ -98,11 +97,9 @@ export async function updateRole(
   check?: RoleChangeCheck
 ) {
   const changes = parseRole(roleUpdateSchema, body)
-  return prisma.$transaction(async (tx) => {
-    await lockRoleChanges(tx)
-    const actor = await requireActorPermission(tx, actorId, 'roles.manage')
+  return withRoleManager(actorId, async (tx, actor) => {
     const current = await findRole(tx, id)
-    assertMayChange(actor, current)
+    assertMayChangeRole(actor, current)
     const next = { ...current, ...changes }
     if (isEveryoneRole(current)) {
       if (
@@ -118,7 +115,7 @@ export async function updateRole(
         )
     } else if (next.position === EVERYONE_POSITION)
       throw new PermissionError('Only Everyone may use position zero', 400)
-    assertMayChange(actor, next)
+    assertMayChangeRole(actor, next)
     await check?.(tx, { before: current.permissions, after: next.permissions })
     const saved = await tx.role.update({
       where: { id },
@@ -131,13 +128,11 @@ export async function updateRole(
 }
 
 export async function deleteRole(actorId: string, id: string) {
-  await prisma.$transaction(async (tx) => {
-    await lockRoleChanges(tx)
-    const actor = await requireActorPermission(tx, actorId, 'roles.manage')
+  await withRoleManager(actorId, async (tx, actor) => {
     const role = await findRole(tx, id)
     if (isEveryoneRole(role))
       throw new PermissionError('Everyone cannot be deleted', 400)
-    assertMayChange(actor, role)
+    assertMayChangeRole(actor, role)
     await tx.role.delete({ where: { id } })
     await assertAccessibleAdministrator(tx)
   })
