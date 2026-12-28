@@ -75,8 +75,7 @@ function useMembership(
   reload: () => Promise<unknown>,
   onChanged: () => void
 ) {
-  const { user: actor } = usePermissions()
-  const { update: refreshSession } = useSession()
+  const { data: session, update: refreshSession } = useSession()
   const router = useRouter()
   const refreshSearch = useAccountRefresh(PEOPLE_SEARCH)
   const [pendingId, setPendingId] = useState<string | null>(null)
@@ -96,7 +95,7 @@ function useMembership(
       // list that can't be read again says so itself.
       await reloadLists()
       onChanged()
-      if (person.id === actor?.id) {
+      if (person.id === session?.user?.id) {
         // Their own permissions changed with it.
         await refreshSession()
         router.refresh()
@@ -128,6 +127,7 @@ function SavedRoleMembers({
   const [page, setPage] = useState(1)
   const [adding, setAdding] = useState(false)
   const canRead = can('users.read')
+  // Why the actor can't change who holds this role, or null.
   const refusal = membershipRefusal(actor, role)
   const members = useAccountQuery<MembersPage>(
     'role-members',
@@ -149,6 +149,13 @@ function SavedRoleMembers({
     onChanged
   )
   const total = members.data?.pagination?.total ?? role.memberCount
+  const people = members.data?.data ?? []
+  const pages =
+    members.data?.pagination?.pageCount ??
+    (members.isPending ? Math.ceil(role.memberCount / PAGE_SIZE) : 1)
+  const loading = members.isPending || members.isFetching
+  // Removing the last person on the last page leaves one page fewer.
+  const shownPage = Math.min(page, Math.max(pages, 1))
 
   /** Why the actor can't change this person's roles, or null. */
   const personRefusal = (person: Person) =>
@@ -156,6 +163,48 @@ function SavedRoleMembers({
       ...person,
       permissions: resolvePermissions(person.roles),
     })
+
+  function renderMember(person: Person) {
+    const blocked = refusal ? null : personRefusal(person)
+    return (
+      <li key={person.id} className={memberRowClassName}>
+        <Avatar className={`${memberAvatarClassName} text-xs`}>
+          <AvatarImage src={person.image || undefined} alt="" />
+          <AvatarFallback>{initials(person.name)}</AvatarFallback>
+        </Avatar>
+        <div className="min-w-0 flex-1">
+          <p
+            className="truncate text-sm font-semibold"
+            title={person.name ?? undefined}
+          >
+            {person.name}
+          </p>
+          <p
+            className="truncate text-xs text-muted-foreground"
+            title={blocked || person.email || undefined}
+          >
+            {blocked || person.email}
+          </p>
+        </div>
+        {/* Nobody takes a role from themselves here, where one
+            click could lock them out of this page. */}
+        {!refusal && !blocked && person.id !== actor?.id && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0 text-muted-foreground max-sm:px-1"
+            disabled={Boolean(pendingId)}
+            aria-label={`Remove ${person.name} from ${role.name}`}
+            onClick={() => void setMember(person, false)}
+          >
+            {pendingId === person.id && <Loader2 className="animate-spin" />}
+            Remove
+          </Button>
+        )}
+      </li>
+    )
+  }
 
   return (
     <>
@@ -189,16 +238,76 @@ function SavedRoleMembers({
         )}
       </div>
       {canRead ? (
-        <MemberList
-          role={role}
-          members={members}
-          refusal={refusal}
-          personRefusal={personRefusal}
-          pendingId={pendingId}
-          onRemove={(person) => void setMember(person, false)}
-          onPage={setPage}
-          page={page}
-        />
+        <>
+          {refusal && (
+            <p className="mt-2 text-sm text-muted-foreground">{refusal}</p>
+          )}
+          {members.isPending && (
+            <LoadingMembers
+              count={Math.min(
+                PAGE_SIZE,
+                Math.max(0, role.memberCount - (page - 1) * PAGE_SIZE)
+              )}
+            />
+          )}
+          {members.isError && (
+            <div
+              role="alert"
+              className="mt-3 flex flex-wrap items-center gap-3 text-sm text-destructive"
+            >
+              {members.error.message}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void members.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {members.isSuccess && people.length === 0 && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              No one has this role yet.
+            </p>
+          )}
+          {people.length > 0 && (
+            <ul
+              aria-label={`People with the ${role.name} role`}
+              className={memberListClassName}
+            >
+              {people.map(renderMember)}
+            </ul>
+          )}
+          {pages > 1 && (
+            <nav
+              aria-label="Member pages"
+              className="mt-3 flex items-center justify-between gap-3 text-sm"
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={shownPage <= 1 || loading}
+                onClick={() => setPage(shownPage - 1)}
+              >
+                Previous
+              </Button>
+              <span className="tabular-nums text-muted-foreground">
+                Page {shownPage} of {pages}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={shownPage >= pages || loading}
+                onClick={() => setPage(shownPage + 1)}
+              >
+                Next
+              </Button>
+            </nav>
+          )}
+        </>
       ) : (
         <p className="mt-2 text-sm text-muted-foreground">
           You need “View users” to see members.
@@ -240,149 +349,5 @@ function LoadingMembers({ count }: { count: number }) {
         </div>
       ))}
     </div>
-  )
-}
-
-function MemberList({
-  role,
-  members,
-  refusal,
-  personRefusal,
-  pendingId,
-  onRemove,
-  page,
-  onPage,
-}: {
-  role: ListedRole
-  members: ReturnType<typeof useAccountQuery<MembersPage>>
-  /** Why the actor can't change who holds this role, or null. */
-  refusal: string | null
-  personRefusal: (person: Person) => string | null
-  pendingId: string | null
-  onRemove: (person: Person) => void
-  page: number
-  onPage: (page: number) => void
-}) {
-  const { user: actor } = usePermissions()
-  const people = members.data?.data ?? []
-  const pages =
-    members.data?.pagination?.pageCount ??
-    (members.isPending ? Math.ceil(role.memberCount / PAGE_SIZE) : 1)
-  const loading = members.isPending || members.isFetching
-  // Removing the last person on the last page leaves one page fewer.
-  const shownPage = Math.min(page, Math.max(pages, 1))
-  return (
-    <>
-      {refusal && (
-        <p className="mt-2 text-sm text-muted-foreground">{refusal}</p>
-      )}
-      {members.isPending && (
-        <LoadingMembers
-          count={Math.min(
-            PAGE_SIZE,
-            Math.max(0, role.memberCount - (page - 1) * PAGE_SIZE)
-          )}
-        />
-      )}
-      {members.isError && (
-        <div
-          role="alert"
-          className="mt-3 flex flex-wrap items-center gap-3 text-sm text-destructive"
-        >
-          {members.error.message}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void members.refetch()}
-          >
-            Try again
-          </Button>
-        </div>
-      )}
-      {members.isSuccess && people.length === 0 && (
-        <p className="mt-2 text-sm text-muted-foreground">
-          No one has this role yet.
-        </p>
-      )}
-      {people.length > 0 && (
-        <ul
-          aria-label={`People with the ${role.name} role`}
-          className={memberListClassName}
-        >
-          {people.map((person) => {
-            const blocked = refusal ? null : personRefusal(person)
-            return (
-              <li key={person.id} className={memberRowClassName}>
-                <Avatar className={`${memberAvatarClassName} text-xs`}>
-                  <AvatarImage src={person.image || undefined} alt="" />
-                  <AvatarFallback>{initials(person.name)}</AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1">
-                  <p
-                    className="truncate text-sm font-semibold"
-                    title={person.name ?? undefined}
-                  >
-                    {person.name}
-                  </p>
-                  <p
-                    className="truncate text-xs text-muted-foreground"
-                    title={blocked || person.email || undefined}
-                  >
-                    {blocked || person.email}
-                  </p>
-                </div>
-                {/* Nobody takes a role from themselves here, where one
-                    click could lock them out of this page. */}
-                {!refusal && !blocked && person.id !== actor?.id && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="shrink-0 text-muted-foreground max-sm:px-1"
-                    disabled={Boolean(pendingId)}
-                    aria-label={`Remove ${person.name} from ${role.name}`}
-                    onClick={() => onRemove(person)}
-                  >
-                    {pendingId === person.id && (
-                      <Loader2 className="animate-spin" />
-                    )}
-                    Remove
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {pages > 1 && (
-        <nav
-          aria-label="Member pages"
-          className="mt-3 flex items-center justify-between gap-3 text-sm"
-        >
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={shownPage <= 1 || loading}
-            onClick={() => onPage(shownPage - 1)}
-          >
-            Previous
-          </Button>
-          <span className="tabular-nums text-muted-foreground">
-            Page {shownPage} of {pages}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={shownPage >= pages || loading}
-            onClick={() => onPage(shownPage + 1)}
-          >
-            Next
-          </Button>
-        </nav>
-      )}
-    </>
   )
 }

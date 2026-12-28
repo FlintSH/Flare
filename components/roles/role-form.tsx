@@ -46,6 +46,7 @@ export function RoleFields({
   positionProblem: string | null
   nameRef?: RefObject<HTMLInputElement | null>
 }) {
+  const edit = (change: Partial<Draft>) => onChange({ ...draft, ...change })
   return (
     <fieldset
       disabled={disabled}
@@ -61,7 +62,7 @@ export function RoleFields({
           disabled={isEveryone}
           placeholder="For example, Moderator"
           value={draft.name}
-          onChange={(event) => onChange({ ...draft, name: event.target.value })}
+          onChange={(event) => edit({ name: event.target.value })}
         />
       </div>
       <div className="space-y-2">
@@ -71,9 +72,7 @@ export function RoleFields({
           type="color"
           className={cn('cursor-pointer p-1.5', colorSwatchClassName)}
           value={draft.color}
-          onChange={(event) =>
-            onChange({ ...draft, color: event.target.value })
-          }
+          onChange={(event) => edit({ color: event.target.value })}
         />
       </div>
       <div className="col-span-2 space-y-2">
@@ -86,12 +85,7 @@ export function RoleFields({
           maxLength={ROLE_LIMITS.description}
           placeholder="What is this role for?"
           value={draft.description}
-          onChange={(event) =>
-            onChange({
-              ...draft,
-              description: event.target.value,
-            })
-          }
+          onChange={(event) => edit({ description: event.target.value })}
         />
       </div>
       {!isEveryone && (
@@ -106,12 +100,7 @@ export function RoleFields({
             max={maxPosition}
             required
             value={draft.position}
-            onChange={(event) =>
-              onChange({
-                ...draft,
-                position: Number(event.target.value),
-              })
-            }
+            onChange={(event) => edit({ position: Number(event.target.value) })}
             aria-invalid={Boolean(positionProblem)}
             aria-describedby="role-position-hint"
           />
@@ -135,18 +124,21 @@ function permissionGroups(granted: ReadonlySet<string>, search: string) {
   return PERMISSION_GROUPS.map((group) => ({
     ...group,
     total: group.permissions.length,
-    explicit: group.permissions.filter((permission) =>
-      granted.has(permission.key)
-    ).length,
-    permissions: group.permissions.filter((permission) =>
-      `${group.label} ${permission.label} ${permission.description}`
-        .toLowerCase()
-        .includes(search)
+    explicit: group.permissions.filter(({ key }) => granted.has(key)).length,
+    permissions: group.permissions.filter(({ label, description }) =>
+      `${group.label} ${label} ${description}`.toLowerCase().includes(search)
     ),
   })).filter((group) => group.permissions.length)
 }
 
 type PermissionGroupView = ReturnType<typeof permissionGroups>[number]
+
+type PermissionControls = {
+  editable: boolean
+  busy: boolean
+  canToggle: (permission: string) => boolean
+  onToggle: (keys: string[], enabled: boolean) => void
+}
 
 /**
  * The permissions a role grants, in searchable groups. Remount it (a new
@@ -154,17 +146,8 @@ type PermissionGroupView = ReturnType<typeof permissionGroups>[number]
  */
 export function PermissionsEditor({
   permissions,
-  editable,
-  busy,
-  canToggle,
-  onToggle,
-}: {
-  permissions: readonly string[]
-  editable: boolean
-  busy: boolean
-  canToggle: (permission: string) => boolean
-  onToggle: (keys: string[], enabled: boolean) => void
-}) {
+  ...controls
+}: PermissionControls & { permissions: readonly string[] }) {
   const [query, setQuery] = useState('')
   const [expandedGroups, setExpandedGroups] = useState<string[]>([])
   const search = query.trim().toLowerCase()
@@ -174,60 +157,13 @@ export function PermissionsEditor({
   const expanded = new Set(expandedGroups)
   return (
     <section className="space-y-4">
-      <PermissionsHeader
-        administrator={administrator}
-        grantedCount={permissions.length}
-        query={query}
-        onQueryChange={setQuery}
-        noMatches={groups.length === 0}
-      />
-      {groups.map((group) => (
-        <PermissionGroup
-          key={group.id}
-          group={group}
-          search={search}
-          expanded={expanded.has(group.id)}
-          onExpandedChange={(open) =>
-            setExpandedGroups((previous) =>
-              open
-                ? [...previous, group.id]
-                : previous.filter((id) => id !== group.id)
-            )
-          }
-          administrator={administrator}
-          granted={granted}
-          editable={editable}
-          busy={busy}
-          canToggle={canToggle}
-          onToggle={onToggle}
-        />
-      ))}
-    </section>
-  )
-}
-
-function PermissionsHeader({
-  administrator,
-  grantedCount,
-  query,
-  onQueryChange,
-  noMatches,
-}: {
-  administrator: boolean
-  grantedCount: number
-  query: string
-  onQueryChange: (query: string) => void
-  noMatches: boolean
-}) {
-  return (
-    <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className={cardTitleClassName}>Permissions</h2>
           <p className="mt-1 text-sm tabular-nums text-muted-foreground">
             {administrator
               ? 'All permissions, including permissions added in the future.'
-              : `${grantedCount} granted by this role`}
+              : `${permissions.length} granted by this role`}
           </p>
         </div>
         <div className="relative w-full sm:w-64">
@@ -237,7 +173,7 @@ function PermissionsHeader({
             className="pl-9"
             placeholder="Find a permission…"
             value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
+            onChange={(event) => setQuery(event.target.value)}
             // Enter here is a search, not the form's save.
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.preventDefault()
@@ -259,12 +195,30 @@ function PermissionsHeader({
           </AlertDescription>
         </Alert>
       )}
-      {noMatches && (
+      {groups.length === 0 && (
         <p className="py-8 text-center text-sm text-muted-foreground">
           No matching permissions. Try a shorter search.
         </p>
       )}
-    </>
+      {groups.map((group) => (
+        <PermissionGroup
+          key={group.id}
+          group={group}
+          search={search}
+          expanded={expanded.has(group.id)}
+          onExpandedChange={(open) =>
+            setExpandedGroups((previous) =>
+              open
+                ? [...previous, group.id]
+                : previous.filter((id) => id !== group.id)
+            )
+          }
+          administrator={administrator}
+          granted={granted}
+          {...controls}
+        />
+      ))}
+    </section>
   )
 }
 
@@ -279,21 +233,15 @@ function PermissionGroup({
   busy,
   canToggle,
   onToggle,
-}: {
+}: PermissionControls & {
   group: PermissionGroupView
   search: string
   expanded: boolean
   onExpandedChange: (open: boolean) => void
   administrator: boolean
   granted: ReadonlySet<string>
-  editable: boolean
-  busy: boolean
-  canToggle: (permission: string) => boolean
-  onToggle: (keys: string[], enabled: boolean) => void
 }) {
-  const grantable = group.permissions
-    .map((permission) => permission.key)
-    .filter(canToggle)
+  const grantable = group.permissions.map(({ key }) => key).filter(canToggle)
   const allEnabled =
     grantable.length > 0 && grantable.every((key) => granted.has(key))
   return (
@@ -348,41 +296,33 @@ function PermissionGroup({
           </div>
         )}
         <div className="divide-y border-t">
-          {group.permissions.map((permission) => {
+          {group.permissions.map(({ key, label, description }) => {
             const administratorOverride =
-              administrator && permission.key !== 'administrator'
+              administrator && key !== 'administrator'
             const disabled =
-              !editable ||
-              busy ||
-              administratorOverride ||
-              !canToggle(permission.key)
+              !editable || busy || administratorOverride || !canToggle(key)
             return (
               <div
-                key={permission.key}
+                key={key}
                 className="flex items-center justify-between gap-5 px-6 py-4"
               >
                 <div>
-                  <Label
-                    htmlFor={`permission-${permission.key}`}
-                    className="text-sm"
-                  >
-                    {permission.label}
+                  <Label htmlFor={`permission-${key}`} className="text-sm">
+                    {label}
                   </Label>
                   <p
-                    id={`description-${permission.key}`}
+                    id={`description-${key}`}
                     className="mt-1 text-xs leading-relaxed text-muted-foreground"
                   >
-                    {permission.description}
+                    {description}
                   </p>
                 </div>
                 <Switch
-                  id={`permission-${permission.key}`}
-                  aria-describedby={`description-${permission.key}`}
-                  checked={administratorOverride || granted.has(permission.key)}
+                  id={`permission-${key}`}
+                  aria-describedby={`description-${key}`}
+                  checked={administratorOverride || granted.has(key)}
                   disabled={disabled}
-                  onCheckedChange={(enabled) =>
-                    onToggle([permission.key], enabled)
-                  }
+                  onCheckedChange={(enabled) => onToggle([key], enabled)}
                 />
               </div>
             )

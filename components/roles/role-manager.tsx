@@ -1,7 +1,12 @@
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import {
+  type ComponentProps,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import {
-  AlertCircle,
   ChevronRight,
   Loader2,
   Lock,
@@ -14,6 +19,7 @@ import {
 
 import { PageHeader, pagePanelClassName } from '@/components/layout/page-header'
 import { ConfirmDialog } from '@/components/shared/confirm-dialog'
+import { ErrorAlert } from '@/components/shared/error-alert'
 import { SaveBar } from '@/components/shared/save-bar'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -95,7 +101,7 @@ export function RoleManager() {
   // A new number clears the permission search and closes its groups.
   const [editorKey, setEditorKey] = useState(0)
   const [error, setError] = useState('')
-  const problem = error || (!draft && list.error?.message)
+  const problem = error || (draft ? null : list.error?.message)
   const [busy, setBusy] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [pendingSelection, setPendingSelection] = useState<Role | 'new' | null>(
@@ -208,6 +214,44 @@ export function RoleManager() {
     setDeleting(false)
   }
 
+  // Saving lives at the end of the editor column, in the save bar every
+  // editor shares. It follows the screen only while there is something to
+  // save, so it never hides the form when nothing has changed.
+  const saveBar = (
+    <SaveBar
+      sticky={dirty}
+      className="editor-save-bar"
+      tone={!selected || dirty ? 'unsaved' : 'saved'}
+      title={
+        !selected
+          ? 'New role, not saved yet'
+          : dirty
+            ? 'Unsaved changes'
+            : 'All changes saved'
+      }
+    >
+      {selected && !isEveryone && editable && (
+        <Button
+          type="button"
+          variant="outline"
+          className="text-destructive hover:bg-danger/10 hover:text-destructive"
+          disabled={busy}
+          onClick={() => setDeleting(true)}
+        >
+          <Trash2 />
+          Delete
+        </Button>
+      )}
+      <Button
+        type="submit"
+        disabled={busy || !editable || !dirty || !!positionProblem}
+      >
+        {busy ? <Loader2 className="animate-spin" /> : <Save />}
+        {selected ? 'Save role' : 'Create role'}
+      </Button>
+    </SaveBar>
+  )
+
   return (
     <div className="mx-auto max-w-7xl space-y-7">
       <PageHeader
@@ -241,12 +285,7 @@ export function RoleManager() {
             onSelect={requestSelection}
           />
           <div className="min-w-0 space-y-5">
-            {problem && (
-              <Alert variant="destructive">
-                <AlertCircle />
-                <AlertDescription>{problem}</AlertDescription>
-              </Alert>
-            )}
+            <ErrorAlert error={problem} />
             {draft && (
               <form
                 id="role-editor"
@@ -263,7 +302,7 @@ export function RoleManager() {
                   selected={selected}
                   isEveryone={isEveryone}
                   editable={editable}
-                  busy={busy}
+                  disabled={!editable || busy}
                   maxPosition={maxRolePosition(actor)}
                   positionProblem={positionProblem}
                   nameRef={nameRef}
@@ -289,19 +328,7 @@ export function RoleManager() {
                   canToggle={canToggle}
                   onToggle={toggle}
                 />
-                {/* Saving lives at the end of the editor column, in the
-                    save bar every editor shares. It follows the screen only
-                    while there is something to save, so it never hides the
-                    form when nothing has changed. */}
-                <RoleSaveBar
-                  selected={selected}
-                  dirty={dirty}
-                  isEveryone={isEveryone}
-                  editable={editable}
-                  busy={busy}
-                  positionProblem={positionProblem}
-                  onDelete={() => setDeleting(true)}
-                />
+                {saveBar}
               </form>
             )}
             <RoleGuidance className="lg:hidden" />
@@ -436,26 +463,13 @@ function RoleGuidance({ className }: { className: string }) {
 }
 
 function RoleDetails({
-  draft,
-  onChange,
   selected,
-  isEveryone,
   editable,
-  busy,
-  maxPosition,
-  positionProblem,
-  nameRef,
   headingRef,
-}: {
-  draft: Draft
-  onChange: (draft: Draft) => void
+  ...fields
+}: Required<ComponentProps<typeof RoleFields>> & {
   selected: Role | undefined
-  isEveryone: boolean
   editable: boolean
-  busy: boolean
-  maxPosition: number
-  positionProblem: string | null
-  nameRef: RefObject<HTMLInputElement | null>
   headingRef: RefObject<HTMLHeadingElement | null>
 }) {
   return (
@@ -465,7 +479,7 @@ function RoleDetails({
           {selected ? selected.name : 'New role'}
         </h2>
         {/* Other roles list their members below. */}
-        {isEveryone && (
+        {fields.isEveryone && (
           <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <Users className="h-4 w-4" />
             Applies to every account
@@ -482,68 +496,7 @@ function RoleDetails({
           </AlertDescription>
         </Alert>
       )}
-      <RoleFields
-        draft={draft}
-        onChange={onChange}
-        isEveryone={isEveryone}
-        disabled={!editable || busy}
-        maxPosition={maxPosition}
-        positionProblem={positionProblem}
-        nameRef={nameRef}
-      />
+      <RoleFields {...fields} />
     </section>
-  )
-}
-
-function RoleSaveBar({
-  selected,
-  dirty,
-  isEveryone,
-  editable,
-  busy,
-  positionProblem,
-  onDelete,
-}: {
-  selected: Role | undefined
-  dirty: boolean
-  isEveryone: boolean
-  editable: boolean
-  busy: boolean
-  positionProblem: string | null
-  onDelete: () => void
-}) {
-  return (
-    <SaveBar
-      sticky={dirty}
-      className="editor-save-bar"
-      tone={!selected || dirty ? 'unsaved' : 'saved'}
-      title={
-        !selected
-          ? 'New role, not saved yet'
-          : dirty
-            ? 'Unsaved changes'
-            : 'All changes saved'
-      }
-    >
-      {selected && !isEveryone && editable && (
-        <Button
-          type="button"
-          variant="outline"
-          className="text-destructive hover:bg-danger/10 hover:text-destructive"
-          disabled={busy}
-          onClick={onDelete}
-        >
-          <Trash2 />
-          Delete
-        </Button>
-      )}
-      <Button
-        type="submit"
-        disabled={busy || !editable || !dirty || !!positionProblem}
-      >
-        {busy ? <Loader2 className="animate-spin" /> : <Save />}
-        {selected ? 'Save role' : 'Create role'}
-      </Button>
-    </SaveBar>
   )
 }
