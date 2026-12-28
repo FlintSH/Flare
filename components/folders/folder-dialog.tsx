@@ -27,7 +27,11 @@ import {
 import { folderPath } from '@/lib/folders/navigation'
 import { folderTreeIds } from '@/lib/folders/tree'
 
-import { FOLDER_REQUEST_FAILED, useFolders } from '@/hooks/use-folders'
+import {
+  FOLDER_REQUEST_FAILED,
+  createFolder,
+  useFolders,
+} from '@/hooks/use-folders'
 import { useUsedBy } from '@/hooks/use-saved-uses'
 import { toast } from '@/hooks/use-toast'
 
@@ -76,41 +80,59 @@ function useFolderRequest() {
   return { busy, error, run }
 }
 
-/** What each kind of panel is given to do its part. */
-type PanelProps = {
-  request: ReturnType<typeof useFolderRequest>
-  onClose: () => void
-}
-
 type FolderEvents = {
+  onClose: () => void
   onCreated: (folder: FolderView) => void
   /** The folder as it was, before it went under another parent. */
   onMoved?: (folder: FolderView) => void
   onDeleted: (folder: FolderView) => void
 }
 
+type PanelProps = FolderEvents & {
+  request: ReturnType<typeof useFolderRequest>
+}
+type ExistingPanelProps = PanelProps & { folder: FolderView }
+
 export function FolderDialog({
   action,
-  onClose,
   returnFocus,
   ...events
 }: FolderEvents & {
   action: FolderAction
-  onClose: () => void
   /** What takes the focus as the dialog closes, such as what opened it. */
   returnFocus?: () => HTMLElement | null
 }) {
   const { folders } = useFolders()
-  const snapshot = action.kind === 'create' ? null : action.folder
-  const current = folders.find((folder) => folder.id === snapshot?.id)
+  // Prefer the latest list, keeping the folder the dialog opened on as a fallback.
+  const folder =
+    action.kind === 'create'
+      ? null
+      : (folders.find(({ id }) => id === action.folder.id) ?? action.folder)
   const request = useFolderRequest()
   // The destination list is making a new folder, which closing waits for.
   const [saving, setSaving] = useState(false)
+  const panel = { request, ...events }
+
+  function renderPanel() {
+    if (!folder || action.kind === 'rename') {
+      const parentId = action.kind === 'create' ? action.parentId : null
+      return (
+        <FolderNamePanel {...panel} existing={folder} parentId={parentId} />
+      )
+    }
+    const current = { ...panel, folder }
+    if (action.kind === 'move')
+      return (
+        <FolderMovePanel {...current} saving={saving} onSaving={setSaving} />
+      )
+    if (action.kind === 'delete') return <FolderDeletePanel {...current} />
+    return <FolderSharePanel {...current} />
+  }
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !request.busy && !saving) onClose()
+        if (!open && !request.busy && !saving) events.onClose()
       }}
     >
       <DialogContent
@@ -125,78 +147,24 @@ export function FolderDialog({
         <DialogHeader>
           <DialogTitle>{TITLES[action.kind]}</DialogTitle>
           <DialogDescription className="break-words">
-            {describe(action.kind, current ?? snapshot)}
+            {describe(action.kind, folder)}
           </DialogDescription>
         </DialogHeader>
-        <FolderPanel
-          action={action}
-          current={current}
-          saving={saving}
-          onSaving={setSaving}
-          request={request}
-          onClose={onClose}
-          {...events}
-        />
+        {renderPanel()}
       </DialogContent>
     </Dialog>
   )
 }
 
-/** The fields and buttons for what the dialog was opened to do. */
-function FolderPanel({
-  action,
-  current,
-  saving,
-  onSaving,
-  onCreated,
-  onMoved,
-  onDeleted,
-  ...panel
-}: PanelProps &
-  FolderEvents & {
-    action: FolderAction
-    /** The folder as the list has it now, when it does. */
-    current: FolderView | undefined
-    saving: boolean
-    onSaving: (saving: boolean) => void
-  }) {
-  if (action.kind === 'create')
-    return (
-      <FolderNamePanel
-        {...panel}
-        existing={null}
-        parentId={action.parentId}
-        onCreated={onCreated}
-      />
-    )
-  const folder = current ?? action.folder
-  switch (action.kind) {
-    case 'rename':
-      return (
-        <FolderNamePanel
-          {...panel}
-          existing={folder}
-          parentId={null}
-          onCreated={onCreated}
-        />
-      )
-    case 'move':
-      return (
-        <FolderMovePanel
-          {...panel}
-          folder={folder}
-          saving={saving}
-          onSaving={onSaving}
-          onMoved={onMoved}
-        />
-      )
-    case 'delete':
-      return (
-        <FolderDeletePanel {...panel} folder={folder} onDeleted={onDeleted} />
-      )
-    default:
-      return <FolderSharePanel {...panel} folder={folder} />
-  }
+function patchFolder(
+  id: string,
+  body: { name: string } | { parentId: string | null } | { sharing: boolean }
+) {
+  return apiRequest<FolderView>(`/api/folders/${id}`, {
+    method: 'PATCH',
+    body,
+    fallback: FOLDER_REQUEST_FAILED,
+  })
 }
 
 /** Create and rename: the name, and the request that saves it. */
@@ -210,21 +178,15 @@ function FolderNamePanel({
   /** The folder to rename; null to make one inside `parentId`. */
   existing: FolderView | null
   parentId: string | null
-  onCreated: (folder: FolderView) => void
 }) {
   const { changed } = useFolders()
   const [name, setName] = useState(existing?.name ?? '')
   const { busy } = request
   const save = () =>
     request.run(async () => {
-      const folder = await apiRequest<FolderView>(
-        existing ? `/api/folders/${existing.id}` : '/api/folders',
-        {
-          method: existing ? 'PATCH' : 'POST',
-          body: { name: name.trim(), ...(!existing && { parentId }) },
-          fallback: FOLDER_REQUEST_FAILED,
-        }
-      )
+      const folder = existing
+        ? await patchFolder(existing.id, { name: name.trim() })
+        : await createFolder(name.trim(), parentId)
       const loaded = changed()
       toast({ title: existing ? 'Folder renamed' : 'Folder created' })
       if (!existing) {
@@ -284,22 +246,16 @@ function FolderMovePanel({
   request,
   onClose,
   onMoved,
-}: PanelProps & {
-  folder: FolderView
+}: ExistingPanelProps & {
   /** The list is making a new folder, which leaving waits for. */
   saving: boolean
   onSaving: (saving: boolean) => void
-  onMoved?: (folder: FolderView) => void
 }) {
   const { folders, changed } = useFolders()
   const move = (parentId: string | null) =>
     request.run(async () => {
       if (parentId === folder.parentId) return onClose()
-      await apiRequest<FolderView>(`/api/folders/${folder.id}`, {
-        method: 'PATCH',
-        body: { parentId },
-        fallback: FOLDER_REQUEST_FAILED,
-      })
+      await patchFolder(folder.id, { parentId })
       void changed()
       onMoved?.(folder)
       const path = parentId && folderPath(folders, parentId)
@@ -343,51 +299,7 @@ function FolderMovePanel({
 }
 
 /** The folder's link: making it, copying it, and turning it off. */
-function ShareActions({
-  shared,
-  busy,
-  onClose,
-  share,
-}: {
-  onClose: () => void
-  shared: boolean
-  busy: boolean
-  share: (sharing: boolean) => void
-}) {
-  return (
-    <DialogFooter>
-      {shared && (
-        <Button
-          variant="outline"
-          className="text-destructive hover:text-destructive"
-          disabled={busy}
-          onClick={() => void share(false)}
-        >
-          Disable link
-        </Button>
-      )}
-      <Button
-        variant={shared ? 'default' : 'outline'}
-        disabled={busy}
-        onClick={onClose}
-      >
-        {shared ? 'Done' : 'Cancel'}
-      </Button>
-      {!shared && (
-        <Button disabled={busy} onClick={() => void share(true)}>
-          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-          Create and copy link
-        </Button>
-      )}
-    </DialogFooter>
-  )
-}
-
-function FolderSharePanel({
-  folder,
-  request,
-  onClose,
-}: PanelProps & { folder: FolderView }) {
+function FolderSharePanel({ folder, request, onClose }: ExistingPanelProps) {
   const { folders, loading, error: loadError, changed } = useFolders()
   const [copiedToken, setCopiedToken] = useState<string | null>(null)
   // The link can be changed elsewhere, or go with the folder.
@@ -396,9 +308,10 @@ function FolderSharePanel({
   const token = gone ? null : folder.shareToken
   const copied = !!token && token === copiedToken
   const { busy } = request
-  const shareUrl = token
-    ? sharedFolderUrl(token, { origin: window.location.origin })
-    : ''
+  const link = (token: string) =>
+    sharedFolderUrl(token, { origin: window.location.origin })
+  const shareUrl = token ? link(token) : ''
+  const CopyIcon = copied ? Check : Copy
   function reportCopy(linkToken: string, success: boolean) {
     setCopiedToken(success ? linkToken : null)
     if (!success)
@@ -408,19 +321,13 @@ function FolderSharePanel({
   }
   const share = (sharing: boolean) =>
     request.run(async () => {
-      const saving = apiRequest<FolderView>(`/api/folders/${folder.id}`, {
-        method: 'PATCH',
-        body: { sharing },
-        fallback: FOLDER_REQUEST_FAILED,
-      })
+      const saving = patchFolder(folder.id, { sharing })
       // Ask for clipboard access during the click, before the link arrives.
       const copying = sharing
         ? copyWhenReady(
             saving.then(({ shareToken }) => {
               if (!shareToken) throw new Error(FOLDER_REQUEST_FAILED)
-              return sharedFolderUrl(shareToken, {
-                origin: window.location.origin,
-              })
+              return link(shareToken)
             })
           )
         : null
@@ -467,11 +374,7 @@ function FolderSharePanel({
                 )
               }
             >
-              {copied ? (
-                <Check className="h-4 w-4" />
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
+              <CopyIcon className="h-4 w-4" />
             </Button>
           </div>
           <a
@@ -491,12 +394,31 @@ function FolderSharePanel({
         </div>
       )}
       <FormError error={request.error} />
-      <ShareActions
-        shared={Boolean(token)}
-        busy={busy}
-        onClose={onClose}
-        share={share}
-      />
+      <DialogFooter>
+        {token && (
+          <Button
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+            disabled={busy}
+            onClick={() => void share(false)}
+          >
+            Disable link
+          </Button>
+        )}
+        <Button
+          variant={token ? 'default' : 'outline'}
+          disabled={busy}
+          onClick={onClose}
+        >
+          {token ? 'Done' : 'Cancel'}
+        </Button>
+        {!token && (
+          <Button disabled={busy} onClick={() => void share(true)}>
+            {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Create and copy link
+          </Button>
+        )}
+      </DialogFooter>
     </div>
   )
 }
@@ -506,10 +428,7 @@ function FolderDeletePanel({
   request,
   onClose,
   onDeleted,
-}: PanelProps & {
-  folder: FolderView
-  onDeleted: (folder: FolderView) => void
-}) {
+}: ExistingPanelProps) {
   const { folders, changed } = useFolders()
   const { busy } = request
   const ids = folderTreeIds(folder.id, folders)
