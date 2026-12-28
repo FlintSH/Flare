@@ -143,7 +143,11 @@ type RowTx = Pick<Transaction, '$queryRaw'>
  * do, or rotating one of its refresh tokens. Whoever holds it is the only
  * one changing the connection until their transaction ends.
  */
-export async function lockConnection(tx: RowTx, id: string) {
+export async function lockConnection(tx: RowTx, id: string, userId?: string) {
+  if (userId !== undefined) {
+    await tx.$queryRaw`SELECT "id" FROM "AgentConnection" WHERE "id" = ${id} AND "userId" = ${userId} FOR UPDATE`
+    return
+  }
   await tx.$queryRaw`SELECT "id" FROM "AgentConnection" WHERE "id" = ${id} FOR UPDATE`
 }
 
@@ -171,7 +175,7 @@ export async function revokeConnection(
   where: { id: string; userId?: string },
   reason: RevokedReason
 ): Promise<boolean> {
-  await lockConnection(tx, where.id)
+  await lockConnection(tx, where.id, where.userId)
   const { count } = await tx.agentConnection.updateMany({
     where: { ...where, revokedAt: null },
     data: { revokedAt: new Date(), revokedReason: reason },
@@ -247,15 +251,19 @@ export async function connectionHolds(
   scopes: readonly string[]
 ): Promise<boolean> {
   await holdConnection(tx, id)
+  const now = new Date()
   const connection = await tx.agentConnection.findUnique({
-    where: { id },
+    where: {
+      id,
+      tokens: { some: { refreshExpiresAt: { gt: now } } },
+    },
     select: { revokedAt: true, scopes: true, createdAt: true },
   })
   const held = new Set(connection?.scopes)
   return Boolean(
     connection &&
     !connection.revokedAt &&
-    !connectionExpired(connection) &&
+    !connectionExpired(connection, now) &&
     scopes.every((scope) => held.has(scope))
   )
 }

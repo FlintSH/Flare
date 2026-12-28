@@ -4,6 +4,8 @@ import { ADMIN_SCOPES } from '@/lib/integrations/bearer-routes'
 import { adminConnectionCutoff, pastGrant } from './connections'
 import { MAX_UNUSED_CLIENTS, UNUSED_CLIENT_HOURS } from './constants'
 
+export const CLEANUP_BATCH_LIMIT = 1000
+
 /**
  * Removes what agent sign-in leaves behind; the periodic maintenance runs it:
  * expired codes and token pairs, registrations nobody approved within a day
@@ -23,7 +25,7 @@ export async function cleanUpSignIn(now = new Date()) {
     WITH gone AS MATERIALIZED (
       SELECT "hash" FROM "OAuthCode"
       WHERE "expiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
-      ORDER BY "hash" FOR UPDATE SKIP LOCKED
+      ORDER BY "hash" LIMIT ${CLEANUP_BATCH_LIMIT} FOR UPDATE SKIP LOCKED
     )
     DELETE FROM "OAuthCode" USING gone
     WHERE "OAuthCode"."hash" = gone."hash"
@@ -41,7 +43,7 @@ export async function cleanUpSignIn(now = new Date()) {
           OFFSET ${MAX_UNUSED_CLIENTS}
         )
       )
-      ORDER BY "id" FOR UPDATE SKIP LOCKED
+      ORDER BY "id" LIMIT ${CLEANUP_BATCH_LIMIT} FOR UPDATE SKIP LOCKED
     )
     DELETE FROM "OAuthClient" USING gone
     WHERE "OAuthClient"."id" = gone."id" AND "OAuthClient"."usedAt" IS NULL
@@ -50,7 +52,7 @@ export async function cleanUpSignIn(now = new Date()) {
     WITH gone AS MATERIALIZED (
       SELECT "id" FROM "AgentToken"
       WHERE "refreshExpiresAt" <= (${now}::timestamptz AT TIME ZONE 'UTC')
-      ORDER BY "id" FOR UPDATE SKIP LOCKED
+      ORDER BY "id" LIMIT ${CLEANUP_BATCH_LIMIT} FOR UPDATE SKIP LOCKED
     )
     DELETE FROM "AgentToken" USING gone
     WHERE "AgentToken"."id" = gone."id"
@@ -71,7 +73,7 @@ export async function cleanUpSignIn(now = new Date()) {
           c."scopes" && ${adminScopes}::text[]
           AND c."createdAt" <= (${adminCutoff}::timestamptz AT TIME ZONE 'UTC')
         )
-      ORDER BY c."id" LIMIT 1000 FOR UPDATE OF c SKIP LOCKED
+      ORDER BY c."id" LIMIT ${CLEANUP_BATCH_LIMIT} FOR UPDATE OF c SKIP LOCKED
     `
     if (!free.length) return 0
     const { count } = await tx.agentConnection.deleteMany({

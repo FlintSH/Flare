@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { startTransferCleanupWorker } from '@/lib/mcp/worker'
-import { cleanUpSignIn } from '@/lib/oauth/cleanup'
+import { CLEANUP_BATCH_LIMIT, cleanUpSignIn } from '@/lib/oauth/cleanup'
 
 const db = vi.hoisted(() => ({
   calls: [] as string[],
+  statements: [] as Array<{ sql: string; values: unknown[] }>,
   failing: null as string | null,
   /** What each statement removes. */
   removes: {} as Record<string, number>,
@@ -18,7 +19,8 @@ vi.mock('@/lib/database/prisma', () => {
     if (db.failing === name) throw new Error('Database unavailable')
   }
   const tx = {
-    $queryRaw: async () => {
+    $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      db.statements.push({ sql: strings.join('?'), values })
       run('take connections')
       return db.free.map((id) => ({ id }))
     },
@@ -31,8 +33,13 @@ vi.mock('@/lib/database/prisma', () => {
   }
   return {
     prisma: {
-      $executeRaw: async (strings: TemplateStringsArray) => {
-        const [, table] = /DELETE FROM "(\w+)"/.exec(strings.join('?'))!
+      $executeRaw: async (
+        strings: TemplateStringsArray,
+        ...values: unknown[]
+      ) => {
+        const sql = strings.join('?')
+        db.statements.push({ sql, values })
+        const [, table] = /DELETE FROM "(\w+)"/.exec(sql)!
         run(table)
         return db.removes[table] ?? 0
       },
@@ -50,6 +57,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
   vi.clearAllMocks()
   db.calls.length = 0
+  db.statements.length = 0
   db.failing = null
   db.removes = {}
   db.free = []
@@ -64,6 +72,16 @@ it('counts what each part of the sign-in cleanup removed', async () => {
     pairs: 5,
     connections: 1,
   })
+})
+
+it('bounds every cleanup batch with CLEANUP_BATCH_LIMIT', async () => {
+  expect(CLEANUP_BATCH_LIMIT).toBe(1000)
+  await cleanUpSignIn(NOW)
+  expect(db.statements).toHaveLength(4)
+  for (const { sql, values } of db.statements) {
+    expect(sql).toMatch(/LIMIT \? FOR UPDATE/i)
+    expect(values).toContain(CLEANUP_BATCH_LIMIT)
+  }
 })
 
 describe('the cleanup worker', () => {

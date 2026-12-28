@@ -5,15 +5,18 @@ import {
   POST_HEADERS,
   clientRoutes,
   openPreflight,
+  rateLimitOAuth,
   readOAuthForm,
   whileOn,
 } from '@/lib/oauth/http'
 import { revokeByToken } from '@/lib/oauth/tokens'
+import { requestLimit } from '@/lib/security/rate-limit'
 
 const api = routes('/api/oauth/revoke', {
   ...clientRoutes,
   audit: { action: 'oauth.revoke', category: AUDIT_CATEGORY },
 })
+const revokeLimiter = requestLimit('oauth-revoke', 120, 60)
 
 /**
  * RFC 7009: a client hands back a token it no longer needs, and the
@@ -22,6 +25,7 @@ const api = routes('/api/oauth/revoke', {
  */
 export const POST = whileOn(
   api(async (request) => {
+    await rateLimitOAuth(request, revokeLimiter)
     const token = (await readOAuthForm(request)).get('token')
     if (!token)
       throw new OAuthError('invalid_request', 'The token parameter is missing.')

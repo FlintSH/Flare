@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { auditSettled } from '@/lib/audit'
+import { DEFAULT_EMAIL_CONFIG } from '@/lib/email/schema'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { loggers } from '@/lib/logger'
 import { PAIRS_PER_HOUR } from '@/lib/oauth/constants'
@@ -20,11 +21,18 @@ import { auditEvents, mcpConfig } from './harness'
 const db = await vi.hoisted(async () =>
   (await import('./fake-database')).fakeDatabase()
 )
-const mocks = vi.hoisted(() => ({ config: vi.fn(), session: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  config: vi.fn(),
+  emailConfig: vi.fn(),
+  session: vi.fn(),
+}))
 vi.mock('@/lib/database/prisma', () => ({ prisma: db.client }))
 vi.mock('@/lib/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/config')>()),
   getConfig: mocks.config,
+}))
+vi.mock('@/lib/email/config', () => ({
+  getEmailConfig: mocks.emailConfig,
 }))
 // The token endpoints read no cookie; these prove nothing asks.
 vi.mock('@/lib/auth', () => ({
@@ -45,16 +53,46 @@ const DAY = 24 * 60 * MINUTE
 
 const events = auditEvents()
 let enabled = true
+let testIpSequence = 1
+let currentTestIp = '198.51.100.1'
 
 beforeEach(() => {
   vi.clearAllMocks()
   db.reset()
   enabled = true
+  // Give each test a distinct client IP so per-IP rate limiting is isolated
+  // across the suite while remaining exercised in dedicated rate-limit tests.
+  const index = testIpSequence++
+  currentTestIp = `198.51.${Math.floor(index / 250) + 1}.${(index % 250) + 1}`
   vi.stubEnv('NEXTAUTH_URL', APP)
+  vi.stubEnv('FLARE_CLIENT_IP_HEADER', '')
   mocks.config.mockImplementation(async () => mcpConfig(enabled))
+  mocks.emailConfig.mockImplementation(async () =>
+    structuredClone(DEFAULT_EMAIL_CONFIG)
+  )
   db.tables.users.push(
-    { id: 'user-alex', name: 'Alex', sessionVersion: 3 },
-    { id: 'user-sam', name: 'Sam', sessionVersion: 1 }
+    {
+      id: 'user-alex',
+      name: 'Alex',
+      sessionVersion: 3,
+      email: 'alex@example.com',
+      emailVerified: null,
+      emailVerifiedFor: null,
+      emailVerificationSource: null,
+      emailExempt: false,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    },
+    {
+      id: 'user-sam',
+      name: 'Sam',
+      sessionVersion: 1,
+      email: 'sam@example.com',
+      emailVerified: null,
+      emailVerifiedFor: null,
+      emailVerificationSource: null,
+      emailExempt: false,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    }
   )
   db.tables.clients.push(
     { id: CLIENT, name: 'Claude Code (flare)', redirectUris: [REDIRECT] },
@@ -84,6 +122,7 @@ const post = (
       method: 'POST',
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
+        'x-real-ip': currentTestIp,
         ...headers,
       },
       body,
@@ -173,6 +212,9 @@ function expectUncached(response: Response) {
   expect(response.headers.get('cache-control')).toBe('no-store')
   expect(response.headers.get('pragma')).toBe('no-cache')
   expect(response.headers.get('access-control-allow-origin')).toBe('*')
+  expect(response.headers.get('access-control-expose-headers')).toBe(
+    'Retry-After'
+  )
   expect(response.headers.has('access-control-allow-credentials')).toBe(false)
 }
 
@@ -261,18 +303,52 @@ describe('POST /api/oauth/token: the request', () => {
 
   it.each([
     ['no grant_type', undefined],
+    ['an empty grant_type', ''],
+  ])(
+    'refuses %s with invalid_request (RFC 6749 section 5.2)',
+    async (_what, grant_type) => {
+      issueCode()
+      expect(
+        await expectError(
+          await tokenRequest(codeGrant({ grant_type })),
+          'invalid_request'
+        )
+      ).toBe('The grant_type parameter is missing.')
+      expect(db.calls).toEqual([])
+    }
+  )
+
+  it.each([
     ['the password grant', 'password'],
     ['client credentials', 'client_credentials'],
     ['the implicit grant', 'implicit'],
     ['a device code', 'urn:ietf:params:oauth:grant-type:device_code'],
     ['a grant in another case', 'Authorization_Code'],
-  ])('refuses %s', async (_what, grant_type) => {
+  ])('refuses %s with unsupported_grant_type', async (_what, grant_type) => {
     issueCode()
     await expectError(
       await tokenRequest(codeGrant({ grant_type })),
       'unsupported_grant_type'
     )
     expect(db.calls).toEqual([])
+  })
+
+  it('rate-limits excessive requests per IP on POST /api/oauth/token', async () => {
+    const floodIp = '203.0.113.77'
+    let limited: Response | null = null
+    for (let index = 0; index < 400; index++) {
+      const response = await tokenRequest(
+        { grant_type: 'password' },
+        { 'x-real-ip': floodIp }
+      )
+      if (response.status === 429) {
+        limited = response
+        break
+      }
+    }
+    expect(limited).not.toBeNull()
+    await expectError(limited!, 'temporarily_unavailable', 429)
+    expect(Number(limited!.headers.get('retry-after'))).toBeGreaterThan(0)
   })
 
   it('refuses a body over 16 KB', async () => {
@@ -601,6 +677,20 @@ describe('redeeming an authorization code', () => {
     }
     issueCode()
     expect((await tokenRequest(codeGrant())).status).toBe(200)
+  })
+
+  it('refuses a code when email verification is enforced for the account', async () => {
+    const enforced = structuredClone(DEFAULT_EMAIL_CONFIG)
+    enforced.enabled = true
+    enforced.verification.mode = 'all_users'
+    enforced.verification.appliedMode = 'all_users'
+    enforced.verification.requiredSince = '2025-01-01T00:00:00.000Z'
+    mocks.emailConfig.mockResolvedValue(enforced)
+    issueCode()
+    await expectError(await tokenRequest(codeGrant()), 'invalid_grant')
+    expect(db.tables.connections).toEqual([])
+    expect(db.tables.tokens).toEqual([])
+    expect(db.tables.codes[0].usedAt).toBeInstanceOf(Date)
   })
 
   it('grants nothing a sign-in cannot grant, whatever the code row holds', async () => {
@@ -1179,6 +1269,34 @@ describe('refreshing', () => {
       expect(db.tables.tokens).toHaveLength(1)
     })
 
+    it('refuses with 503 temporarily_unavailable while email verification is required, keeping the connection and refresh token intact', async () => {
+      const first = await connect()
+      const enforced = structuredClone(DEFAULT_EMAIL_CONFIG)
+      enforced.enabled = true
+      enforced.verification.mode = 'all_users'
+      enforced.verification.appliedMode = 'all_users'
+      enforced.verification.requiredSince = '2025-01-01T00:00:00.000Z'
+      mocks.emailConfig.mockResolvedValue(enforced)
+      const beforeExpiry = rowOf(first).refreshExpiresAt
+      const refused = await tokenRequest(refreshGrant(first.refresh_token))
+      expect(await expectError(refused, 'temporarily_unavailable', 503)).toBe(
+        'Verify your email address before refreshing this connection.'
+      )
+      // Neither rotated, extended, nor revoked.
+      expect(rowOf(first).rotatedAt).toBeNull()
+      expect(rowOf(first).refreshExpiresAt).toBe(beforeExpiry)
+      expect(onlyConnection().revokedAt).toBeNull()
+      expect(db.tables.tokens).toHaveLength(1)
+      // Once the account verifies its email, the same refresh token works.
+      Object.assign(db.tables.users[0], {
+        emailVerified: new Date(),
+        emailVerifiedFor: 'alex@example.com',
+        emailVerificationSource: 'email',
+      })
+      const second = await refreshed(first)
+      expect(second.access_token).not.toBe(first.access_token)
+    })
+
     it('answers invalid_target for another resource, without using the token up', async () => {
       const first = await connect()
       await expectError(
@@ -1518,5 +1636,23 @@ describe('POST /api/oauth/revoke', () => {
       }),
     ])
     expect(events[0].targetId).toBeUndefined()
+  })
+
+  it('rate-limits excessive requests per IP on POST /api/oauth/revoke', async () => {
+    const floodIp = '203.0.113.78'
+    let limited: Response | null = null
+    for (let index = 0; index < 300; index++) {
+      const response = await revokeRequest(
+        { token: 'not-a-token' },
+        { 'x-real-ip': floodIp }
+      )
+      if (response.status === 429) {
+        limited = response
+        break
+      }
+    }
+    expect(limited).not.toBeNull()
+    await expectError(limited!, 'temporarily_unavailable', 429)
+    expect(Number(limited!.headers.get('retry-after'))).toBeGreaterThan(0)
   })
 })

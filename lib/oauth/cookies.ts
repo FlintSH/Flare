@@ -86,5 +86,6 @@ export function hasPendingCookies(request: Request): boolean {
 export function pendingQuery(request: Request): string | null {
   const value = cookieValue(request, REQUEST_COOKIE)
   if (!value || value.length > MAX_AUTHORIZE_QUERY) return null
-  return storedQuery(new URLSearchParams(value)) || null
+  const rebuilt = storedQuery(new URLSearchParams(value))
+  return rebuilt && fitsCookie(rebuilt) ? rebuilt : null
 }

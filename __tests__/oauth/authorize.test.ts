@@ -542,6 +542,33 @@ describe('GET /api/oauth/authorize: signed out', () => {
     mocks.serverSession.mockResolvedValue({})
     expect(location(await authorize())).toBe('/auth/login')
   })
+
+  it.each([
+    [
+      'a no-cors subresource load',
+      { 'sec-fetch-mode': 'no-cors', 'sec-fetch-dest': 'image' },
+    ],
+    ['a cors fetch', { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }],
+    [
+      'an iframe navigation',
+      { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' },
+    ],
+    ['a non-document fetch destination', { 'sec-fetch-dest': 'script' }],
+  ])('refuses %s and sets no pending cookies', async (_what, headers) => {
+    const response = await authorize({}, headers)
+    await expectErrorPage(response, /browser/i)
+    expect(cookiesOf(response)).toEqual([])
+  })
+
+  it('allows top-level document navigations to set pending cookies', async () => {
+    const response = await authorize(
+      {},
+      { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+    )
+    expect(response.status).toBe(302)
+    expect(location(response)).toBe('/auth/login')
+    expect(cookiesOf(response)).toHaveLength(2)
+  })
 })
 
 describe('GET /api/oauth/authorize: an account that must verify its email', () => {

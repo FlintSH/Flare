@@ -146,6 +146,10 @@ describe('redirect addresses a client may register', () => {
     ['http://127.0.0.1.nip.io/cb', /http only on localhost/],
     ['http://[::ffff:127.0.0.1]/cb', /http only on localhost/],
     ['http://[::2]/cb', /http only on localhost/],
+    ['http://0177.0.0.1:8787/cb', /http only on localhost/],
+    ['http://127.1:8787/cb', /http only on localhost/],
+    ['http://0x7f000001:8787/cb', /http only on localhost/],
+    ['http://[::0:0:1]:8787/cb', /http only on localhost/],
     // A fragment, which is where the answer would be hidden from the server.
     ['https://claude.ai/cb#fragment', /fragment/],
     ['https://claude.ai/cb#', /fragment/],
@@ -155,7 +159,16 @@ describe('redirect addresses a client may register', () => {
     ['https://user@claude.ai/cb', /user name or password/],
     ['https://user:secret@claude.ai/cb', /user name or password/],
     ['https://claude.ai@evil.example/cb', /user name or password/],
+    ['https://@claude.ai/cb', /user name or password/],
+    ['https://:@claude.ai/cb', /user name or password/],
     ['http://user@localhost:8787/callback', /user name or password/],
+    ['http://@localhost:8787/callback', /user name or password/],
+    ['http://:@localhost:8787/callback', /user name or password/],
+    [
+      'cursor://user:pass@anysphere.cursor-mcp/oauth/callback',
+      /user name or password/,
+    ],
+    ['cursor://@anysphere.cursor-mcp/oauth/callback', /user name or password/],
     // Text a URL parser would silently change.
     ['java\tscript:alert(1)', /control character/],
     [' javascript:alert(1)', /space/],
@@ -278,6 +291,19 @@ describe("a redirect address on this instance's own origin", () => {
       expect(onOwnOrigin(uri, local), uri).toBe(false)
     // A public instance has nothing to do with a client's loopback port.
     expect(onOwnOrigin('http://localhost:443/callback', ISSUER)).toBe(false)
+    // Loopback aliases match over https too when the scheme and port match.
+    const secureLocal = 'https://localhost:3199'
+    for (const uri of [
+      'https://localhost:3199/callback',
+      'https://127.0.0.1:3199/callback',
+      'https://[::1]:3199/callback',
+    ])
+      expect(onOwnOrigin(uri, secureLocal), uri).toBe(true)
+    expect(onOwnOrigin('https://127.0.0.1:443/cb', 'https://localhost')).toBe(
+      true
+    )
+    expect(onOwnOrigin('http://127.0.0.1:3199/cb', secureLocal)).toBe(false)
+    expect(onOwnOrigin('https://127.0.0.1:3198/cb', secureLocal)).toBe(false)
   })
 
   it('is never true for something that is not a URL', () => {
@@ -369,8 +395,30 @@ describe('matching a redirect address at sign-in', () => {
     ' http://localhost:8787/callback',
     'http://localhost:8787\\callback',
     'http:localhost:8787/callback',
+    'http://localhost:9999/evil/../callback',
+    'http://LOCALHOST:9999/callback',
+    'HTTP://localhost:9999/callback',
+    'http://127.1:9999/',
+    'http://0177.0.0.1:9999/',
+    'http://0x7f000001:9999/',
+    'http://[::0:0:1]:9999/cb',
+    'http://@localhost:9999/callback',
+    'http://:@localhost:9999/callback',
+    'http://localhost:99999/callback',
   ])('refuses %j for a client that registered loopback addresses', (uri) => {
     expect(redirectMatches(local, uri)).toBe(false)
+  })
+
+  it('requires exact raw path and scheme/host casing on loopback port wildcard matches', () => {
+    expect(
+      redirectMatches(['http://localhost:3000'], 'http://localhost:4000')
+    ).toBe(true)
+    expect(
+      redirectMatches(['http://localhost:3000'], 'http://localhost:4000/')
+    ).toBe(false)
+    expect(
+      redirectMatches(['http://[::1]:9000/cb'], 'http://[::0:0:1]:9001/cb')
+    ).toBe(false)
   })
 
   it.each([
@@ -812,6 +860,44 @@ describe('POST /api/oauth/register', () => {
         })
       )
       expect(mocks.limitCalls[0].key).toBe('oauth-register:unknown:claude.ai')
+    })
+
+    it('enforces the per-host limit across every unique normalized redirect host', async () => {
+      // Deduplicates hosts including trailing-dot aliases.
+      await register({
+        redirect_uris: [
+          'https://claude.ai/cb1',
+          'https://claude.ai./cb2',
+          'https://other.example/cb',
+        ],
+      })
+      expect(mocks.limitCalls).toEqual([
+        {
+          key: 'oauth-register:203.0.113.9:claude.ai',
+          limit: 10,
+          seconds: 3600,
+        },
+        {
+          key: 'oauth-register:203.0.113.9:other.example',
+          limit: 10,
+          seconds: 3600,
+        },
+        { key: 'oauth-register:203.0.113.9', limit: 100, seconds: 3600 },
+      ])
+
+      // Exhaust claude.ai, then verify placing another host first cannot bypass it.
+      for (let index = 1; index < 10; index++)
+        expect((await register(claude)).status).toBe(201)
+      const bypassed = await register({
+        redirect_uris: [
+          'https://fresh.example/cb',
+          'https://claude.ai./api/mcp/auth_callback',
+        ],
+      })
+      expect(bypassed.status).toBe(429)
+      expect(bypassed.headers.get('access-control-expose-headers')).toBe(
+        'Retry-After'
+      )
     })
   })
 

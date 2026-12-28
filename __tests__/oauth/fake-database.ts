@@ -127,7 +127,18 @@ export function fakeDatabase() {
       },
       findUnique: async ({ where }: { where: Where }) => {
         note('agentConnection.findUnique')
-        const row = tables.connections.find((one) => matches(one, where))
+        const { tokens, ...rest } = where as Where & {
+          tokens?: { some: Where }
+        }
+        const row = tables.connections.find(
+          (one) =>
+            matches(one, rest) &&
+            (!tokens ||
+              tables.tokens.some(
+                (token) =>
+                  token.connectionId === one.id && matches(token, tokens.some)
+              ))
+        )
         return row ? connectionOf(row.id) : null
       },
       updateMany: async ({ where, data }: { where: Where; data: Row }) => {
