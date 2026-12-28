@@ -1,5 +1,6 @@
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
+import { availableParallelism } from 'node:os'
 import path from 'node:path'
 import { type Plugin, defineConfig, normalizePath } from 'vite'
 
@@ -9,6 +10,7 @@ import {
 } from './server/html/manifest'
 
 const rootDir = import.meta.dirname
+const workers = Math.min(availableParallelism(), 8)
 
 /** Match exact files. A prefix like ui/alert also catches ui/alert-dialog. */
 function sourceFiles(...files: string[]) {
@@ -84,7 +86,7 @@ export default defineConfig({
     react(),
     babel({
       presets: [reactCompilerPreset()],
-      parallel: process.env.NODE_ENV === 'production',
+      parallel: process.env.NODE_ENV === 'production' && workers > 1 && workers,
     }),
     checkClientChunks(),
   ],
