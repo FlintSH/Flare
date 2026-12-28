@@ -4,16 +4,15 @@ import { prisma } from '@/lib/database/prisma'
 import { HttpError, everyIssue } from '@/lib/http/errors'
 import { parseInput, readJson } from '@/lib/http/request'
 import type { RouteContract } from '@/lib/http/route'
-import { assertEmailEncryptionKey } from '@/lib/security/secret-box'
 
-import { getSavedEmailConfig, resolveEmailConfig } from './config'
+import { getSavedEmailConfig, validateEffectiveConfig } from './config'
 import { deliverTestEmail } from './outbox'
-import { hasVerifiedEmail, satisfiesEmailPolicy } from './policy'
 import {
-  type EmailConfig,
-  emailConfigSchema,
-  validateEnabledEmail,
-} from './schema'
+  EMAIL_POLICY_SELECT,
+  hasVerifiedEmail,
+  satisfiesEmailPolicy,
+} from './policy'
+import { type EmailConfig, emailConfigSchema } from './schema'
 import { describeMailError, verifySmtp } from './transport'
 
 export const emailSettingsRoutes: RouteContract = {
@@ -75,21 +74,11 @@ export async function emailDiagnostics(enabled: boolean) {
 
 /** How many accounts an email policy leaves unverified, and how many it shuts out. */
 export async function emailPolicyImpact(config: EmailConfig) {
-  const users = await prisma.user.findMany({
-    select: {
-      email: true,
-      emailVerifiedFor: true,
-      emailVerified: true,
-      emailVerificationSource: true,
-      emailExempt: true,
-    },
-  })
-  const unverified = users.filter((user) => !hasVerifiedEmail(user, config))
-  // The accounts all-user verification shuts out once its grace period ends.
-  const affected = users.filter((user) => !satisfiesEmailPolicy(user, config))
+  const users = await prisma.user.findMany({ select: EMAIL_POLICY_SELECT })
   return {
-    unverifiedUsers: unverified.length,
-    affectedUsers: affected.length,
+    unverifiedUsers: users.filter((u) => !hasVerifiedEmail(u, config)).length,
+    // The accounts all-user verification shuts out once its grace period ends.
+    affectedUsers: users.filter((u) => !satisfiesEmailPolicy(u, config)).length,
   }
 }
 
@@ -107,11 +96,7 @@ export async function testEmailSettings(
   settings: EmailConfig,
   test: EmailTest
 ): Promise<string> {
-  const config = resolveEmailConfig(settings, process.env, {
-    testDelivery: true,
-  }).config
-  validateEnabledEmail(config)
-  assertEmailEncryptionKey()
+  const config = validateEffectiveConfig(settings, { testDelivery: true })
   try {
     if (test.action === 'connection') await verifySmtp(config)
     else if (!test.recipient)
@@ -128,6 +113,5 @@ export async function testEmailSettings(
     : 'SMTP server accepted the test message. Check your inbox to confirm delivery.'
 }
 
-export async function testSavedEmailSettings(test: EmailTest) {
-  return testEmailSettings(await getSavedEmailConfig(), test)
-}
+export const testSavedEmailSettings = async (test: EmailTest) =>
+  testEmailSettings(await getSavedEmailConfig(), test)

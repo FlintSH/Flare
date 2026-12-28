@@ -7,3 +7,6 @@ export class EmailHttpError extends HttpError {
     this.name = 'EmailHttpError'
   }
 }
+
+export const invalidEmailLink = () =>
+  new EmailHttpError('This email link is invalid or expired.')

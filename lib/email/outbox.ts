@@ -5,7 +5,6 @@ import { z } from 'zod'
 import { lockMailBudget, lockMailClaims } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { utc } from '@/lib/database/utc'
-import { HttpError } from '@/lib/http/errors'
 import { decryptSecret, encryptSecret } from '@/lib/security/secret-box'
 
 import { getEmailConfig } from './config'
@@ -52,26 +51,21 @@ async function availableSlots(
   return Math.max(0, CONCURRENCY - active)
 }
 
+const CLEAR_LEASE = { leaseId: null, leaseUntil: null } as const
+
 export async function cancelOutbox(
   where: Prisma.MailOutboxWhereInput,
   lastError: string
 ) {
   await prisma.mailOutbox.updateMany({
     where,
-    data: {
-      status: 'cancelled',
-      payload: '',
-      leaseId: null,
-      leaseUntil: null,
-      lastError,
-    },
+    data: { status: 'cancelled', payload: '', ...CLEAR_LEASE, lastError },
   })
 }
 
-export class MailLimitError extends HttpError {
+export class MailLimitError extends EmailHttpError {
   constructor() {
     super(
-      400,
       'The daily email sending limit has been reached. Try again tomorrow or contact your administrator.'
     )
     this.name = 'MailLimitError'
@@ -95,7 +89,8 @@ type EnqueueTransaction = Pick<
 export async function enqueueMail(
   tx: EnqueueTransaction,
   input: EnqueueMailInput,
-  config?: EmailConfig
+  config?: EmailConfig,
+  extra?: Partial<Prisma.MailOutboxUncheckedCreateInput>
 ): Promise<MailOutbox> {
   const settings = config ?? (await getEmailConfig())
   if (!settings.enabled) throw new EmailHttpError('Email delivery is disabled.')
@@ -134,6 +129,7 @@ export async function enqueueMail(
       ),
       expiresAt: input.expiresAt,
       maxAttempts: MAIL_MAX_ATTEMPTS,
+      ...extra,
     },
   })
 }
@@ -172,7 +168,7 @@ async function finishMail(
 ): Promise<void> {
   await prisma.mailOutbox.updateMany({
     where: { id: mail.id, status: 'processing', leaseId: mail.leaseId },
-    data: { ...data, leaseId: null, leaseUntil: null },
+    data: { ...data, ...CLEAR_LEASE },
   })
 }
 
@@ -298,11 +294,11 @@ export async function retryMail(id: string): Promise<boolean> {
     !mail ||
     mail.status !== 'failed' ||
     !mail.payload ||
-    (mail.expiresAt && mail.expiresAt <= now)
+    (mail.expiresAt && mail.expiresAt <= now) ||
+    !purposeEnabled(config, mail.purpose) ||
+    !(await accountLinkValid(mail, now))
   )
     return false
-  if (!purposeEnabled(config, mail.purpose)) return false
-  if (!(await accountLinkValid(mail, now))) return false
   const result = await prisma.mailOutbox.updateMany({
     where: { id, status: 'failed' },
     data: {
@@ -311,8 +307,7 @@ export async function retryMail(id: string): Promise<boolean> {
       maxAttempts: MAIL_MAX_ATTEMPTS,
       availableAt: now,
       lastError: null,
-      leaseUntil: null,
-      leaseId: null,
+      ...CLEAR_LEASE,
     },
   })
   return result.count === 1
@@ -329,26 +324,23 @@ export async function deliverTestEmail(
       throw new MailDeliveryError(
         'All email delivery slots are busy. Try the test again shortly.'
       )
-    const reserved = await enqueueMail(
+    return enqueueMail(
       tx,
       {
         purpose: 'test',
         recipient,
         ...renderAccountEmail(config, { kind: 'test', recipient }),
       },
-      config
-    )
-    return tx.mailOutbox.update({
-      where: { id: reserved.id },
-      data: {
+      config,
+      {
         status: 'processing',
         attempts: 1,
         // A draft test must not later retry through different, saved SMTP settings.
         maxAttempts: 1,
         leaseId: randomUUID(),
         leaseUntil: new Date(Date.now() + LEASE_MS),
-      },
-    })
+      }
+    )
   })
   if (!(await deliverClaimedMail(mail, config))) {
     const result = await prisma.mailOutbox.findUnique({

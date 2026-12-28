@@ -1,6 +1,14 @@
 import { emailLinkAvailable } from './links'
 import type { EmailConfig } from './schema'
 
+export const EMAIL_POLICY_SELECT = {
+  email: true,
+  emailVerified: true,
+  emailVerifiedFor: true,
+  emailVerificationSource: true,
+  emailExempt: true,
+} as const
+
 export interface EmailPolicyUser {
   email: string | null
   emailVerified: Date | null
@@ -12,42 +20,35 @@ export interface EmailPolicyUser {
 
 export type VerificationMode = EmailConfig['verification']['mode']
 
-export function effectiveVerificationMode(
+export const effectiveVerificationMode = (
   config: Pick<EmailConfig, 'enabled' | 'verification'>
-): VerificationMode {
-  return config.enabled ? config.verification.mode : 'off'
-}
+): VerificationMode => (config.enabled ? config.verification.mode : 'off')
 
 /** Whether a mode makes accounts verify their address before using Flare. */
-export function isEnforcedVerificationMode(mode: VerificationMode) {
-  return mode === 'new_users' || mode === 'all_users'
-}
+export const isEnforcedVerificationMode = (mode: VerificationMode) =>
+  mode === 'new_users' || mode === 'all_users'
 
 /** A legacy timestamp alone never establishes mailbox ownership. */
-export function hasVerifiedEmail(
+export const hasVerifiedEmail = (
   user: Pick<
     EmailPolicyUser,
     'email' | 'emailVerified' | 'emailVerifiedFor' | 'emailVerificationSource'
   >,
   config?: Pick<EmailConfig, 'verification'>
-) {
-  const trustedSource =
-    user.emailVerificationSource === 'email' ||
-    (user.emailVerificationSource === 'oidc' && config?.verification.trustOidc)
-  return Boolean(
+) =>
+  Boolean(
     user.email &&
     user.emailVerified &&
     user.emailVerifiedFor === user.email &&
-    trustedSource
+    (user.emailVerificationSource === 'email' ||
+      (user.emailVerificationSource === 'oidc' &&
+        config?.verification.trustOidc))
   )
-}
 
-export function satisfiesEmailPolicy(
+export const satisfiesEmailPolicy = (
   user: Omit<EmailPolicyUser, 'createdAt'>,
   config: Pick<EmailConfig, 'verification'>
-) {
-  return user.emailExempt || hasVerifiedEmail(user, config)
-}
+) => user.emailExempt || hasVerifiedEmail(user, config)
 
 export function requiresEmailVerification(
   user: EmailPolicyUser,
@@ -60,12 +61,11 @@ export function requiresEmailVerification(
   const afterEnforcement = Boolean(
     policy.requiredSince && user.createdAt >= new Date(policy.requiredSince)
   )
-  if (policy.mode === 'new_users') return afterEnforcement
-  return (
-    afterEnforcement ||
-    !policy.graceEndsAt ||
-    now >= new Date(policy.graceEndsAt)
-  )
+  return policy.mode === 'new_users'
+    ? afterEnforcement
+    : afterEnforcement ||
+        !policy.graceEndsAt ||
+        now >= new Date(policy.graceEndsAt)
 }
 
 /**
@@ -78,33 +78,27 @@ export function verificationDeadline(
   now = new Date()
 ) {
   const { graceEndsAt } = config.verification
-  if (
-    effectiveVerificationMode(config) !== 'all_users' ||
-    !graceEndsAt ||
-    satisfiesEmailPolicy(user, config) ||
-    requiresEmailVerification(user, config, now)
-  )
-    return null
-  return graceEndsAt
+  return effectiveVerificationMode(config) === 'all_users' &&
+    graceEndsAt &&
+    !satisfiesEmailPolicy(user, config) &&
+    !requiresEmailVerification(user, config, now)
+    ? graceEndsAt
+    : null
 }
 
-export function canRecoverPassword(
+export const canRecoverPassword = (
   user: EmailPolicyUser & { password: string | null },
   config: EmailConfig
-) {
-  return (
-    emailLinkAvailable(config, 'reset') &&
-    Boolean(user.password) &&
-    hasVerifiedEmail(user, config)
-  )
-}
+) =>
+  emailLinkAvailable(config, 'reset') &&
+  Boolean(user.password) &&
+  hasVerifiedEmail(user, config)
 
 /** All-user grace must not hide the loss of the last usable administrator. */
-export function hasDurableEmailAccess(
+export const hasDurableEmailAccess = (
   user: EmailPolicyUser,
   config: EmailConfig
-) {
-  if (effectiveVerificationMode(config) === 'all_users')
-    return satisfiesEmailPolicy(user, config)
-  return !requiresEmailVerification(user, config)
-}
+) =>
+  effectiveVerificationMode(config) === 'all_users'
+    ? satisfiesEmailPolicy(user, config)
+    : !requiresEmailVerification(user, config)

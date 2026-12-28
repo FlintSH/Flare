@@ -40,15 +40,11 @@ export const EMAIL_CHANGE_PURPOSES = [
   'change_approval',
 ] as const satisfies readonly EmailTokenPurpose[]
 
-export function isEmailLinkPurpose(
+export const isEmailLinkPurpose = (
   purpose: string
-): purpose is EmailTokenPurpose {
-  return Object.hasOwn(EMAIL_LINKS, purpose)
-}
+): purpose is EmailTokenPurpose => Object.hasOwn(EMAIL_LINKS, purpose)
 
-export function emailLinkAvailable(
+export const emailLinkAvailable = (
   config: EmailConfig,
   purpose: EmailTokenPurpose
-) {
-  return config.enabled && EMAIL_LINKS[purpose].available(config)
-}
+) => config.enabled && EMAIL_LINKS[purpose].available(config)

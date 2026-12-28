@@ -91,6 +91,12 @@ export function resolveEmailConfig(
   return { config: emailConfigSchema.parse(config), managedFields }
 }
 
+const parseSavedEmail = (value: unknown) =>
+  emailConfigSchema.parse(
+    (value as { settings?: { email?: unknown } } | null | undefined)?.settings
+      ?.email ?? {}
+  )
+
 export async function getSavedEmailConfig(
   client: Pick<Prisma.TransactionClient, 'config'> = prisma
 ): Promise<EmailConfig> {
@@ -100,14 +106,15 @@ export async function getSavedEmailConfig(
     client === prisma
       ? (await readSavedConfigRow())?.value
       : await readSavedConfigValue(client)
-  const settings = (value as { settings?: { email?: unknown } } | null)
-    ?.settings
   // Database errors deliberately propagate instead of relaxing a saved policy.
-  return emailConfigSchema.parse(settings?.email ?? {})
+  return parseSavedEmail(value)
 }
 
-function validateEffectiveConfig(saved: EmailConfig): EmailConfig {
-  const config = resolveEmailConfig(saved).config
+export function validateEffectiveConfig(
+  saved: EmailConfig,
+  options?: { testDelivery?: boolean }
+): EmailConfig {
+  const config = resolveEmailConfig(saved, process.env, options).config
   validateEnabledEmail(config)
   if (config.enabled) assertEmailEncryptionKey()
   return config
@@ -129,17 +136,17 @@ function effectiveConfig(saved: EmailConfig): EmailConfig {
   }
 }
 
-function copyPolicyState(
+const copyPolicyState = (
   target: EmailConfig['verification'],
-  source: Pick<
+  {
+    requiredSince,
+    graceEndsAt,
+    appliedMode,
+  }: Pick<
     EmailConfig['verification'],
     'requiredSince' | 'graceEndsAt' | 'appliedMode'
   >
-) {
-  target.requiredSince = source.requiredSince
-  target.graceEndsAt = source.graceEndsAt
-  target.appliedMode = source.appliedMode
-}
+) => Object.assign(target, { requiredSince, graceEndsAt, appliedMode })
 
 /** Read policy under the same lock as settings writers, before taking user locks. */
 export async function getEmailConfigForUpdate(
@@ -169,10 +176,7 @@ export async function getEmailConfig(): Promise<EmailConfig> {
   const row = await readSavedConfigRow()
   const cached = row && effectiveConfigs.get(row)
   if (cached) return cached
-  const settings = (
-    row?.value as { settings?: { email?: unknown } } | null | undefined
-  )?.settings
-  const config = effectiveConfig(emailConfigSchema.parse(settings?.email ?? {}))
+  const config = effectiveConfig(parseSavedEmail(row?.value))
   // A mutation uses getEmailConfigForUpdate directly, keeping policy stable until
   // commit. Ordinary reads take the lock only to record an environment transition.
   if (config.verification.appliedMode !== effectiveVerificationMode(config))
@@ -242,24 +246,23 @@ export async function prepareEmailConfig(
       throw new EmailHttpError(
         'SMTP host, port, security, and username cannot be changed while the SMTP password is managed by the environment'
       )
-  } else {
-    if (clearPassword) candidate.smtp.password = ''
-    else if (!candidate.smtp.password) {
-      if (previous.smtp.password && smtpTargetChanged)
-        throw new EmailHttpError(
-          'Re-enter or clear the SMTP password when changing the SMTP host, port, security, or username'
-        )
-      candidate.smtp.password = previous.smtp.password
-    } else {
-      if (isEncryptedSecret(candidate.smtp.password))
-        throw new EmailHttpError(
-          'Enter a new SMTP password, not an encrypted value'
-        )
-      candidate.smtp.password = encryptSecret(
-        candidate.smtp.password,
-        SMTP_PURPOSE
+  } else if (clearPassword) {
+    candidate.smtp.password = ''
+  } else if (!candidate.smtp.password) {
+    if (previous.smtp.password && smtpTargetChanged)
+      throw new EmailHttpError(
+        'Re-enter or clear the SMTP password when changing the SMTP host, port, security, or username'
       )
-    }
+    candidate.smtp.password = previous.smtp.password
+  } else {
+    if (isEncryptedSecret(candidate.smtp.password))
+      throw new EmailHttpError(
+        'Enter a new SMTP password, not an encrypted value'
+      )
+    candidate.smtp.password = encryptSecret(
+      candidate.smtp.password,
+      SMTP_PURPOSE
+    )
   }
   copyPolicyState(candidate.verification, previous.verification)
   return {
