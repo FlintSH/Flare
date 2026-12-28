@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useRef, useState } from 'react'
+import { type FormEvent, useRef, useState } from 'react'
 
 import { formatDistanceToNow } from 'date-fns'
 import {
@@ -39,13 +39,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { SelectField, SelectItem } from '@/components/ui/select'
 
 import { copyText } from '@/lib/client/clipboard'
 import { apiRequest, errorMessage } from '@/lib/client/request'
@@ -224,31 +218,31 @@ function InviteWorkspace({
 
       <div className="flex flex-wrap items-end gap-3">
         {manageAll && (
-          <InviteSelect
-            filter
+          <SelectField
+            fieldClassName="w-full space-y-2 sm:w-44"
             id="invite-scope"
             label="Created by"
             value={scope}
             onValueChange={(value) => {
-              setScope(value as Scope)
+              setScope(value)
               setPage(1)
             }}
           >
             <SelectItem value="all">Anyone</SelectItem>
             <SelectItem value="mine">Me</SelectItem>
-          </InviteSelect>
+          </SelectField>
         )}
-        <InviteSelect
-          filter
+        <SelectField
+          fieldClassName="w-full space-y-2 sm:w-44"
           id="invite-status"
           label="Show"
           value={status}
-          onValueChange={(value) => showStatus(value as StatusFilter)}
+          onValueChange={showStatus}
         >
           <SelectItem value="active">Active invites</SelectItem>
           <SelectItem value="ended">Ended invites</SelectItem>
           <SelectItem value="all">All invites</SelectItem>
-        </InviteSelect>
+        </SelectField>
       </div>
 
       {list.isPending && (
@@ -402,33 +396,6 @@ function InviteLimits({
         {limits.lifetimeDays === 1 ? 'day' : 'days'}.
       </AlertDescription>
     </Alert>
-  )
-}
-
-function InviteSelect({
-  id,
-  label,
-  filter,
-  children,
-  ...select
-}: {
-  id: string
-  label: string
-  filter?: boolean
-  children: ReactNode
-  value: string
-  onValueChange: (value: string) => void
-}) {
-  return (
-    <div className={filter ? 'w-full space-y-2 sm:w-44' : 'space-y-2'}>
-      <Label htmlFor={id}>{label}</Label>
-      <Select {...select}>
-        <SelectTrigger id={id}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>{children}</SelectContent>
-      </Select>
-    </div>
   )
 }
 
@@ -760,7 +727,7 @@ function InviteForm({
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <InviteSelect
+            <SelectField
               id="invite-uses"
               label="Uses"
               value={uses}
@@ -778,8 +745,8 @@ function InviteForm({
                       : `${option} people`}
                 </SelectItem>
               ))}
-            </InviteSelect>
-            <InviteSelect
+            </SelectField>
+            <SelectField
               id="invite-expiry"
               label="Expires after"
               value={expiry}
@@ -793,7 +760,7 @@ function InviteForm({
                   {label}
                 </SelectItem>
               ))}
-            </InviteSelect>
+            </SelectField>
           </div>
           {policy.canGrantRoles && (
             <fieldset className="space-y-2">

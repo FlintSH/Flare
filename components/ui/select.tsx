@@ -5,103 +5,88 @@ import { Check, ChevronDown, ChevronUp } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-const Select = SelectPrimitive.Root
+import { Label } from './label'
 
-const SelectValue = SelectPrimitive.Value
+type SelectProps<T extends string> = Pick<
+  React.ComponentProps<typeof SelectPrimitive.Trigger>,
+  'className' | 'aria-label' | 'aria-describedby' | 'id' | 'disabled'
+> & {
+  value: T
+  onValueChange: (value: T) => void
+  placeholder?: string
+  children: React.ReactNode
+}
 
-function SelectTrigger({
+const scrollButton = 'flex cursor-default items-center justify-center py-1'
+
+/** One controlled menu. Its id, accessible name and size belong to the trigger. */
+export function Select<T extends string>({
+  value,
+  onValueChange,
+  disabled,
+  placeholder,
   className,
   children,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+  ...trigger
+}: SelectProps<T>) {
   return (
-    <SelectPrimitive.Trigger
-      data-flare-control=""
-      className={cn(
-        'flex h-9 w-full items-center justify-between gap-1.5 whitespace-nowrap rounded-md border border-control bg-transparent px-3 py-2 text-base shadow-sm md:text-sm placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate',
-        className
-      )}
-      {...props}
+    <SelectPrimitive.Root
+      value={value}
+      onValueChange={onValueChange}
+      disabled={disabled}
     >
-      {children}
-      <SelectPrimitive.Icon asChild>
-        <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
-      </SelectPrimitive.Icon>
-    </SelectPrimitive.Trigger>
-  )
-}
-
-function SelectScrollUpButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollUpButton>) {
-  return (
-    <SelectPrimitive.ScrollUpButton
-      className={cn(
-        'flex cursor-default items-center justify-center py-1',
-        className
-      )}
-      {...props}
-    >
-      <ChevronUp className="h-4 w-4" />
-    </SelectPrimitive.ScrollUpButton>
-  )
-}
-
-function SelectScrollDownButton({
-  className,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.ScrollDownButton>) {
-  return (
-    <SelectPrimitive.ScrollDownButton
-      className={cn(
-        'flex cursor-default items-center justify-center py-1',
-        className
-      )}
-      {...props}
-    >
-      <ChevronDown className="h-4 w-4" />
-    </SelectPrimitive.ScrollDownButton>
-  )
-}
-
-function SelectContent({
-  className,
-  children,
-  position = 'popper',
-  collisionPadding = 16,
-  ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content>) {
-  return (
-    <SelectPrimitive.Portal>
-      <SelectPrimitive.Content
-        collisionPadding={collisionPadding}
+      <SelectPrimitive.Trigger
+        data-flare-control=""
         className={cn(
-          'relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-xl border border-border bg-overlay text-popover-foreground shadow-lg shadow-black/20 dark:shadow-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
-          position === 'popper' &&
-            'max-w-[var(--radix-select-content-available-width)] data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1',
+          'flex h-9 w-full items-center justify-between gap-1.5 whitespace-nowrap rounded-md border border-control bg-transparent px-3 py-2 text-base shadow-sm md:text-sm placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate',
           className
         )}
-        position={position}
-        {...props}
+        {...trigger}
       >
-        <SelectScrollUpButton />
-        <SelectPrimitive.Viewport
+        <SelectPrimitive.Value placeholder={placeholder} />
+        <SelectPrimitive.Icon asChild>
+          <ChevronDown className="h-4 w-4 shrink-0 opacity-50" />
+        </SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Content
+          collisionPadding={16}
+          position="popper"
           className={cn(
-            'p-1',
-            position === 'popper' &&
-              'h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]'
+            'relative z-50 max-h-96 min-w-[8rem] overflow-hidden rounded-xl border border-border bg-overlay text-popover-foreground shadow-lg shadow-black/20 dark:shadow-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+            'max-w-[var(--radix-select-content-available-width)] data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1'
           )}
         >
-          {children}
-        </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
-      </SelectPrimitive.Content>
-    </SelectPrimitive.Portal>
+          <SelectPrimitive.ScrollUpButton className={scrollButton}>
+            <ChevronUp className="h-4 w-4" />
+          </SelectPrimitive.ScrollUpButton>
+          <SelectPrimitive.Viewport className="p-1 h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]">
+            {children}
+          </SelectPrimitive.Viewport>
+          <SelectPrimitive.ScrollDownButton className={scrollButton}>
+            <ChevronDown className="h-4 w-4" />
+          </SelectPrimitive.ScrollDownButton>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
   )
 }
 
-function SelectItem({
+/** A visible label and its menu, arranged as a single form field. */
+export function SelectField<T extends string>({
+  label,
+  fieldClassName = 'space-y-2',
+  ...control
+}: SelectProps<T> & { id: string; label: string; fieldClassName?: string }) {
+  return (
+    <div className={fieldClassName}>
+      <Label htmlFor={control.id}>{label}</Label>
+      <Select {...control} />
+    </div>
+  )
+}
+
+export function SelectItem({
   className,
   children,
   ...props
@@ -123,5 +108,3 @@ function SelectItem({
     </SelectPrimitive.Item>
   )
 }
-
-export { Select, SelectValue, SelectTrigger, SelectContent, SelectItem }

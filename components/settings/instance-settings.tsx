@@ -67,13 +67,7 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -590,7 +584,7 @@ function SettingSelect({
   disabled?: boolean
   placeholder?: string
 } & Pick<
-  ComponentProps<typeof SelectTrigger>,
+  ComponentProps<typeof Select>,
   'className' | 'aria-label' | 'aria-describedby' | 'id'
 >) {
   const { values, isChanged, change } = useSettingsForm()
@@ -604,20 +598,15 @@ function SettingSelect({
         onValueChange={(next) =>
           change(path, typeof value === 'number' ? Number(next) : next)
         }
+        {...trigger}
+        className={cn(className, changed && changedFieldClassName)}
+        placeholder={placeholder}
       >
-        <SelectTrigger
-          {...trigger}
-          className={cn(className, changed && changedFieldClassName)}
-        >
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map(({ value, label }) => (
-            <SelectItem key={value} value={String(value)}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectContent>
+        {options.map(({ value, label }) => (
+          <SelectItem key={value} value={String(value)}>
+            {label}
+          </SelectItem>
+        ))}
       </Select>
       {changed && <ChangeIndicator />}
     </div>

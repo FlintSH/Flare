@@ -50,13 +50,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
@@ -240,21 +234,18 @@ export function UserList() {
             className="pl-9"
           />
         </div>
-        <Select value={role} onValueChange={setRole}>
-          <SelectTrigger
-            aria-label="Filter users by role"
-            className="w-40 max-sm:min-w-0 max-sm:flex-1"
-          >
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="ALL">All roles</SelectItem>
-            {availableRoles.map((role) => (
-              <SelectItem key={role.id} value={role.id}>
-                {role.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
+        <Select
+          value={role}
+          onValueChange={setRole}
+          aria-label="Filter users by role"
+          className="w-40 max-sm:min-w-0 max-sm:flex-1"
+        >
+          <SelectItem value="ALL">All roles</SelectItem>
+          {availableRoles.map((role) => (
+            <SelectItem key={role.id} value={role.id}>
+              {role.name}
+            </SelectItem>
+          ))}
         </Select>
         <PermissionGate permission="users.create">
           <Button onClick={startNewUser} className="ml-auto">

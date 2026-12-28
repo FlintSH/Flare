@@ -42,13 +42,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 import {
   Table,
   TableBody,
@@ -416,39 +410,27 @@ function FileFilters({ files }: { files: UserFiles }) {
             visibility: value === 'all' ? '' : (value as 'PUBLIC' | 'PRIVATE'),
           })
         }
+        aria-label="Filter user files by access"
+        className="min-w-0 flex-1 sm:w-40 sm:flex-none"
       >
-        <SelectTrigger
-          aria-label="Filter user files by access"
-          className="min-w-0 flex-1 sm:w-40 sm:flex-none"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">Any access</SelectItem>
-          <SelectItem value="PUBLIC">Public</SelectItem>
-          <SelectItem value="PRIVATE">Private</SelectItem>
-        </SelectContent>
+        <SelectItem value="all">Any access</SelectItem>
+        <SelectItem value="PUBLIC">Public</SelectItem>
+        <SelectItem value="PRIVATE">Private</SelectItem>
       </Select>
       <Select
         value={filters.type || 'all'}
         onValueChange={(value) =>
           files.filter({ type: value === 'all' ? '' : value })
         }
+        aria-label="Filter user files by type"
+        className="min-w-0 flex-1 sm:w-40 sm:flex-none"
       >
-        <SelectTrigger
-          aria-label="Filter user files by type"
-          className="min-w-0 flex-1 sm:w-40 sm:flex-none"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">All file types</SelectItem>
-          <SelectItem value="image/">Images</SelectItem>
-          <SelectItem value="video/">Videos</SelectItem>
-          <SelectItem value="audio/">Audio</SelectItem>
-          <SelectItem value="text/">Text</SelectItem>
-          <SelectItem value="application/">Other files</SelectItem>
-        </SelectContent>
+        <SelectItem value="all">All file types</SelectItem>
+        <SelectItem value="image/">Images</SelectItem>
+        <SelectItem value="video/">Videos</SelectItem>
+        <SelectItem value="audio/">Audio</SelectItem>
+        <SelectItem value="text/">Text</SelectItem>
+        <SelectItem value="application/">Other files</SelectItem>
       </Select>
     </>
   )

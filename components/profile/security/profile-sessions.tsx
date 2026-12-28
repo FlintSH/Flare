@@ -15,13 +15,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 
 import {
   BROWSER_SESSION_DAYS,
@@ -337,15 +331,11 @@ function LoginHistoryCard({ scope }: { scope: SessionScope }) {
                 setShown(RECENT_ATTEMPTS)
                 setOutcome(value)
               }}
+              id="login-outcome"
             >
-              <SelectTrigger id="login-outcome">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All attempts</SelectItem>
-                <SelectItem value="success">Successful</SelectItem>
-                <SelectItem value="failure">Failed</SelectItem>
-              </SelectContent>
+              <SelectItem value="all">All attempts</SelectItem>
+              <SelectItem value="success">Successful</SelectItem>
+              <SelectItem value="failure">Failed</SelectItem>
             </Select>
           </div>
         </div>

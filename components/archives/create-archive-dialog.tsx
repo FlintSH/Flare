@@ -20,13 +20,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { SelectField, SelectItem } from '@/components/ui/select'
 
 import { ARCHIVE_LIMITS, type ArchiveOutputFormat } from '@/lib/archives/shared'
 import { UNFILED, libraryHref } from '@/lib/library/contract'
@@ -277,25 +271,19 @@ function NameAndFormat({
           disabled={busy}
         />
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="archive-create-format">Format</Label>
-        <Select
-          value={format}
-          onValueChange={(value: ArchiveOutputFormat) => {
-            onFormatChange(value)
-            onNameChange((current) => archiveOutputName(current, value))
-          }}
-          disabled={busy}
-        >
-          <SelectTrigger id="archive-create-format">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="zip">ZIP</SelectItem>
-            <SelectItem value="tar.gz">TAR.GZ</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      <SelectField
+        label="Format"
+        value={format}
+        onValueChange={(value: ArchiveOutputFormat) => {
+          onFormatChange(value)
+          onNameChange((current) => archiveOutputName(current, value))
+        }}
+        disabled={busy}
+        id="archive-create-format"
+      >
+        <SelectItem value="zip">ZIP</SelectItem>
+        <SelectItem value="tar.gz">TAR.GZ</SelectItem>
+      </SelectField>
     </div>
   )
 }

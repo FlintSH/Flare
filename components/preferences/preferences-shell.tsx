@@ -3,13 +3,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { type LucideIcon, ShieldCheck } from 'lucide-react'
 
 import { PageHeader } from '@/components/layout/page-header'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 
 import { cn } from '@/lib/utils'
 
@@ -87,23 +81,17 @@ export function PreferencesShell<T extends string>({
             )}
             <Select
               value={activeSection}
-              onValueChange={(value) => selectSection(value as T)}
+              onValueChange={selectSection}
+              id={mobileSectionId}
+              aria-label={`${title} section`}
+              className="h-11"
             >
-              <SelectTrigger
-                id={mobileSectionId}
-                aria-label={`${title} section`}
-                className="h-11"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {sections.map((section) => (
-                  <SelectItem key={section.id} value={section.id}>
-                    {section.title}
-                    {section.dirty ? ' · Unsaved changes' : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
+              {sections.map((section) => (
+                <SelectItem key={section.id} value={section.id}>
+                  {section.title}
+                  {section.dirty ? ' · Unsaved changes' : ''}
+                </SelectItem>
+              ))}
             </Select>
           </div>
           <nav

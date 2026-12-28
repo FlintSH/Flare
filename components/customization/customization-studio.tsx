@@ -39,13 +39,7 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { SelectField, SelectItem } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest, errorMessage } from '@/lib/client/request'
@@ -225,31 +219,6 @@ function StudioSwitch({
         </p>
       </div>
       <Switch aria-label={label} {...control} />
-    </div>
-  )
-}
-
-function StudioSelect<T extends string>({
-  id,
-  label,
-  children,
-  ...control
-}: {
-  id: string
-  label: string
-  value: T
-  onValueChange: (value: T) => void
-  children: React.ReactNode
-}) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
-      <Select {...control}>
-        <SelectTrigger id={id}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>{children}</SelectContent>
-      </Select>
     </div>
   )
 }
@@ -835,7 +804,7 @@ function ThemeSection({
         ))}
       </div>
       <div className="grid sm:grid-cols-2 gap-4">
-        <StudioSelect
+        <SelectField
           id="default-theme-mode"
           label="Default mode"
           value={document.theme.defaultMode}
@@ -844,8 +813,8 @@ function ThemeSection({
           <SelectItem value="system">Follow device</SelectItem>
           <SelectItem value="light">Light</SelectItem>
           <SelectItem value="dark">Dark</SelectItem>
-        </StudioSelect>
-        <StudioSelect
+        </SelectField>
+        <SelectField
           id="theme-font"
           label="Typeface"
           value={document.theme.font}
@@ -854,9 +823,9 @@ function ThemeSection({
           <SelectItem value="inter">Inter</SelectItem>
           <SelectItem value="system">System</SelectItem>
           <SelectItem value="mono">Monospace</SelectItem>
-        </StudioSelect>
+        </SelectField>
       </div>
-      <StudioSelect
+      <SelectField
         id="theme-background"
         label="Background"
         value={document.theme.background}
@@ -865,7 +834,7 @@ function ThemeSection({
         <SelectItem value="glow">Soft glow</SelectItem>
         <SelectItem value="plain">Plain</SelectItem>
         <SelectItem value="grid">Quiet grid</SelectItem>
-      </StudioSelect>
+      </SelectField>
       <div className="space-y-3">
         <div className="flex justify-between">
           <Label htmlFor="theme-radius">Corner radius</Label>
@@ -1088,7 +1057,7 @@ function SharingSection({ document, change }: EditorProps) {
             onCheckedChange={(showExpiry) => change('sharing', { showExpiry })}
           />
         </div>
-        <StudioSelect
+        <SelectField
           id="sharing-footer"
           label="Share-page footer"
           value={
@@ -1105,8 +1074,8 @@ function SharingSection({ document, change }: EditorProps) {
           <SelectItem value="inherit">From instance settings</SelectItem>
           <SelectItem value="true">Show footer</SelectItem>
           <SelectItem value="false">Hide footer</SelectItem>
-        </StudioSelect>
-        <StudioSelect
+        </SelectField>
+        <SelectField
           id="sharing-image-fit"
           label="Image fit"
           value={document.sharing.imageFit}
@@ -1114,7 +1083,7 @@ function SharingSection({ document, change }: EditorProps) {
         >
           <SelectItem value="contain">Show the whole image</SelectItem>
           <SelectItem value="cover">Fill the frame (may crop)</SelectItem>
-        </StudioSelect>
+        </SelectField>
         <p className="text-xs text-muted-foreground leading-relaxed">
           URLs and downloads may still show the original name. Visibility and
           password rules still apply.

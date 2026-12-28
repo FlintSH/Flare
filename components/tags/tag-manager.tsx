@@ -16,13 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Select, SelectItem } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
 import { apiRequest, errorMessage } from '@/lib/client/request'
@@ -505,16 +499,13 @@ function TagRuleFields({
       <div className="flex items-center gap-3">
         <Select
           value={source}
-          onValueChange={(value: RuleSource) => onSourceChange(value)}
+          onValueChange={onSourceChange}
           disabled={busy}
+          aria-label="Match against"
+          className="w-44"
         >
-          <SelectTrigger aria-label="Match against" className="w-44">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="filename">File name</SelectItem>
-            <SelectItem value="ocr">Extracted text</SelectItem>
-          </SelectContent>
+          <SelectItem value="filename">File name</SelectItem>
+          <SelectItem value="ocr">Extracted text</SelectItem>
         </Select>
         <span className="text-sm text-muted-foreground">contains</span>
       </div>
