@@ -7,6 +7,7 @@ import type { ToolName } from '@/lib/mcp/catalog'
 import { type ToolDefinition, ToolError } from '@/lib/mcp/tool'
 import { usersTools } from '@/lib/mcp/tools/users'
 import type { Permission } from '@/lib/permissions/catalog'
+import { PermissionError } from '@/lib/permissions/server'
 
 import {
   EVERYONE,
@@ -46,6 +47,7 @@ const mocks = vi.hoisted(() => ({
   emailStatus: vi.fn(),
   emailConfig: vi.fn(),
   limitBy: vi.fn(),
+  lockUserRow: vi.fn(),
   mutateAccount: vi.fn(),
   revokeSessions: vi.fn(),
 }))
@@ -73,6 +75,9 @@ vi.mock('@/lib/email/config', () => ({ getEmailConfig: mocks.emailConfig }))
 vi.mock('@/lib/email/rate-limit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/rate-limit')>()),
   limitEmailRequestBy: mocks.limitBy,
+}))
+vi.mock('@/lib/database/locks', () => ({
+  lockUserRow: mocks.lockUserRow,
 }))
 vi.mock('@/lib/permissions/account-mutations', () => ({
   mutateAccount: mocks.mutateAccount,
@@ -386,6 +391,16 @@ describe('create_user', () => {
     nothingWritten()
   })
 
+  it('rejects NUL bytes in name and email', async () => {
+    await expect(
+      call('create_user', { name: 'Ro\0bin', email: 'robin@example.com' })
+    ).rejects.toThrow()
+    await expect(
+      call('create_user', { name: 'Robin', email: 'ro\0bin@example.com' })
+    ).rejects.toThrow()
+    nothingWritten()
+  })
+
   describe('key permissions', () => {
     it('refuses a role that holds one', async () => {
       await expect(
@@ -490,12 +505,46 @@ describe('update_user', () => {
       'users.sessions',
       expect.any(Function)
     )
+    expect(mocks.lockUserRow).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'sam'
+    )
     expect(mocks.revokeSessions).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       'sam'
     )
+    expect(mocks.lockUserRow.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.revokeSessions.mock.invocationCallOrder[0]
+    )
     expect(structured.change).toBe('sign_out')
     expect(state.writes).toEqual([['mutateAccount', 'users.sessions']])
+  })
+
+  it('refuses sign_out cleanly if the account vanished before the row lock', async () => {
+    state.committed = {
+      roles: state.roles,
+      users: state.users.filter((user) => user.id !== 'sam'),
+    }
+    await expect(
+      call('update_user', { user: 'sam', sign_out: true })
+    ).rejects.toMatchObject({
+      name: 'ToolError',
+      outcome: 'failure',
+      message: expect.stringContaining('That account no longer exists'),
+    })
+    expect(mocks.lockUserRow).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'sam'
+    )
+    expect(mocks.revokeSessions).not.toHaveBeenCalled()
+    expect(state.writes).toEqual([])
+  })
+
+  it('rejects NUL bytes in name', async () => {
+    await expect(
+      call('update_user', { user: 'sam', name: 'Sam\0uel' })
+    ).rejects.toThrow()
+    nothingWritten()
   })
 
   it('counts email requests for the acting account, and the recipient as the route does', async () => {
@@ -601,6 +650,23 @@ describe('update_user', () => {
       ).toBe(false)
     })
 
+    it('never changes roles of the acting account', async () => {
+      for (const user of [ACTOR, 'alex@example.com', 'Alex'])
+        await expect(
+          call('update_user', { user, roles: [] })
+        ).rejects.toMatchObject({
+          name: 'ToolError',
+          outcome: 'denied',
+        })
+      await expect(
+        call('update_user', { user: ACTOR, name: 'Alex 2', roles: ['Members'] })
+      ).rejects.toMatchObject({
+        name: 'ToolError',
+        outcome: 'denied',
+      })
+      nothingWritten()
+    })
+
     it('never signs out the acting account', async () => {
       for (const user of [ACTOR, 'alex@example.com', 'Alex'])
         await expect(
@@ -676,7 +742,7 @@ describe('update_user', () => {
       await expect(
         call('update_user', { user: 'sam', email_verification: 'exempt' })
       ).rejects.toMatchObject({ name: 'ToolError', outcome: 'denied' })
-      nothingWritten()
+      expect(state.writes).toEqual([])
     })
 
     it('refuses it for every account while Everyone holds one', async () => {
@@ -684,7 +750,7 @@ describe('update_user', () => {
       await expect(
         call('update_user', { user: 'sam', email_verification: 'exempt' })
       ).rejects.toThrow('exempting it from email verification')
-      nothingWritten()
+      expect(state.writes).toEqual([])
     })
 
     it('refuses it when the account gained one before the transaction', async () => {
@@ -697,6 +763,24 @@ describe('update_user', () => {
       await expect(
         call('update_user', { user: 'sam', email_verification: 'exempt' })
       ).rejects.toThrow('exempting it from email verification')
+      expect(state.writes).toEqual([])
+    })
+
+    it('does not leak key-permission status before management-hierarchy authorization', async () => {
+      state.users = state.users.map((user) =>
+        user.id === 'sam' ? { ...user, roleIds: [MAIL.id] } : user
+      )
+      mocks.emailAction.mockRejectedValueOnce(
+        new PermissionError(
+          'You cannot manage a user at or above your highest role'
+        )
+      )
+      await expect(
+        call('update_user', { user: 'sam', email_verification: 'exempt' })
+      ).rejects.toThrow(
+        'You cannot manage a user at or above your highest role'
+      )
+      expect(mocks.emailAction).toHaveBeenCalledOnce()
       expect(state.writes).toEqual([])
     })
 

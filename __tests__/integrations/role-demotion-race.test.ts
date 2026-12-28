@@ -28,12 +28,20 @@ const db = vi.hoisted(() => ({
     user: { findUnique: vi.fn() },
     vaultFolder: { findFirst: vi.fn() },
     vaultTag: { count: vi.fn() },
-    webhook: { count: vi.fn(), create: vi.fn() },
+    webhook: {
+      count: vi.fn(),
+      create: vi.fn(),
+      delete: vi.fn(),
+      findFirst: vi.fn(),
+    },
   },
 }))
 
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { $transaction: db.transaction },
+  prisma: {
+    $transaction: db.transaction,
+    webhook: { count: db.tx.webhook.count, findFirst: db.tx.webhook.findFirst },
+  },
 }))
 vi.mock('@/lib/integrations/security', () => ({
   resolveWebhookTarget: vi.fn(async () => ({})),
@@ -260,5 +268,39 @@ describe('integration command role demotion race protection', () => {
     expect(roleLockCall).toBeLessThan(
       db.tx.user.findUnique.mock.invocationCallOrder[0]
     )
+  })
+
+  it('rechecks role authority under lockRoleChangesShared for plain REST tokens and webhooks too', async () => {
+    const stale = {
+      id: 'owner',
+      permissions: ['tokens.manage', 'webhooks.manage'],
+    }
+    setDbRoles(['files.read'])
+    db.tx.webhook.findFirst.mockResolvedValue({ id: 'hook-1' })
+
+    for (const command of [
+      { action: 'create-token', name: 'REST', scopes: ['files:upload'] },
+      { action: 'connect-tool', tool: 'sharex', name: 'ShareX' },
+      {
+        action: 'create-webhook',
+        name: 'Hook',
+        url: 'https://hooks.example/flare',
+      },
+      { action: 'delete-webhook', id: 'hook-1' },
+    ]) {
+      db.tx.$executeRaw.mockClear()
+      db.tx.$queryRaw.mockClear()
+      await expect(runIntegrationCommand(stale, command)).rejects.toSatisfy(
+        (err: unknown) => err instanceof HttpError && err.status === 403
+      )
+      expect(lockOrder(), command.action).toEqual([
+        'settings-shared',
+        'roles-shared',
+        'user-row',
+      ])
+    }
+    expect(db.tx.apiToken.create).not.toHaveBeenCalled()
+    expect(db.tx.webhook.create).not.toHaveBeenCalled()
+    expect(db.tx.webhook.delete).not.toHaveBeenCalled()
   })
 })

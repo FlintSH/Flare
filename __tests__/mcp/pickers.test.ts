@@ -1,8 +1,33 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { pickFolder, pickNamed } from '@/lib/mcp/tools/shared'
+import {
+  accountFolders,
+  filesById,
+  moderatedFile,
+  pickFolder,
+  pickNamed,
+} from '@/lib/mcp/tools/shared'
 
-vi.mock('@/lib/database/prisma', () => ({ prisma: {} }))
+import { principalFor } from './harness'
+
+const mocks = vi.hoisted(() => ({
+  listFolders: vi.fn(),
+  findFile: vi.fn(),
+  findManyFiles: vi.fn(),
+}))
+vi.mock('@/lib/database/prisma', () => ({
+  prisma: { file: { findMany: mocks.findManyFiles } },
+}))
+vi.mock('@/lib/folders/service', () => ({
+  listFolders: mocks.listFolders,
+}))
+vi.mock('@/lib/files/delivery', () => ({
+  findFile: mocks.findFile,
+}))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 const folder = (id: string, name: string, path: string) =>
   ({ id, name, path }) as Parameters<typeof pickFolder>[0][number]
@@ -62,5 +87,73 @@ describe('the tag an argument names', () => {
     expect(() => pickTag('Missing')).toThrow(
       'No tag matches "Missing". Call list_tags to see the tags.'
     )
+  })
+})
+
+describe('accountFolders', () => {
+  it('builds paths iteratively for a deep folder tree without overflowing the call stack', async () => {
+    const depth = 15_000
+    mocks.listFolders.mockResolvedValue(
+      Array.from({ length: depth }, (_, i) => ({
+        id: `f-${i}`,
+        name: `n${i}`,
+        parentId: i === 0 ? null : `f-${i - 1}`,
+        fileCount: 0,
+        shareToken: null,
+      }))
+    )
+    const result = await accountFolders('owner')
+    expect(result).toHaveLength(depth)
+    const deepest = result.find((entry) => entry.id === `f-${depth - 1}`)!
+    expect(deepest.path.startsWith('n0/n1/n2/')).toBe(true)
+    expect(deepest.path.endsWith(`/n${depth - 1}`)).toBe(true)
+  })
+
+  it('terminates cleanly on a parent cycle', async () => {
+    mocks.listFolders.mockResolvedValue([
+      { id: 'a', name: 'A', parentId: 'b', fileCount: 0, shareToken: null },
+      { id: 'b', name: 'B', parentId: 'a', fileCount: 0, shareToken: null },
+    ])
+    const result = await accountFolders('owner')
+    expect(result).toHaveLength(2)
+    expect(result.every((entry) => entry.path.length > 0)).toBe(true)
+  })
+})
+
+describe('filesById and moderatedFile hardening', () => {
+  it('filters NUL-containing IDs before querying Prisma', async () => {
+    mocks.findManyFiles.mockResolvedValue([{ id: 'f1', name: 'one.txt' }])
+    const { unique, found } = await filesById('owner', ['f1', 'bad\0id'])
+    expect(unique).toEqual(['f1', 'bad\0id'])
+    expect(mocks.findManyFiles).toHaveBeenCalledExactlyOnceWith({
+      where: { id: { in: ['f1'] }, userId: 'owner' },
+      select: { id: true, name: true },
+    })
+    expect(found.has('f1')).toBe(true)
+    expect(found.has('bad\0id')).toBe(false)
+  })
+
+  it('selects uploadOptions in moderatedFile so expired public files are treated as PRIVATE', async () => {
+    mocks.findFile.mockResolvedValue({
+      id: 'f1',
+      userId: 'sam',
+      visibility: 'PUBLIC',
+      password: null,
+      uploadOptions: { expiresAt: '2020-01-01T00:00:00.000Z' },
+    })
+    const mod = principalFor(
+      { scopes: ['admin:content'], permissions: ['content.read'] },
+      { id: 'moderator' }
+    )
+    const file = await moderatedFile(mod, 'sam', 'f1', {
+      id: true,
+      userId: true,
+      visibility: true,
+    })
+    expect(mocks.findFile).toHaveBeenCalledWith(
+      { id: 'f1' },
+      expect.objectContaining({ uploadOptions: true })
+    )
+    expect(file.visibility).toBe('PRIVATE')
   })
 })

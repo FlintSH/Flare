@@ -130,6 +130,10 @@ describe('the cookies that carry a sign-in across the login page', () => {
       'a cookie whose name only ends the same',
       `not_flare_oauth_request=${STORED}`,
     ],
+    [
+      'a value under 4 KB that expands past 4 KB when re-encoded',
+      `flare_oauth_request=state=${'~'.repeat(2000)}`,
+    ],
   ])('find nothing waiting for %s', (_what, cookie) => {
     expect(pendingQuery(request(cookie))).toBeNull()
   })

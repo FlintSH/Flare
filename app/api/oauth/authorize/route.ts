@@ -45,6 +45,21 @@ const pages = routes('/api/oauth/authorize', {
  */
 export const GET = whileOn(
   pages(async (request) => {
+    const fetchMode = request.headers
+      .get('sec-fetch-mode')
+      ?.trim()
+      .toLowerCase()
+    const fetchDest = request.headers
+      .get('sec-fetch-dest')
+      ?.trim()
+      .toLowerCase()
+    if (
+      (fetchMode && fetchMode !== 'navigate') ||
+      (fetchDest && fetchDest !== 'document')
+    )
+      return errorPage(
+        'Open this sign-in request directly in a browser window.'
+      )
     const url = new URL(request.url)
     // The query without its question mark.
     if (url.search.length - 1 > MAX_AUTHORIZE_QUERY)

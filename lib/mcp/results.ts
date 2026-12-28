@@ -67,12 +67,14 @@ export function encodeCursor(offset: number): string {
   return Buffer.from(JSON.stringify({ o: offset })).toString('base64url')
 }
 
+const MAX_CURSOR_OFFSET = 0x7fffffff
+
 /** The offset a cursor names; 0 without one. */
 export function decodeCursor(cursor: string | undefined): number {
   if (!cursor) return 0
   try {
     const { o } = JSON.parse(Buffer.from(cursor, 'base64url').toString())
-    if (Number.isSafeInteger(o) && o >= 0) return o
+    if (Number.isSafeInteger(o) && o >= 0 && o <= MAX_CURSOR_OFFSET) return o
   } catch {
     // Reported below with every other malformed cursor.
   }

@@ -2,7 +2,11 @@ import { prisma } from '@/lib/database/prisma'
 import { createLogger } from '@/lib/logger'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 
-import { claimWebhookDeliveries, deliverWebhook } from './webhooks'
+import {
+  WEBHOOK_CONCURRENCY,
+  claimWebhookDeliveries,
+  deliverWebhook,
+} from './webhooks'
 
 const logger = createLogger('integrations')
 
@@ -13,7 +17,7 @@ export function startWebhookWorker() {
     everyMs: 60_000,
     logger,
     failure: 'Webhook processing unavailable; retrying on the next poll.',
-    run: async () => {
+    run: async (worker) => {
       if (cleanupAt <= Date.now()) {
         await prisma.webhookDelivery.deleteMany({
           where: {
@@ -29,6 +33,7 @@ export function startWebhookWorker() {
         logger.warn(
           'A webhook delivery lease will be recovered on a later poll.'
         )
+      if (deliveries.length === WEBHOOK_CONCURRENCY) worker.runAgainIn(0)
     },
   })
 }

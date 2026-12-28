@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   impact: vi.fn(),
   test: vi.fn(),
+  limitEmail: vi.fn(),
   updates: vi.fn(),
   actor: vi.fn(),
   inviteFails: null as Error | null,
@@ -142,6 +143,10 @@ vi.mock('@/lib/email/admin', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/email/admin')>()),
   emailPolicyImpact: mocks.impact,
   testSavedEmailSettings: mocks.test,
+}))
+vi.mock('@/lib/email/rate-limit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email/rate-limit')>()),
+  limitEmailRequestBy: mocks.limitEmail,
 }))
 vi.mock('@/lib/customization/store', () => ({
   saveAppearance: async (
@@ -534,6 +539,49 @@ describe('search_audit_log', () => {
     )
     expect(answer).toMatchObject({ refused: true, outcome: 'denied' })
   })
+
+  it('short-circuits cursor queries with NUL bytes in string filters without touching Prisma', async () => {
+    const cursor = Buffer.from(
+      JSON.stringify({ t: '2026-11-01T10:00:00.000Z', i: 'a' })
+    ).toString('base64url')
+    const answer = await call('search_audit_log', {
+      text: 'bad\0filter',
+      cursor,
+    })
+    expect(answer.refused).toBe(false)
+    expect(answer.structured).toEqual({ events: [], total: 0 })
+    expect(mocks.findMany).not.toHaveBeenCalled()
+    expect(mocks.count).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['NUL in cursor id', { t: '2026-11-01T10:00:00.000Z', i: 'a\0b' }],
+    [
+      'overlong cursor id',
+      { t: '2026-11-01T10:00:00.000Z', i: 'x'.repeat(201) },
+    ],
+    ['year 0000 timestamp', { t: '0000-01-01T00:00:00Z', i: 'a' }],
+    ['six-digit year timestamp', { t: '+010000-01-01T00:00:00Z', i: 'a' }],
+    ['non-ISO timestamp string', { t: 'January 1, 2026', i: 'a' }],
+    [
+      'offset pushing UTC year past 9999',
+      { t: '9999-12-31T23:59:59-23:59', i: 'a' },
+    ],
+    [
+      'offset pushing UTC year to 0000',
+      { t: '0001-01-01T00:00:00+23:59', i: 'a' },
+    ],
+  ])(
+    'rejects malformed cursor (%s) before touching Prisma',
+    async (_name, payload) => {
+      const cursor = Buffer.from(JSON.stringify(payload)).toString('base64url')
+      const answer = await call('search_audit_log', { cursor })
+      expect(answer.refused).toBe(true)
+      expect(answer.text).toContain('cursor is not valid')
+      expect(mocks.findMany).not.toHaveBeenCalled()
+      expect(mocks.count).not.toHaveBeenCalled()
+    }
+  )
 })
 
 describe('update_instance_settings', () => {
@@ -567,7 +615,7 @@ describe('update_instance_settings', () => {
             },
             storage: {
               quotas: { enabled: true, default: { value: 5, unit: 'GB' } },
-              maxUploadSize: { value: 200, unit: 'MB' },
+              maxUploadSize: { value: 200, unit: 'MB', unlimited: false },
               exportLifetimeHours: 168,
             },
             credits: { showFooter: false },
@@ -683,6 +731,30 @@ describe('update_instance_settings', () => {
     ['customization', { customization: { draft: null } }],
     ['a misspelled key', { storage: { s3: { accessKeyId: 'AKIA' } } }],
     ['a blank key', { storage: { s3: { access_key_id: '' } } }],
+    [
+      'whitespace-only secret key',
+      { storage: { s3: { secret_access_key: '   ' } } },
+    ],
+    [
+      'max_upload_size value without unit',
+      { storage: { max_upload_size: { value: 50 } } },
+    ],
+    [
+      'max_upload_size unit without value',
+      { storage: { max_upload_size: { unit: 'MB' } } },
+    ],
+    [
+      'max_upload_size unlimited: true combined with value and unit',
+      {
+        storage: {
+          max_upload_size: { unlimited: true, value: 50, unit: 'MB' },
+        },
+      },
+    ],
+    [
+      'max_upload_size unlimited: false combined with value only',
+      { storage: { max_upload_size: { unlimited: false, value: 50 } } },
+    ],
   ])('rejects %s through the schema', async (_name, args) => {
     const answer = await call('update_instance_settings', args)
     expect(answer.refused).toBe(true)
@@ -850,6 +922,55 @@ describe('update_instance_settings', () => {
         notice: expect.stringContaining('cannot be opened'),
       })
     })
+
+    it('clears unlimited when switching max_upload_size to a finite value and unit', async () => {
+      state.config.settings.general.storage.maxUploadSize = {
+        value: 100,
+        unit: 'MB',
+        unlimited: true,
+      }
+      const answer = await call('update_instance_settings', {
+        storage: { max_upload_size: { value: 50, unit: 'MB' } },
+      })
+      expect(answer.refused).toBe(false)
+      expect(state.applied).toEqual([
+        {
+          settings: {
+            general: {
+              storage: {
+                maxUploadSize: { value: 50, unit: 'MB', unlimited: false },
+              },
+            },
+          },
+        },
+      ])
+    })
+
+    it('preserves leading and trailing spaces in S3 secret_access_key', async () => {
+      const answer = await call('update_instance_settings', {
+        storage: {
+          s3: {
+            access_key_id: '  AKIA123  ',
+            secret_access_key: '  opaque-secret-with-spaces  ',
+          },
+        },
+      })
+      expect(answer.refused).toBe(false)
+      expect(state.applied).toEqual([
+        {
+          settings: {
+            general: {
+              storage: {
+                s3: {
+                  accessKeyId: 'AKIA123',
+                  secretAccessKey: '  opaque-secret-with-spaces  ',
+                },
+              },
+            },
+          },
+        },
+      ])
+    })
   })
 })
 
@@ -948,6 +1069,26 @@ describe('update_email_settings', () => {
     ['applied_mode', { verification: { applied_mode: 'all_users' } }],
     ['clear_password', { clear_password: true }],
     ['branding.smtp', { branding: { smtp: { host: 'evil.test' } } }],
+    [
+      'branding.logo_url over 2048 chars',
+      {
+        branding: {
+          logo_url: `https://cdn.example.com/${'a'.repeat(2040)}.png`,
+        },
+      },
+    ],
+    [
+      'branding.logo_url with NUL byte',
+      { branding: { logo_url: 'https://cdn.example.com/logo\0.png' } },
+    ],
+    [
+      'branding.logo_url with CRLF',
+      { branding: { logo_url: 'https://cdn.example.com/logo\r\n.png' } },
+    ],
+    [
+      'branding.logo_url with trailing newline',
+      { branding: { logo_url: 'https://cdn.example.com/logo.png\n' } },
+    ],
   ])('rejects %s through the schema', async (_name, args) => {
     const answer = await call('update_email_settings', args)
     expect(answer.refused).toBe(true)
@@ -1049,6 +1190,42 @@ describe('send_test_email', () => {
       principal(['settings.read'])
     )
     expect(denied).toMatchObject({ refused: true, outcome: 'denied' })
+  })
+
+  it('enforces DB-backed email rate limiting per account and recipient before sending', async () => {
+    const who = principal()
+    await call('send_test_email', { action: 'connection' }, who)
+    expect(mocks.limitEmail).toHaveBeenLastCalledWith(
+      `account:${who.user.id}`,
+      undefined
+    )
+    expect(mocks.limitEmail.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.test.mock.invocationCallOrder[0]
+    )
+
+    await call(
+      'send_test_email',
+      { action: 'send', recipient: 'a@example.com' },
+      who
+    )
+    expect(mocks.limitEmail).toHaveBeenLastCalledWith(
+      `account:${who.user.id}`,
+      'a@example.com'
+    )
+
+    const { HttpError } = await import('@/lib/http/errors')
+    mocks.test.mockClear()
+    mocks.limitEmail.mockRejectedValueOnce(
+      new HttpError(429, 'Too many email requests. Please try again later.')
+    )
+    const blocked = await call(
+      'send_test_email',
+      { action: 'send', recipient: 'a@example.com' },
+      who
+    )
+    expect(blocked.refused).toBe(true)
+    expect(blocked.text).toContain('Too many email requests')
+    expect(mocks.test).not.toHaveBeenCalled()
   })
 })
 

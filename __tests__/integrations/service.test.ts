@@ -12,10 +12,12 @@ import { decryptSecret } from '@/lib/security/secret-box'
 
 const db = vi.hoisted(() => ({
   transaction: vi.fn(),
+  queryRaw: vi.fn(),
   list: vi.fn(),
   connections: vi.fn(),
   mcpEnabled: vi.fn(),
   administrationOn: vi.fn(),
+  resolve: vi.fn(),
   tx: {
     $executeRaw: vi.fn(),
     // Row locks.
@@ -46,8 +48,13 @@ const db = vi.hoisted(() => ({
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     $transaction: db.transaction,
+    $queryRaw: db.queryRaw,
     apiToken: { findMany: db.list },
-    webhook: { findMany: db.list },
+    webhook: {
+      findMany: db.list,
+      count: db.tx.webhook.count,
+      findFirst: db.tx.webhook.findFirst,
+    },
     webhookDelivery: { findMany: db.list },
     uploadProfile: { findMany: db.list },
     agentConnection: { findMany: db.connections },
@@ -58,7 +65,7 @@ vi.mock('@/lib/mcp/settings', () => ({
   administrationOn: db.administrationOn,
 }))
 vi.mock('@/lib/integrations/security', () => ({
-  resolveWebhookTarget: vi.fn(async () => ({})),
+  resolveWebhookTarget: db.resolve,
 }))
 
 const owner = { id: 'owner', permissions: ['tokens.manage', 'webhooks.manage'] }
@@ -131,6 +138,8 @@ beforeEach(() => {
   db.transaction.mockImplementation(
     (run: (tx: typeof db.tx) => Promise<unknown>) => run(db.tx)
   )
+  db.resolve.mockResolvedValue({})
+  db.queryRaw.mockResolvedValue([{ count: 1, resetsIn: 3600 }])
   db.tx.webhookDelivery.count.mockResolvedValue(0)
   mockRoles(owner)
 })
@@ -243,13 +252,15 @@ describe('integration commands', () => {
     expect(stored).not.toContain(result.secret)
     expect(decryptSecret(stored, WEBHOOK_SECRET_PURPOSE)).toBe(result.secret)
     db.tx.webhook.count.mockResolvedValue(10)
+    db.resolve.mockClear()
     expect(
       (await refusal(runIntegrationCommand(owner, commands['create-webhook'])))
         .message
     ).toBe('Delete an unused webhook before creating another (limit 10).')
+    expect(db.resolve).not.toHaveBeenCalled()
   })
 
-  it('queues a sample file-ready event for a test', async () => {
+  it('queues a sample file-ready event for a test and tracks the hourly limit per user independently of webhook rows', async () => {
     db.tx.webhook.findFirst.mockResolvedValue({ id: 'hook', enabled: true })
     await expect(
       runIntegrationCommand(owner, commands['test-webhook'])
@@ -262,6 +273,26 @@ describe('integration commands', () => {
       test: true,
       data: { id: 'example-file' },
     })
+    // Deleting and recreating a webhook leaves zero WebhookDelivery rows, yet
+    // the per-user AuthRateLimit bucket still enforces TESTS_PER_HOUR.
+    db.tx.webhook.findFirst.mockResolvedValue({
+      id: 'recreated-hook',
+      enabled: true,
+    })
+    db.tx.webhookDelivery.count.mockResolvedValue(0)
+    db.tx.$queryRaw.mockImplementation(async (query: TemplateStringsArray) =>
+      query.join('').includes('AuthRateLimit') ? [{ count: 11 }] : []
+    )
+    const error = await refusal(
+      runIntegrationCommand(owner, {
+        action: 'test-webhook',
+        id: 'recreated-hook',
+      })
+    )
+    expect(error).toBeInstanceOf(IntegrationError)
+    expect(error.message).toBe(
+      'Webhook test limit reached. Try again in an hour.'
+    )
   })
 
   it.each([
@@ -655,11 +686,12 @@ describe('agents that signed in', () => {
     it("takes the connection's row before editing it, so an upload publishing for it finishes first", async () => {
       await update(['files:read'])
       // The first is the account's own row.
-      const [statement, id] = db.tx.$queryRaw.mock.calls[1]
+      const [statement, id, userId] = db.tx.$queryRaw.mock.calls[1]
       expect(statement.join('?')).toBe(
-        'SELECT "id" FROM "AgentConnection" WHERE "id" = ? FOR UPDATE'
+        'SELECT "id" FROM "AgentConnection" WHERE "id" = ? AND "userId" = ? FOR UPDATE'
       )
       expect(id).toBe('connection')
+      expect(userId).toBe('owner')
       expect(db.tx.$queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
         db.tx.agentConnection.updateMany.mock.invocationCallOrder[0]
       )

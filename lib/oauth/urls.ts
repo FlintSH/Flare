@@ -1,3 +1,4 @@
+import { listenOrigin } from '@/lib/http/listen-address'
 import { MCP_SCOPE } from '@/lib/integrations/bearer-routes'
 import { MCP_SCOPES } from '@/lib/mcp/catalog'
 import { publicOrigin } from '@/lib/security/public-origin'
@@ -7,13 +8,15 @@ import { AUTHORIZE_PATH } from './constants'
 /**
  * Who issues the tokens: Flare's public address without a trailing slash, as
  * every generated link uses it. It comes from NEXTAUTH_URL, and from the
- * request only when that is not set.
+ * server's listen origin only when that is not set (never from the Host
+ * header).
  */
 export function issuer(request: Request): string {
-  return (publicOrigin()?.href ?? new URL(request.url).origin).replace(
-    /\/+$/,
-    ''
-  )
+  const configured = publicOrigin()
+  const base = configured
+    ? `${configured.origin}${configured.pathname}`
+    : (listenOrigin(request.headers) ?? 'http://localhost:3000')
+  return base.replace(/\/+$/, '')
 }
 
 /** The one resource tokens are for: the MCP endpoint, exactly as clients connect to it. */
@@ -24,9 +27,23 @@ export function mcpResource(request: Request): string {
 /**
  * A resource URL as it is compared: scheme, host and port the way a URL
  * parser writes them, and the path without a trailing slash. Null for
- * anything with a query, a fragment or credentials, or that is not a URL.
+ * anything with a query, a fragment, credentials, whitespace, backslashes, or
+ * dot-segment traversal, or that is not an http(s) URL.
  */
 function comparable(resource: string): string | null {
+  if (!resource || /[\s\\\u0000-\u001f\u007f]/.test(resource)) return null
+  if (resource.includes('#') || resource.includes('?')) return null
+  if (!/^https?:\/\/[^/]/i.test(resource)) return null
+  if (/^https?:\/\/[^/?#]*@/i.test(resource)) return null
+  const pathStart = resource.indexOf('/', resource.indexOf('://') + 3)
+  if (
+    pathStart !== -1 &&
+    resource
+      .slice(pathStart)
+      .split('/')
+      .some((segment) => segment === '.' || segment === '..')
+  )
+    return null
   const url = URL.parse(resource)
   if (!url || url.search || url.hash || url.username || url.password)
     return null
@@ -98,6 +115,7 @@ export function authorizationServerMetadata(request: Request) {
     token_endpoint: `${base}/api/oauth/token`,
     registration_endpoint: `${base}/api/oauth/register`,
     revocation_endpoint: `${base}/api/oauth/revoke`,
+    revocation_endpoint_auth_methods_supported: ['none'],
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],

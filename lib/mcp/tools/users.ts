@@ -5,6 +5,7 @@ import * as z from 'zod'
 
 import { setAuditTarget } from '@/lib/audit'
 import { revokeSecuritySessions } from '@/lib/auth/security/service'
+import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { type UserEmailStatus, userEmailStatus } from '@/lib/email/eligibility'
@@ -141,6 +142,8 @@ const userReference = z
   )
 
 const NAME_MAX = 200
+const noNullByte = (value: string) => !value.includes('\0')
+const NO_NULL_MESSAGE = 'Must not contain NUL bytes'
 
 const listUsersTool = defineTool({
   name: 'list_users',
@@ -241,8 +244,18 @@ const createUserTool = defineTool({
   name: 'create_user',
   description: `Create an account with a name, an email address and, optionally, roles. It has no password, and there is no way to give it one here: it cannot sign in until an administrator sets a password for it in Flare under Users, since password reset needs an existing password and single sign-on does not link to an existing account. To bring a person in, use create_invite instead and send them its link. \`roles\` needs the permission to assign roles, and roles below your own. Refused when a chosen role holds a key permission, and refused outright while the Everyone role holds one (${KEY_PERMISSIONS_HOLD}).`,
   input: z.strictObject({
-    name: z.string().min(1).max(NAME_MAX).describe('The display name'),
-    email: z.string().min(1).max(320).describe('The email address'),
+    name: z
+      .string()
+      .min(1)
+      .max(NAME_MAX)
+      .refine(noNullByte, NO_NULL_MESSAGE)
+      .describe('The display name'),
+    email: z
+      .string()
+      .min(1)
+      .max(320)
+      .refine(noNullByte, NO_NULL_MESSAGE)
+      .describe('The email address'),
     roles: roleReferences
       .optional()
       .describe(
@@ -308,13 +321,14 @@ const CHANGE_KINDS = [
 
 const updateUserTool = defineTool({
   name: 'update_user',
-  description: `Change another account. Each call makes one kind of change: its profile fields and roles together (\`name\`, \`url_id\`, \`vanity_id\`, \`roles\`), or \`remove_avatar\`, or \`email_verification\`, or \`sign_out\`; make one call for each kind. A call applies all of its change or none of it. Arguments left out stay as they are. The profile fields and \`remove_avatar\` need the permission to edit users, \`roles\` to assign roles, \`email_verification\` to manage account email, \`sign_out\` to sign users out. You can manage only accounts below your own highest role, and the last administrator who can sign in must keep their access. The email address and password cannot be changed here: that stays in Flare. \`roles\` is the complete new set: it may keep or remove roles, but not add one that holds a key permission, and \`email_verification: "exempt"\` is refused for an account that holds one (${KEY_PERMISSIONS_HOLD}). \`sign_out\` and \`email_verification: "require"\` never apply to the account this connection acts as. A new URL ID moves the account's file links, and changing or removing the vanity ID breaks links that use the old one. Answers the account as it now stands.`,
+  description: `Change another account. Each call makes one kind of change: its profile fields and roles together (\`name\`, \`url_id\`, \`vanity_id\`, \`roles\`), or \`remove_avatar\`, or \`email_verification\`, or \`sign_out\`; make one call for each kind. A call applies all of its change or none of it. Arguments left out stay as they are. The profile fields and \`remove_avatar\` need the permission to edit users, \`roles\` to assign roles, \`email_verification\` to manage account email, \`sign_out\` to sign users out. You can manage only accounts below your own highest role, and the last administrator who can sign in must keep their access. The email address and password cannot be changed here: that stays in Flare. \`roles\` is the complete new set: it may keep or remove roles, but not add one that holds a key permission, and \`email_verification: "exempt"\` is refused for an account that holds one (${KEY_PERMISSIONS_HOLD}). \`roles\`, \`sign_out\` and \`email_verification: "require"\` never apply to the account this connection acts as. A new URL ID moves the account's file links, and changing or removing the vanity ID breaks links that use the old one. Answers the account as it now stands.`,
   input: z.strictObject({
     user: userReference,
     name: z
       .string()
       .min(1)
       .max(NAME_MAX)
+      .refine(noNullByte, NO_NULL_MESSAGE)
       .optional()
       .describe(
         'The display name. Goes with the other profile fields and `roles`'
@@ -393,6 +407,11 @@ const updateUserTool = defineTool({
     })
 
     if (change === 'profile_and_roles') {
+      if (args.roles !== undefined && target.id === actorId)
+        throw new ToolError(
+          'Nothing was changed: update_user cannot change the roles of the account this connection acts as. An administrator can do that in Flare.',
+          'denied'
+        )
       const roleIds =
         args.roles === undefined
           ? undefined
@@ -446,12 +465,12 @@ const updateUserTool = defineTool({
         throw new ToolError(
           'Nothing was changed: email is off on this instance, so `email_verification` does nothing.'
         )
-      const keyHolder = async (tx?: Prisma.TransactionClient) =>
+      const keyHolder = async (tx: Prisma.TransactionClient) =>
         action === 'exempt' &&
         holdsKeyPermission((await getUserAccess(target.id, tx)).permissions)
-      // Read first so the refusal costs no email request; judged again under
-      // the role lock, where it counts.
-      if (await keyHolder()) throw exemptRefusal()
+      // Judged inside userEmailAction under the role lock, after
+      // requireActorPermission and assertCanManageUser, so key-permission
+      // status is never disclosed for accounts the actor cannot manage.
       await userEmailAction(
         actorId,
         target.id,
@@ -468,9 +487,17 @@ const updateUserTool = defineTool({
           'Nothing was changed: update_user cannot sign out the account this connection acts as. The owner can do that in Flare on the Profile page.',
           'denied'
         )
-      await mutateAccount(actorId, target.id, 'users.sessions', (tx) =>
-        revokeSecuritySessions(tx, target.id)
-      )
+      await mutateAccount(actorId, target.id, 'users.sessions', async (tx) => {
+        // Lock the target account row before deleting challenges and revoking
+        // sessions, matching DELETE /api/users/[id]/sessions.
+        await lockUserRow(tx, target.id)
+        const existing = await tx.user.findUnique({
+          where: { id: target.id },
+          select: { id: true },
+        })
+        if (!existing) throw notFound()
+        await revokeSecuritySessions(tx, target.id)
+      })
     }
     return {
       structured: {

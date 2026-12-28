@@ -5,6 +5,8 @@ import type { SharedArchiveAccess } from '@/lib/archives/sharing'
 import { sharedSourceSelect } from '@/lib/archives/source'
 import { readConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import { resolveEmailConfig } from '@/lib/email/config'
+import { requiresEmailVerification } from '@/lib/email/policy'
 import { MCP_SCOPE, holdsAdminScope } from '@/lib/integrations/bearer-routes'
 import { tokenUsable } from '@/lib/integrations/tokens'
 import { connectionHolds } from '@/lib/oauth/connections'
@@ -45,14 +47,43 @@ export async function credentialHolds(
     const held = new Set(token?.scopes)
     live = Boolean(
       token &&
+      (!principal.tokenHash || token.hash === principal.tokenHash) &&
       tokenUsable(token) &&
       [MCP_SCOPE, ...scopes].every((scope) => held.has(scope))
     )
   }
   if (!live) return false
-  const { mcp } = (await readConfig(tx)).settings.general
+  const config = await readConfig(tx)
+  const { mcp } = config.settings.general
   // An administration scope counts only while administration is on.
-  return mcp.enabled && (mcp.administration || !holdsAdminScope(scopes))
+  if (!mcp.enabled || (!mcp.administration && holdsAdminScope(scopes)))
+    return false
+  const savedEmail = config.settings.email
+  if (savedEmail && tx.user) {
+    const effectiveEmail = resolveEmailConfig(savedEmail, process.env, {
+      decryptPassword: false,
+    }).config
+    if (
+      effectiveEmail.enabled &&
+      (effectiveEmail.verification?.mode === 'new_users' ||
+        effectiveEmail.verification?.mode === 'all_users')
+    ) {
+      const account = await tx.user.findUnique({
+        where: { id: principal.user.id },
+        select: {
+          email: true,
+          emailVerified: true,
+          emailVerifiedFor: true,
+          emailVerificationSource: true,
+          emailExempt: true,
+          createdAt: true,
+        },
+      })
+      if (!account || requiresEmailVerification(account, effectiveEmail))
+        return false
+    }
+  }
+  return true
 }
 
 /** A named token's row, held so that nothing ends or edits it before the commit. */

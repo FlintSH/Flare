@@ -1,11 +1,12 @@
 import type { Prisma, WebhookDelivery } from '@prisma/client'
 import { type Server, createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, createServer as createTcpServer } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { signWebhook } from '@/lib/integrations/security'
 import {
   WEBHOOK_SECRET_PURPOSE,
+  claimWebhookDeliveries,
   deliverWebhook,
   enqueueFileReady,
   fileReadyPayload,
@@ -16,13 +17,40 @@ import {
 } from '@/lib/integrations/webhooks'
 import { encryptSecret } from '@/lib/security/secret-box'
 
+const dnsMock = vi.hoisted(() => ({
+  override: null as
+    null | (() => Promise<{ address: string; family: number }[]>),
+}))
+vi.mock('node:dns/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:dns/promises')>()
+  return {
+    ...actual,
+    lookup: (...args: Parameters<typeof actual.lookup>) =>
+      dnsMock.override ? dnsMock.override() : actual.lookup(...args),
+  }
+})
+
 const db = vi.hoisted(() => ({
   findUnique: vi.fn(),
   updateMany: vi.fn(),
+  count: vi.fn(),
   file: vi.fn(),
+  transaction: vi.fn(),
+  tx: {
+    $executeRaw: vi.fn(),
+    $queryRaw: vi.fn(),
+    webhookDelivery: {
+      updateMany: vi.fn(),
+      count: vi.fn(),
+    },
+  },
 }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { webhookDelivery: db, file: { findUnique: db.file } },
+  prisma: {
+    $transaction: db.transaction,
+    webhookDelivery: db,
+    file: { findUnique: db.file },
+  },
 }))
 
 let server: Server
@@ -36,6 +64,13 @@ const secret = 'whsec_test-secret'
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  dnsMock.override = null
+  db.transaction.mockImplementation(
+    (run: (tx: typeof db.tx) => Promise<unknown>) => run(db.tx)
+  )
+  db.tx.webhookDelivery.updateMany.mockResolvedValue({ count: 0 })
+  db.tx.webhookDelivery.count.mockResolvedValue(0)
+  db.tx.$queryRaw.mockResolvedValue([])
   vi.stubEnv('FLARE_WEBHOOK_ALLOW_PRIVATE_NETWORK', 'true')
   vi.stubEnv('FLARE_EMAIL_ENCRYPTION_KEY', '')
   vi.stubEnv('FLARE_EMAIL_ENCRYPTION_KEY_FILE', '')
@@ -70,6 +105,18 @@ beforeEach(async () => {
     }
     if (request.url === '/large') {
       response.end('x'.repeat(33 * 1024))
+      return
+    }
+    if (request.url === '/premature-close') {
+      response.writeHead(200, { 'content-length': '100' })
+      response.flushHeaders()
+      setTimeout(() => request.socket.destroy(), 10)
+      return
+    }
+    if (request.url === '/slow-ok') {
+      response.writeHead(200, { 'content-type': 'text/plain' })
+      response.write('ok')
+      setTimeout(() => response.end(), 25)
       return
     }
     response.writeHead(204)
@@ -233,6 +280,78 @@ describe('webhook delivery contract', () => {
     await expect(
       sendWebhook(origin + '/large', secret, 'event', {})
     ).rejects.toThrow('32 KiB')
+  })
+  it('falls back to IPv4 when DNS returns a dead IPv6 address before a live IPv4 address', async () => {
+    const ipv4Server = createServer((_req, res) => {
+      res.writeHead(204)
+      res.end()
+    })
+    await new Promise<void>((resolve) =>
+      ipv4Server.listen(0, '127.0.0.1', resolve)
+    )
+    const { port } = ipv4Server.address() as AddressInfo
+    dnsMock.override = async () => [
+      { address: '::1', family: 6 },
+      { address: '127.0.0.1', family: 4 },
+    ]
+    try {
+      await expect(
+        sendWebhook(`http://localhost:${port}/ipv4`, secret, 'event', {})
+      ).resolves.toBe(204)
+    } finally {
+      await new Promise<void>((resolve) => ipv4Server.close(() => resolve()))
+    }
+  })
+  it('fails quickly and clears its timeout on premature response close', async () => {
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const start = Date.now()
+    await expect(
+      sendWebhook(origin + '/premature-close', secret, 'event', {})
+    ).rejects.toThrow(/prematurely|closed|hang up|aborted/i)
+    expect(Date.now() - start).toBeLessThan(2000)
+    expect(clearSpy).toHaveBeenCalled()
+  })
+  it('fails quickly without hanging 10s when the receiver replies 101 Switching Protocols', async () => {
+    const rawServer = createTcpServer((socket) => {
+      socket.once('data', () => {
+        socket.write(
+          'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n'
+        )
+      })
+    })
+    await new Promise<void>((resolve) =>
+      rawServer.listen(0, '127.0.0.1', resolve)
+    )
+    const { port } = rawServer.address() as AddressInfo
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout')
+    const start = Date.now()
+    try {
+      await expect(
+        sendWebhook(`http://127.0.0.1:${port}/upgrade`, secret, 'event', {})
+      ).rejects.toThrow('Webhook connection closed without a response.')
+      expect(Date.now() - start).toBeLessThan(2000)
+      expect(clearSpy).toHaveBeenCalled()
+    } finally {
+      await new Promise<void>((resolve) => rawServer.close(() => resolve()))
+    }
+  })
+  it('completes normally for chunked responses that stream over time', async () => {
+    await expect(
+      sendWebhook(origin + '/slow-ok', secret, 'event', {})
+    ).resolves.toBe(200)
+  })
+  it('claims deliveries with per-user round-robin scheduling and a per-user in-flight cap', async () => {
+    await claimWebhookDeliveries()
+    const [statement, ...params] = db.tx.$queryRaw.mock.calls[0]
+    const sql = (statement as string[]).join('?')
+    expect(sql).toMatch(
+      /ROW_NUMBER\(\)\s+OVER\s*\(\s*PARTITION BY w\."userId"/i
+    )
+    expect(sql).toMatch(/GROUP BY w\."userId"/i)
+    expect(sql).toMatch(/FOR UPDATE OF d SKIP LOCKED/i)
+    // Per-user in-flight cap (2) is passed as a parameter alongside global slots (4).
+    expect(params).toContain(2)
+    expect(params).toContain(4)
   })
   it.each([
     [1, '/retry', 'pending'],

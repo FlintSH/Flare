@@ -36,7 +36,10 @@ export function isPublicAddress(address: string): boolean {
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && (b === 168 || b === 0 || (b === 88 && c === 99))) ||
+      (a === 192 &&
+        (b === 168 ||
+          (b === 0 && (c === 0 || c === 2)) ||
+          (b === 88 && c === 99))) ||
       (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
       (a === 203 && b === 0 && c === 113)
     )
@@ -51,7 +54,8 @@ export function isPublicAddress(address: string): boolean {
       prefix >= 0x2000 &&
       prefix <= 0x3fff &&
       prefix !== 0x2002 &&
-      !(prefix === 0x2001 && (subnet <= 0x1ff || subnet === 0xdb8))
+      !(prefix === 0x2001 && (subnet <= 0x1ff || subnet === 0xdb8)) &&
+      !(prefix === 0x3fff && subnet <= 0x0fff)
     )
   }
   return false
@@ -107,7 +111,7 @@ export async function resolveWebhookTarget(value: string) {
       throw new WebhookTargetError(
         'Webhook destination must resolve only to public IP addresses.'
       )
-    return { url, address: addresses[0] }
+    return { url, address: addresses[0], addresses }
   } finally {
     if (timer) clearTimeout(timer)
   }

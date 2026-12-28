@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
 import { readConfig } from '@/lib/config'
@@ -8,6 +9,7 @@ import {
   lockWebhookQueue,
 } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { utc } from '@/lib/database/utc'
 import { HttpError } from '@/lib/http/errors'
 import { scopesBeyondRole } from '@/lib/mcp/catalog'
 import { administrationOn, mcpEnabled } from '@/lib/mcp/settings'
@@ -59,13 +61,13 @@ import { CONNECTION_NAME_MAX_LENGTH, WEBHOOK_URL_MAX_LENGTH } from './limits'
 import { resolveWebhookTarget } from './security'
 import { createRandomApiToken, createWebhookSecret } from './tokens'
 import {
-  TEST_EVENT_PREFIX,
   WEBHOOK_SECRET_PURPOSE,
   testEventPayload,
   webhooksWithQueueRoom,
 } from './webhooks'
 
 const MAX_ACTIVE_TOKENS = 50
+const MAX_EXPIRED_TOKENS = 50
 const MAX_WEBHOOKS = 10
 const TESTS_PER_HOUR = 10
 
@@ -236,9 +238,12 @@ export async function listIntegrations(account: Account) {
   const managesWebhooks = hasPermission(account, 'webhooks.manage')
   const [tokens, webhooks, deliveries, profiles, agents] = await Promise.all([
     prisma.apiToken.findMany({
-      where: { userId },
+      where: { userId, revokedAt: null },
       select: tokenSelect,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [
+        { expiresAt: { sort: 'desc', nulls: 'first' } },
+        { createdAt: 'desc' },
+      ],
       take: 100,
     }),
     prisma.webhook.findMany({
@@ -272,7 +277,14 @@ export async function listIntegrations(account: Account) {
     managesTokens ? agentScreen(userId) : undefined,
   ])
   return {
-    tokens: managesTokens ? tokens.map(tokenRow) : [],
+    tokens: managesTokens
+      ? [...tokens]
+          .sort(
+            (a, b) =>
+              (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)
+          )
+          .map(tokenRow)
+      : [],
     webhooks: managesWebhooks ? webhooks : [],
     deliveries: managesWebhooks ? deliveries : [],
     profiles: managesTokens ? profiles : [],
@@ -298,16 +310,6 @@ const invalidCommand = () =>
 
 type Command = z.infer<typeof integrationCommand>
 
-/** Whether a command checks MCP switches or current role permissions inside the transaction. */
-function checksRoleAuthority(command: Command): boolean {
-  return (
-    command.action === 'update-agent' ||
-    ((command.action === 'create-token' || command.action === 'update-token') &&
-      command.scopes !== undefined &&
-      command.scopes.some((scope) => !scopeWorksOverApi(scope)))
-  )
-}
-
 /**
  * Run one command from the integrations screen. A created token or webhook
  * comes back with its secret, as does one whose secret was replaced; a
@@ -323,27 +325,38 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
       403,
       'You do not have permission to perform this action.'
     )
-  // Resolve DNS before taking the account's locks.
-  if (
-    (command.action === 'create-webhook' ||
-      command.action === 'update-webhook') &&
-    command.url !== undefined
-  )
-    await resolveWebhookTarget(command.url)
   const userId = account.id
+  // Verify ownership/capacity before resolving DNS (rechecked under locks
+  // inside the transaction for race safety), so unowned IDs or full webhook
+  // lists cannot trigger outbound DNS lookups.
+  if (command.action === 'create-webhook') {
+    if ((await prisma.webhook.count({ where: { userId } })) >= MAX_WEBHOOKS)
+      throw new IntegrationError(
+        `Delete an unused webhook before creating another (limit ${MAX_WEBHOOKS}).`
+      )
+    await resolveWebhookTarget(command.url)
+  } else if (command.action === 'update-webhook' && command.url !== undefined) {
+    const existing = await prisma.webhook.findFirst({
+      where: { id: command.id, userId },
+      select: { id: true },
+    })
+    if (!existing) throw new IntegrationError('Webhook not found.')
+    await resolveWebhookTarget(command.url)
+  }
   return prisma.$transaction(async (tx) => {
     // Locks go in the order of `lib/database/locks.ts`. Turning MCP or
     // administration off and changing roles take the first exclusively, so
     // they are either seen by this command or wait for it.
-    if (checksRoleAuthority(command)) await lockRoleChangesShared(tx)
+    await lockRoleChangesShared(tx)
     // One change at a time for the account, across replicas: its limits hold,
     // and no profile, tag or folder it names is deleted meanwhile.
     await lockUserRow(tx, userId)
+    const currentAccount = await currentRoleSubject(tx, userId, command.action)
     switch (command.action) {
       case 'create-token':
-        return createToken(tx, userId, command)
+        return createToken(tx, userId, currentAccount, command)
       case 'update-token':
-        return updateToken(tx, userId, command)
+        return updateToken(tx, userId, currentAccount, command)
       case 'delete-token':
         return deleteToken(tx, userId, command.id)
       case 'rotate-token':
@@ -367,7 +380,7 @@ export async function runIntegrationCommand(account: Account, body: unknown) {
       case 'disconnect-agent':
         return disconnectAgent(tx, userId, command.id)
       case 'update-agent':
-        return updateAgent(tx, userId, command)
+        return updateAgent(tx, userId, currentAccount, command)
     }
   })
 }
@@ -399,8 +412,7 @@ async function currentRoleSubject(
  */
 async function assertAgentScopes(
   tx: Transaction,
-  userId: string,
-  action: 'create-token' | 'update-token',
+  currentAccount: PermissionSubject,
   scopes: readonly ApiScope[]
 ) {
   const agentOnly = scopes.filter((scope) => !scopeWorksOverApi(scope))
@@ -415,7 +427,6 @@ async function assertAgentScopes(
       `Agent access is needed for ${scopeLabels(agentOnly)}. Enable Agent access on the token, or remove ${agentOnly.length === 1 ? 'it' : 'them'}.`
     )
   assertAdminScopesAllowed(scopes, mcp.administration)
-  const currentAccount = await currentRoleSubject(tx, userId, action)
   assertRoleAllows(currentAccount, scopes, mcp.administration)
 }
 
@@ -449,6 +460,7 @@ async function assertTokenRoom(tx: Transaction, userId: string) {
   const active = await tx.apiToken.count({
     where: {
       userId,
+      revokedAt: null,
       OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
     },
   })
@@ -456,6 +468,23 @@ async function assertTokenRoom(tx: Transaction, userId: string) {
     throw new IntegrationError(
       `Delete a connection you no longer use before creating another (limit ${MAX_ACTIVE_TOKENS}).`
     )
+}
+
+/** Keeps at most MAX_EXPIRED_TOKENS expired tokens per account under lockUserRow. */
+async function pruneExpiredTokens(tx: Transaction, userId: string) {
+  await tx.$executeRaw`
+    WITH stale AS (
+      SELECT "id" FROM "ApiToken"
+      WHERE "userId" = ${userId}
+        AND "revokedAt" IS NULL
+        AND "expiresAt" IS NOT NULL
+        AND "expiresAt" <= ${utc(new Date())}
+      ORDER BY "expiresAt" DESC, "createdAt" DESC, "id" DESC
+      OFFSET ${MAX_EXPIRED_TOKENS}
+    )
+    DELETE FROM "ApiToken" USING stale
+    WHERE "ApiToken"."id" = stale."id"
+  `
 }
 
 const profileUnusable = () =>
@@ -511,9 +540,10 @@ async function ownedUploadSettings(
 async function createToken(
   tx: Transaction,
   userId: string,
+  currentAccount: PermissionSubject,
   input: z.infer<typeof createTokenCommand>
 ) {
-  await assertAgentScopes(tx, userId, 'create-token', input.scopes)
+  await assertAgentScopes(tx, currentAccount, input.scopes)
   await assertTokenRoom(tx, userId)
   const options = await ownedUploadSettings(
     tx,
@@ -552,6 +582,7 @@ async function createToken(
     },
     select: tokenSelect,
   })
+  await pruneExpiredTokens(tx, userId)
   return {
     token: tokenRow(token),
     secret: generated.token,
@@ -571,13 +602,14 @@ const TOKEN_GONE = 'Token not found.'
 async function updateToken(
   tx: Transaction,
   userId: string,
+  currentAccount: PermissionSubject,
   input: z.infer<typeof updateTokenCommand>
 ) {
   const { id: _id, action: _action, ...changes } = input
   if (Object.values(changes).every((value) => value === undefined))
     throw invalidCommand()
   const current = await tx.apiToken.findFirst({
-    where: { id: input.id, userId },
+    where: { id: input.id, userId, revokedAt: null },
     select: tokenSelect,
   })
   if (!current) throw new IntegrationError(TOKEN_GONE)
@@ -600,7 +632,7 @@ async function updateToken(
         `${scopeLabels(added)} can only be granted when a token is created. Remove ${added.length === 1 ? 'it' : 'them'}, or create a new token.`
       )
     // What it keeps and what it gains follow the rules of a new token.
-    await assertAgentScopes(tx, userId, 'update-token', nextScopes)
+    await assertAgentScopes(tx, currentAccount, nextScopes)
   }
 
   const uploads = (nextScopes ?? current.scopes).includes('files:upload')
@@ -714,7 +746,7 @@ async function rotateToken(
   input: z.infer<typeof rotateTokenCommand>
 ) {
   const current = await tx.apiToken.findFirst({
-    where: { id: input.id, userId },
+    where: { id: input.id, userId, revokedAt: null },
     select: { id: true, name: true, tool: true },
   })
   if (!current) throw new IntegrationError(TOKEN_GONE)
@@ -783,6 +815,7 @@ async function connectTool(
     },
     select: tokenSelect,
   })
+  await pruneExpiredTokens(tx, userId)
   return { token: tokenRow(token), download }
 }
 
@@ -897,19 +930,30 @@ async function assertQueueRoom(
     )
 }
 
+async function consumeWebhookTestLimit(
+  tx: Transaction,
+  userId: string
+): Promise<boolean> {
+  const digest = createHash('sha256')
+    .update(`webhook-test:${userId}`)
+    .digest('hex')
+  const rows = await tx.$queryRaw<Array<{ count: number }>>`
+    INSERT INTO "AuthRateLimit" AS bucket ("key", "count", "resetAt")
+    VALUES (${digest}, 1, NOW() + 3600 * INTERVAL '1 second')
+    ON CONFLICT ("key") DO UPDATE SET
+      "count" = CASE WHEN bucket."resetAt" <= NOW() THEN 1 ELSE bucket."count" + 1 END,
+      "resetAt" = CASE WHEN bucket."resetAt" <= NOW() THEN NOW() + 3600 * INTERVAL '1 second' ELSE bucket."resetAt" END
+    RETURNING "count"
+  `
+  return (rows?.[0]?.count ?? 1) <= TESTS_PER_HOUR
+}
+
 async function testWebhook(tx: Transaction, userId: string, id: string) {
   const webhook = await ownedWebhook(tx, userId, id)
   if (!webhook.enabled)
     throw new IntegrationError('Enable this webhook before sending a test.')
   await assertQueueRoom(tx, userId, webhook.id)
-  const recentTests = await tx.webhookDelivery.count({
-    where: {
-      webhookId: webhook.id,
-      eventId: { startsWith: TEST_EVENT_PREFIX },
-      createdAt: { gt: new Date(Date.now() - 3_600_000) },
-    },
-  })
-  if (recentTests >= TESTS_PER_HOUR)
+  if (!(await consumeWebhookTestLimit(tx, userId)))
     throw new IntegrationError(
       'Webhook test limit reached. Try again in an hour.'
     )
@@ -980,6 +1024,7 @@ async function disconnectAgent(tx: Transaction, userId: string, id: string) {
 async function updateAgent(
   tx: Transaction,
   userId: string,
+  currentAccount: PermissionSubject,
   input: z.infer<typeof updateAgentCommand>
 ) {
   const { mcp } = (await readConfig(tx)).settings.general
@@ -995,13 +1040,12 @@ async function updateAgent(
       `An agent that signed in cannot hold ${scopeLabels(ungrantable)}. Remove ${ungrantable.length === 1 ? 'it' : 'them'} and try again.`
     )
   assertAdminScopesAllowed(input.scopes, mcp.administration)
-  const currentAccount = await currentRoleSubject(tx, userId, 'update-agent')
   assertRoleAllows(currentAccount, input.scopes, mcp.administration)
   // In catalog order, each once.
   const scopes = signInScopes(input.scopes)
   // The row first, as everything that ends or edits a connection takes it:
   // an upload publishing for it finishes before a permission is taken away.
-  await lockConnection(tx, input.id)
+  await lockConnection(tx, input.id, userId)
   // An administration scope is granted only when the agent signs in, which
   // starts its 30 days. Editing can take one away but never add one.
   if (holdsAdminScope(scopes)) {

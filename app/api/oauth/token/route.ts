@@ -6,12 +6,15 @@ import {
   POST_HEADERS,
   clientRoutes,
   openPreflight,
+  rateLimitOAuth,
   readOAuthForm,
   whileOn,
 } from '@/lib/oauth/http'
 import { exchangeCode, refreshTokens } from '@/lib/oauth/tokens'
+import { requestLimit } from '@/lib/security/rate-limit'
 
 const api = routes('/api/oauth/token', clientRoutes)
+const tokenLimiter = requestLimit('oauth-token', 360, 60)
 
 /**
  * RFC 6749: an authorization code or a refresh token in, a token pair out.
@@ -21,8 +24,15 @@ const api = routes('/api/oauth/token', clientRoutes)
 export const POST = whileOn(
   api(
     async (request) => {
+      await rateLimitOAuth(request, tokenLimiter)
       const fields = await readOAuthForm(request)
-      switch (fields.get('grant_type')) {
+      const grantType = fields.get('grant_type')
+      if (!grantType)
+        throw new OAuthError(
+          'invalid_request',
+          'The grant_type parameter is missing.'
+        )
+      switch (grantType) {
         case 'authorization_code':
           return exchangeCode(fields, request)
         case 'refresh_token':

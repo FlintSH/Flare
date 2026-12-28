@@ -8,6 +8,7 @@ import {
 import { setAuditAction, setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { checkFileAccess } from '@/lib/files/access'
 import { type DeliveredFile, findFile, serveFile } from '@/lib/files/delivery'
+import { withFileAdmission } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
@@ -37,13 +38,110 @@ import {
   uploadOf,
 } from '@/lib/mcp/transfer'
 import { whileOn } from '@/lib/oauth/http'
-import { spendLimit, uploadLimiter } from '@/lib/security/rate-limit'
+import {
+  rateLimit,
+  requestLimit,
+  spendLimit,
+  uploadLimiter,
+} from '@/lib/security/rate-limit'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadRoutes } from '@/lib/uploads/http'
 import { exportAccountData } from '@/lib/users/export'
 
 type Context = { params: Promise<{ ticket: string }> }
 type Transfer = NonNullable<Awaited<ReturnType<typeof findTransfer>>>
+
+const transferGetLimit = () => requestLimit('mcp-transfer-get', 60, 60)
+const transferIpLimit = () => requestLimit('mcp-transfer-ip', 120, 60)
+
+const MAX_EXPORTS_PER_USER = 2
+const MAX_EXPORTS_GLOBAL = 4
+const activeExports = { total: 0, byUser: new Map<string, number>() }
+
+function acquireExportSlot(userId: string): () => void {
+  const userActive = activeExports.byUser.get(userId) ?? 0
+  if (userActive >= MAX_EXPORTS_PER_USER)
+    throw new HttpError(
+      429,
+      'An account export is already in progress. Wait for it to finish, then try again.',
+      { headers: { 'Retry-After': '10' } }
+    )
+  if (activeExports.total >= MAX_EXPORTS_GLOBAL)
+    throw new HttpError(
+      503,
+      'Too many account exports are running right now. Try again shortly.',
+      { headers: { 'Retry-After': '10' } }
+    )
+  activeExports.total++
+  activeExports.byUser.set(userId, userActive + 1)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    activeExports.total = Math.max(0, activeExports.total - 1)
+    const next = (activeExports.byUser.get(userId) ?? 1) - 1
+    if (next > 0) activeExports.byUser.set(userId, next)
+    else activeExports.byUser.delete(userId)
+  }
+}
+
+/** Releases an export concurrency slot when the response stream ends, errors, cancels or aborts. */
+function trackExportStream(
+  source: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+  onDone: () => void
+): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let released = false
+  const finish = () => {
+    if (released) return
+    released = true
+    signal.removeEventListener('abort', finish)
+    onDone()
+  }
+  if (signal.aborted) finish()
+  else signal.addEventListener('abort', finish, { once: true })
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      reader ??= source.getReader()
+      try {
+        const { done, value } = await reader.read()
+        if (done) {
+          finish()
+          controller.close()
+          return
+        }
+        controller.enqueue(value)
+      } catch (error) {
+        finish()
+        controller.error(error)
+      }
+    },
+    async cancel(reason) {
+      finish()
+      await (reader ? reader.cancel(reason) : source.cancel(reason))
+    },
+  })
+}
+
+/** Whether `Content-Type` is `multipart/form-data` with a non-empty `boundary=` parameter. */
+function hasMultipartBoundary(request: Request): boolean {
+  const header = request.headers.get('content-type')
+  if (!header) return false
+  const [type, ...params] = header.split(';')
+  if (type.trim().toLowerCase() !== 'multipart/form-data') return false
+  return params.some((param) => {
+    const eq = param.indexOf('=')
+    if (eq === -1) return false
+    if (param.slice(0, eq).trim().toLowerCase() !== 'boundary') return false
+    const value = param.slice(eq + 1).trim()
+    const unquoted =
+      value.startsWith('"') && value.endsWith('"') && value.length >= 2
+        ? value.slice(1, -1).trim()
+        : value
+    return unquoted.length > 0
+  })
+}
 
 /**
  * Transfer URLs carry their own secret and are made for curl, so they stay
@@ -203,17 +301,19 @@ async function sendExport(request: Request, transfer: Transfer) {
     return new Response(null, {
       headers: { ...headers, 'Transfer-Encoding': 'chunked' },
     })
+  const release = acquireExportSlot(principal.user.id)
   try {
     const { filename, body } = await exportAccountData(principal.user.id, {
       signal: request.signal,
     })
-    return new Response(body, {
+    return new Response(trackExportStream(body, request.signal, release), {
       headers: {
         ...headers,
         'Content-Disposition': `attachment; filename="${filename}"`,
       },
     })
   } catch (error) {
+    release()
     // An account deleted this instant answers like a URL that went with it.
     if (error instanceof HttpError && error.status === 404) return mcpNotFound()
     throw error
@@ -230,16 +330,18 @@ const downloads: Partial<
 
 export const GET = whileOn(
   transfers(
-    async (request, { params }: Context) => {
-      const transfer = await findTransfer(
-        (await params).ticket,
-        Object.keys(downloads) as TransferKind[]
-      )
-      const send = transfer && downloads[transfer.kind as TransferKind]
-      if (!send) return mcpNotFound()
-      setAuditAction(`mcp.transfer.${transfer.kind}`)
-      return send(request, transfer)
-    },
+    (request, { params }: Context) =>
+      withFileAdmission(request, async () => {
+        await rateLimit(request, transferGetLimit())
+        const transfer = await findTransfer(
+          (await params).ticket,
+          Object.keys(downloads) as TransferKind[]
+        )
+        const send = transfer && downloads[transfer.kind as TransferKind]
+        if (!send) return mcpNotFound()
+        setAuditAction(`mcp.transfer.${transfer.kind}`)
+        return send(request, transfer)
+      }),
     // A URL that names nothing is recorded as the plain download it asked for.
     { audit: { action: 'mcp.transfer.download', category: 'mcp' } }
   )
@@ -274,10 +376,16 @@ function publishCheck(
 export const POST = whileOn(
   transfers(
     async (request, { params }: Context) => {
+      await rateLimit(request, transferIpLimit())
       const transfer = await findTransfer((await params).ticket, 'upload')
       if (!transfer) return mcpNotFound()
       const principal = await holder(transfer, 'create_upload_url')
       if (!principal) return refused()
+      if (!hasMultipartBoundary(request))
+        throw new HttpError(
+          400,
+          'Content-Type must be multipart/form-data with a boundary.'
+        )
       // One request gets the URL, even of two that arrive together.
       const claimedAt = new Date()
       if (!(await claimUpload(transfer.id, claimedAt)))
@@ -311,3 +419,34 @@ export const POST = whileOn(
     }
   )
 )
+
+const ALLOW_METHODS = 'GET, HEAD, POST'
+
+export const OPTIONS = whileOn(
+  async () =>
+    new Response(null, {
+      status: 204,
+      headers: {
+        Allow: ALLOW_METHODS,
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+      },
+    })
+)
+
+const methodNotAllowed = whileOn(
+  transfers(
+    async () => {
+      throw new HttpError(405, 'Method not allowed.', {
+        headers: { Allow: ALLOW_METHODS },
+      })
+    },
+    { audit: { action: 'mcp.transfer.request', category: 'mcp' } }
+  )
+)
+
+export {
+  methodNotAllowed as PUT,
+  methodNotAllowed as PATCH,
+  methodNotAllowed as DELETE,
+}

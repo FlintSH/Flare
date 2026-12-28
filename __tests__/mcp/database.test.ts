@@ -3247,6 +3247,17 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
     })
 
     describe('disconnecting', () => {
+      beforeEach(async () => {
+        await prisma.role.create({
+          data: {
+            name: 'Token Managers',
+            position: 10,
+            permissions: ['tokens.manage'],
+            users: { connect: { id: 'mcp-alex' } },
+          },
+        })
+      })
+
       it('lists the connection on the integrations screen until it is disconnected', async () => {
         const { connectionId, pair } = await connect()
         await connect({ userId: 'mcp-sam' })
@@ -3848,6 +3859,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         },
         {
           name: 'deleting a named API token',
+          arrange: async () => {
+            await prisma.role.create({
+              data: {
+                name: 'Token Managers',
+                position: 10,
+                permissions: ['tokens.manage'],
+                users: { connect: { id: 'mcp-alex' } },
+              },
+            })
+          },
           act: () =>
             integrations.runIntegrationCommand(administrator('mcp-alex'), {
               action: 'delete-token',
@@ -5092,7 +5113,7 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           data: {
             name: 'Uploaders',
             position: 10,
-            permissions: ['files.upload'],
+            permissions: ['files.upload', 'tokens.manage'],
             users: { connect: [{ id: 'mcp-alex' }] },
           },
         })
@@ -5359,6 +5380,14 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       it('removes connections that ended, and nothing of a live one', async () => {
+        await prisma.role.create({
+          data: {
+            name: 'Token Managers',
+            position: 10,
+            permissions: ['tokens.manage'],
+            users: { connect: { id: 'mcp-alex' } },
+          },
+        })
         const live = await connect()
         const gone = await connect()
         await integrations.runIntegrationCommand(administrator('mcp-alex'), {
@@ -5397,6 +5426,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
       })
 
       describe('beside transactions that hold rows', () => {
+        beforeEach(async () => {
+          await prisma.role.create({
+            data: {
+              name: 'Token Managers',
+              position: 10,
+              permissions: ['tokens.manage'],
+              users: { connect: { id: 'mcp-alex' } },
+            },
+          })
+        })
         const signOutEverywhere = () =>
           prisma.$transaction((tx) =>
             security.revokeSecuritySessions(tx, 'mcp-alex')

@@ -8,6 +8,8 @@ import { type AuditContext, auditContext } from '@/lib/audit/context'
 import { DEFAULT_CONFIG } from '@/lib/config'
 import type { AgentPrincipal } from '@/lib/mcp/auth'
 import { TOOL_CATALOG, type ToolName, type ToolRow } from '@/lib/mcp/catalog'
+import { resolveAccount } from '@/lib/mcp/moderation'
+import { ToolError } from '@/lib/mcp/tool'
 import { DEFAULT_PERMISSIONS } from '@/lib/permissions/catalog'
 
 import { principalFor } from './harness'
@@ -41,6 +43,8 @@ type StoredFile = {
 const world = vi.hoisted(() => ({
   accounts: [] as Account[],
   files: [] as StoredFile[],
+  userFindUniqueCalls: [] as Array<Record<string, unknown>>,
+  userFindManyCalls: [] as Array<Record<string, unknown>>,
 }))
 const mocks = vi.hoisted(() => ({
   accountFilesPage: vi.fn(),
@@ -78,6 +82,7 @@ vi.mock('@/lib/database/prisma', () => {
     prisma: {
       user: {
         findUnique: async ({ where }: { where: Where }) => {
+          world.userFindUniqueCalls.push(where)
           const account = world.accounts.find(
             (candidate) =>
               (where.id !== undefined && candidate.id === where.id) ||
@@ -87,15 +92,17 @@ vi.mock('@/lib/database/prisma', () => {
             ? { ...summary(account), sessionVersion: account.sessionVersion }
             : null
         },
-        findMany: async ({ where, take }: { where: Where; take: number }) =>
-          world.accounts
+        findMany: async ({ where, take }: { where: Where; take: number }) => {
+          world.userFindManyCalls.push(where)
+          return world.accounts
             .filter((account) =>
               'email' in where
                 ? ciEquals(account.email, where.email)
                 : ciEquals(account.name, where.name)
             )
             .slice(0, take)
-            .map(summary),
+            .map(summary)
+        },
       },
       file: {
         findUnique: async ({ where }: { where: Where }) =>
@@ -280,6 +287,9 @@ const samLink = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.stubEnv('NEXTAUTH_URL', 'https://flare.test')
+  world.userFindUniqueCalls = []
+  world.userFindManyCalls = []
   world.accounts = [
     {
       id: 'moderator',
@@ -941,5 +951,36 @@ describe('a slow moderator archive read, rechecked against what moderating needs
     expect(raw.apiToken.findUnique).toHaveBeenCalledOnce()
     expect(raw.config.findUnique).toHaveBeenCalled()
     expect(raw.user.findUnique).toHaveBeenCalledOnce()
+  })
+})
+
+describe('resolveAccount hardening', () => {
+  it('rejects NUL-byte input immediately without querying the database', async () => {
+    await expect(resolveAccount('sam\0')).rejects.toThrow(ToolError)
+    expect(world.userFindUniqueCalls).toEqual([])
+    expect(world.userFindManyCalls).toEqual([])
+  })
+
+  it('escapes PostgreSQL LIKE wildcards in case-insensitive lookups', async () => {
+    await expect(resolveAccount('s_m%')).rejects.toThrow(ToolError)
+    expect(world.userFindManyCalls).toEqual([
+      { email: { equals: 's\\_m\\%', mode: 'insensitive' } },
+      { name: { equals: 's\\_m\\%', mode: 'insensitive' } },
+    ])
+  })
+
+  it('checks exact email match before falling back to case-insensitive LIKE', async () => {
+    world.accounts.push({
+      id: 'under',
+      name: 'Under Score',
+      email: 'a_b@example.com',
+      sessionVersion: 1,
+    })
+    const found = await resolveAccount('a_b@example.com')
+    expect(found.id).toBe('under')
+    expect(world.userFindUniqueCalls).toContainEqual({
+      email: 'a_b@example.com',
+    })
+    expect(world.userFindManyCalls).toEqual([])
   })
 })

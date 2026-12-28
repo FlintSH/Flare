@@ -74,8 +74,8 @@ describe('untrustedBlock', () => {
 })
 
 describe('cursors', () => {
-  it('round trip an offset', () => {
-    for (const offset of [0, 1, 20, 4999, Number.MAX_SAFE_INTEGER])
+  it('round trip an offset up to INT32 max', () => {
+    for (const offset of [0, 1, 20, 4999, 0x7fffffff])
       expect(decodeCursor(encodeCursor(offset))).toBe(offset)
   })
 
@@ -104,6 +104,16 @@ describe('cursors', () => {
     [
       'an offset that is text',
       Buffer.from(JSON.stringify({ o: '20' })).toString('base64url'),
+    ],
+    [
+      'an offset past INT32 max',
+      Buffer.from(JSON.stringify({ o: 0x80000000 })).toString('base64url'),
+    ],
+    [
+      'an offset at MAX_SAFE_INTEGER',
+      Buffer.from(JSON.stringify({ o: Number.MAX_SAFE_INTEGER })).toString(
+        'base64url'
+      ),
     ],
     [
       'an offset past the safe integers',

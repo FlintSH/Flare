@@ -17,6 +17,8 @@ import { prisma } from '@/lib/database/prisma'
 import { fileKind } from '@/lib/files/file-kind'
 import { fileUrls } from '@/lib/files/urls'
 import { FOLDER_NAME_MAX_LENGTH } from '@/lib/folders/constants'
+import { tokenFixesUploads, tokenUploadOptions } from '@/lib/uploads/options'
+import { uploadProfileOptionsSchema } from '@/lib/uploads/schema'
 import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
@@ -27,6 +29,7 @@ import {
   accountFolders,
   fileReference,
   filesById,
+  isNone,
   namedFolder,
   newFileSchema,
   ownFile,
@@ -50,23 +53,96 @@ const profile = z
 /**
  * The upload profile the results are published with, or null for none. A
  * token bound to a profile publishes with that profile and is refused any
- * other here, before anything is made.
+ * other here, before anything is made. A token with fixed upload settings of
+ * its own cannot choose a profile at all.
  */
 async function resultProfile(
   principal: AgentPrincipal,
   value: string | undefined
 ): Promise<string | null> {
-  const bound = principal.user.apiToken?.profileId
+  const token = principal.user.apiToken
+  const bound = token?.profileId
+  if (!bound && tokenFixesUploads(token)) {
+    if (value !== undefined)
+      throw new ToolError(
+        'This token cannot override its upload settings.',
+        'denied'
+      )
+    return null
+  }
+  if (bound) {
+    if (value === undefined) return bound
+    const wanted = value.trim()
+    if (wanted === bound) return bound
+    if (!wanted || isNone(wanted))
+      throw new ToolError(
+        'This token is bound to an upload profile and publishes only with it. Leave `profile` out.',
+        'denied'
+      )
+    const profiles = await prisma.uploadProfile.findMany({
+      where: { id: bound, userId: principal.user.id },
+      select: { id: true, name: true },
+    })
+    const profile = profiles.find((entry) => entry.id === bound)
+    if (
+      !profile ||
+      (profile.name !== wanted &&
+        profile.name.localeCompare(wanted, undefined, {
+          sensitivity: 'accent',
+        }) !== 0)
+    )
+      throw new ToolError(
+        'This token is bound to an upload profile and publishes only with it. Leave `profile` out.',
+        'denied'
+      )
+    return bound
+  }
   const wanted = value?.trim()
-  const named = async () =>
-    wanted ? pickProfile(principal.user.id, wanted) : null
-  if (!bound) return named()
-  if (wanted !== undefined && (await named()) !== bound)
+  return wanted ? pickProfile(principal.user.id, wanted) : null
+}
+
+/**
+ * Refuses `folder: "none"` / `parent_folder: "none"` when a fixed-upload token
+ * pins a folder in its own settings or its profile, matching `upload_file`.
+ */
+async function refuseUnfiledForFixedToken(
+  principal: AgentPrincipal,
+  value: string | undefined
+): Promise<void> {
+  if (value === undefined || !isNone(value)) return
+  const token = principal.user.apiToken
+  if (!token || !tokenFixesUploads(token)) return
+  const own = tokenUploadOptions(token)
+  let pinned: string | null = null
+  if (own?.folderId !== undefined) {
+    pinned = own.folderId ?? null
+  } else {
+    let profileId = token.profileId ?? null
+    if (!profileId) {
+      const account = await prisma.user.findUnique({
+        where: { id: principal.user.id },
+        select: { defaultUploadProfileId: true },
+      })
+      profileId = account?.defaultUploadProfileId ?? null
+    }
+    if (profileId) {
+      const profiles = await prisma.uploadProfile.findMany({
+        where: { id: profileId, userId: principal.user.id },
+        select: { id: true, options: true },
+      })
+      const profile = profiles.find((entry) => entry.id === profileId)
+      if (profile)
+        pinned =
+          uploadProfileOptionsSchema.parse(profile.options).folderId ?? null
+    }
+  }
+  if (pinned)
     throw new ToolError(
-      'This token is bound to an upload profile and publishes only with it. Leave `profile` out.',
+      token.profileId
+        ? 'This token cannot override its upload profile.'
+        : 'This token cannot override its upload settings.',
       'denied'
     )
-  return bound
 }
 
 /**
@@ -127,6 +203,7 @@ const extractArchiveTool = defineTool({
       throw new ToolError(
         'This file is not an archive Flare can extract. It extracts zip, tar, tar.gz, tgz and gz files.'
       )
+    await refuseUnfiledForFixedToken(principal, args.parent_folder)
     const parent = await namedFolder(userId, args.parent_folder)
     const profileId = await resultProfile(principal, args.profile)
     const input = serviceInput(
@@ -194,6 +271,7 @@ const createArchiveTool = defineTool({
           .map((id) => `"${id}"`)
           .join(', ')}. Use search_files to find the files to pack.`
       )
+    await refuseUnfiledForFixedToken(principal, args.folder)
     const folder = await namedFolder(userId, args.folder)
     const profileId = await resultProfile(principal, args.profile)
     const input = serviceInput(

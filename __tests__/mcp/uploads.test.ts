@@ -462,6 +462,27 @@ describe('upload_file', () => {
     controller.abort()
     expect(request.signal.aborted).toBe(true)
   })
+
+  it('rejects unknown arguments on upload_file, create_paste and create_upload_url', () => {
+    expect(
+      toolNamed(uploadsTools, 'upload_file').input.safeParse({
+        filename: 'a.txt',
+        text: 'x',
+        is_private: true,
+      }).success
+    ).toBe(false)
+    expect(
+      toolNamed(uploadsTools, 'create_paste').input.safeParse({
+        content: 'hello',
+        expiresAt: '2030-01-01T00:00:00Z',
+      }).success
+    ).toBe(false)
+    expect(
+      toolNamed(uploadsTools, 'create_upload_url').input.safeParse({
+        folderId: 'folder-work',
+      }).success
+    ).toBe(false)
+  })
 })
 
 describe('upload options', () => {
@@ -963,6 +984,13 @@ describe('create_upload_url', () => {
       status: 403,
       message: 'This token is restricted to its upload profile.',
     })
+    // A missing profile name gets the exact same refusal without enumerating all profiles.
+    await expect(
+      call('create_upload_url', { profile: 'NonExistent' }, bound)
+    ).rejects.toMatchObject({
+      status: 403,
+      message: 'This token is restricted to its upload profile.',
+    })
     expect(mocks.createTransfer).not.toHaveBeenCalled()
     await call('create_upload_url', { profile: 'Screenshots' }, bound)
     expect(stored().options.options).toEqual({ profileId: 'profile-shots' })
@@ -1119,6 +1147,78 @@ describe('create_upload_url', () => {
         uploadOptions: { visibility: 'PRIVATE' },
       })
     })
+
+    it('refuses unknown profile, folder or tag names identically without enumerating account resources', async () => {
+      const token = own({ visibility: 'PRIVATE', folderId: 'folder-work' })
+      await expect(
+        call('create_upload_url', { profile: 'NonExistent' }, token)
+      ).rejects.toMatchObject(REFUSAL)
+      expect(mocks.profiles).not.toHaveBeenCalled()
+
+      await expect(
+        call('create_upload_url', { folder: 'none' }, token)
+      ).rejects.toMatchObject(REFUSAL)
+      expect(mocks.folders).not.toHaveBeenCalled()
+
+      await expect(
+        call('create_upload_url', { folder: 'NonExistent' }, token)
+      ).rejects.toMatchObject(REFUSAL)
+
+      await expect(
+        call('create_upload_url', { tags: ['NonExistent'] }, token)
+      ).rejects.toMatchObject(REFUSAL)
+      expect(mocks.tags).not.toHaveBeenCalled()
+      expect(mocks.createTransfer).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('role permission pre-checks', () => {
+    const without = (permission: string) =>
+      context({
+        user: {
+          permissions: DEFAULT_PERMISSIONS.filter((p) => p !== permission),
+        },
+      })
+
+    it('refuses a folder when the role lacks folders.manage before creating a URL', async () => {
+      await expect(
+        call('create_upload_url', { folder: 'Work' }, without('folders.manage'))
+      ).rejects.toMatchObject({
+        name: 'ToolError',
+        outcome: 'denied',
+      })
+      expect(mocks.createTransfer).not.toHaveBeenCalled()
+    })
+
+    it('refuses tags when the role lacks tags.manage before creating a URL', async () => {
+      await expect(
+        call('create_upload_url', { tags: ['Invoice'] }, without('tags.manage'))
+      ).rejects.toMatchObject({
+        name: 'ToolError',
+        outcome: 'denied',
+      })
+      expect(mocks.createTransfer).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['delete', 'files.delete'],
+      ['make_private', 'files.share'],
+    ] as const)(
+      'refuses expiry action %s when the role lacks %s before creating a URL',
+      async (expiry_action, permission) => {
+        await expect(
+          call(
+            'create_upload_url',
+            { expires_in: 'day', expiry_action },
+            without(permission)
+          )
+        ).rejects.toMatchObject({
+          name: 'ToolError',
+          outcome: 'denied',
+        })
+        expect(mocks.createTransfer).not.toHaveBeenCalled()
+      }
+    )
   })
 
   it('states the smaller of the file limit and the quota left', async () => {

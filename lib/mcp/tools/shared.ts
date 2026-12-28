@@ -116,12 +116,36 @@ export type FolderEntry = Awaited<ReturnType<typeof listFolders>>[number] & {
 export async function accountFolders(userId: string): Promise<FolderEntry[]> {
   const folders = await listFolders(userId)
   const byId = new Map(folders.map((folder) => [folder.id, folder]))
-  const pathOf = (id: string, seen = new Set<string>()): string => {
-    const folder = byId.get(id)!
-    // A cycle cannot be saved, but a path must never loop on one.
-    if (!folder.parentId || seen.has(id) || !byId.has(folder.parentId))
-      return folder.name
-    return `${pathOf(folder.parentId, seen.add(id))}/${folder.name}`
+  const paths = new Map<string, string>()
+  const pathOf = (startId: string): string => {
+    const cached = paths.get(startId)
+    if (cached !== undefined) return cached
+    const chain: (typeof folders)[number][] = []
+    const seen = new Set<string>()
+    let currentId: string | null = startId
+    let base = ''
+    while (currentId) {
+      const hit = paths.get(currentId)
+      if (hit !== undefined) {
+        base = hit
+        break
+      }
+      if (seen.has(currentId)) break
+      const folder = byId.get(currentId)
+      if (!folder) break
+      seen.add(currentId)
+      chain.push(folder)
+      currentId = folder.parentId
+    }
+    // A cycle cannot be saved, but a path must never loop on one or cache
+    // cycle-dependent prefixes for unrelated entries.
+    const cyclic = Boolean(currentId && seen.has(currentId))
+    let built = base
+    for (let i = chain.length - 1; i >= 0; i--) {
+      built = built ? `${built}/${chain[i].name}` : chain[i].name
+      if (!cyclic) paths.set(chain[i].id, built)
+    }
+    return built
   }
   return folders
     .map((folder) => ({ ...folder, path: pathOf(folder.id) }))
@@ -223,6 +247,7 @@ async function accountFile<S extends Prisma.FileSelect & { userId: true }>(
   missing: string
 ): Promise<Prisma.FileGetPayload<{ select: S }>> {
   const value = reference.trim()
+  if (value.includes('\0')) throw new ToolError(missing)
   let path: string | null = null
   if (/^https?:\/\//i.test(value)) path = URL.parse(value)?.pathname ?? null
   else if (value.startsWith('/')) path = value
@@ -236,6 +261,8 @@ async function accountFile<S extends Prisma.FileSelect & { userId: true }>(
       } catch {
         // A name that is not valid percent-encoding is looked up as written.
       }
+      if (userUrlId.includes('\0') || filename.includes('\0'))
+        throw new ToolError(missing)
       file = await findFile({ userUrlId, filename }, select)
     }
   } else file = await findFile({ id: value }, select)
@@ -259,12 +286,32 @@ export function ownFile<S extends Prisma.FileSelect & { userId: true }>(
 }
 
 /** The files of `userId` a batch tool names, by ID. Missing and foreign IDs are reported together. */
-export async function filesById(userId: string, ids: readonly string[]) {
+export async function filesById<
+  Extra extends Prisma.FileSelect = Record<never, never>,
+>(
+  userId: string,
+  ids: readonly string[],
+  extra?: Extra
+): Promise<{
+  unique: string[]
+  found: Map<
+    string,
+    { id: string; name: string } & Prisma.FileGetPayload<{ select: Extra }>
+  >
+}> {
   const unique = [...new Set(ids)]
-  const files = await prisma.file.findMany({
-    where: { id: { in: unique }, userId },
-    select: { id: true, name: true },
-  })
+  const safe = unique.filter((id) => !id.includes('\0'))
+  const select: Prisma.FileSelect = extra
+    ? { id: true, name: true, ...extra }
+    : { id: true, name: true }
+  const files = safe.length
+    ? ((await prisma.file.findMany({
+        where: { id: { in: safe }, userId },
+        select,
+      })) as unknown as ({ id: string; name: string } & Prisma.FileGetPayload<{
+        select: Extra
+      }>)[])
+    : []
   const found = new Map(files.map((file) => [file.id, file]))
   return { unique, found }
 }
@@ -297,7 +344,13 @@ export async function moderatedFile<
   const file = await accountFile(
     accountId,
     reference,
-    { ...select, id: true, visibility: true, password: true },
+    {
+      ...select,
+      id: true,
+      visibility: true,
+      password: true,
+      uploadOptions: true,
+    },
     NOT_THEIRS
   )
   const access = await checkFileAccess(file as unknown as FileAccessInfo, {

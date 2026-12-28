@@ -1010,10 +1010,10 @@ describe('get_account', () => {
       })
     })
 
-    it("is the request's own address when no public address is set", async () => {
+    it('falls back to the listen origin (ignoring request Host) when no public address is set', async () => {
       vi.stubEnv('NEXTAUTH_URL', '')
       const answer = await getAccount(principal([]))
-      expect(answer.instance.url).toBe('https://flare.test')
+      expect(answer.instance.url).toBe('http://localhost:3000')
     })
   })
 

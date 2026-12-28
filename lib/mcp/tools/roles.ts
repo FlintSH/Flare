@@ -223,11 +223,13 @@ const saveRoleTool = defineTool({
     name: z
       .string()
       .max(ROLE_LIMITS.name)
+      .refine((value) => !value.includes('\0'), 'Must not contain NUL bytes')
       .optional()
       .describe(`Up to ${ROLE_LIMITS.name} characters`),
     description: z
       .string()
       .max(ROLE_LIMITS.description)
+      .refine((value) => !value.includes('\0'), 'Must not contain NUL bytes')
       .optional()
       .describe(`Up to ${ROLE_LIMITS.description} characters`),
     color: z.string().max(7).optional().describe('A hex color, #rrggbb'),

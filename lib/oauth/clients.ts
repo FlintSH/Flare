@@ -103,8 +103,24 @@ const ANSWER_PARAMETERS = [
   'error_uri',
 ]
 
+const isLoopbackHost = (url: URL) =>
+  LOOPBACK_HOSTS.includes(url.hostname.replace(/\.$/, ''))
+
 const isLoopback = (url: URL) =>
   url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname)
+
+const CANONICAL_LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i
+const RAW_LOOPBACK_URI =
+  /^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]))(?::[0-9]+)?([/?].*)?$/i
+
+function isCanonicalLoopbackHost(uri: string): boolean {
+  const authority = /^http:\/\/([^/?#]+)/i.exec(uri)?.[1]
+  if (!authority) return false
+  const host = authority.startsWith('[')
+    ? /^(\[[^\]]*\])(?::[0-9]*)?$/.exec(authority)?.[1]
+    : /^([^:]+)(?::[0-9]*)?$/.exec(authority)?.[1]
+  return host !== undefined && CANONICAL_LOOPBACK_HOST.test(host)
+}
 
 /**
  * Whether an address is on the origin Flare itself is served at: the same
@@ -117,8 +133,13 @@ export function onOwnOrigin(redirectUri: string, issuer: string): boolean {
   const own = URL.parse(issuer)
   const url = URL.parse(redirectUri)
   if (!own || !url) return false
-  // An instance served on this computer answers to every name of it.
-  if (isLoopback(own) && isLoopback(url)) return own.port === url.port
+  // An instance served on this computer answers to every name of it on the same scheme.
+  if (
+    own.protocol === url.protocol &&
+    isLoopbackHost(own) &&
+    isLoopbackHost(url)
+  )
+    return own.port === url.port
   // Schemes without an origin of their own, an app's among them, say "null".
   if (url.origin === 'null') return false
   // A host name with a dot at its end is the same host.
@@ -152,14 +173,20 @@ export function redirectUriProblem(
   if (taken)
     return `A redirect URI must not have a "${taken}" parameter of its own: Flare adds one.`
   const scheme = url.protocol.slice(0, -1)
+  if (
+    (scheme === 'https' || scheme === 'http') &&
+    !/^https?:\/\/[^/]/i.test(value)
+  )
+    return 'A redirect URI is not an absolute URL.'
+  if (url.username || url.password || /^[^/?#]*:\/\/[^/?#]*@/.test(value))
+    return 'A redirect URI must not hold a user name or password.'
   if (scheme === 'https' || scheme === 'http') {
-    if (!/^https?:\/\/[^/]/i.test(value))
-      return 'A redirect URI is not an absolute URL.'
-    if (url.username || url.password)
-      return 'A redirect URI must not hold a user name or password.'
     if (issuer !== undefined && onOwnOrigin(value, issuer))
       return 'A redirect URI cannot be an address of this Flare instance.'
-    if (scheme === 'http' && !isLoopback(url))
+    if (
+      scheme === 'http' &&
+      (!isLoopback(url) || !isCanonicalLoopbackHost(value))
+    )
       return 'A redirect URI may use http only on localhost, 127.0.0.1 or [::1]. Use https.'
     return null
   }
@@ -169,11 +196,23 @@ export function redirectUriProblem(
 }
 
 /**
+ * Exact raw scheme+host prefix and path+query suffix of an `http` loopback
+ * address, after confirming `URL.parse` accepts its port bounds.
+ */
+function loopbackParts(uri: string): readonly [string, string] | null {
+  const url = URL.parse(uri)
+  if (!url || !isLoopback(url)) return null
+  const match = RAW_LOOPBACK_URI.exec(uri)
+  if (!match) return null
+  return [match[1], match[2] ?? '']
+}
+
+/**
  * Whether the redirect address a client presents is one it registered, and
  * one that could be registered today. The match is exact. The one exception
  * is RFC 8252's: a client listening on this computer picks a free port each
- * time, so for `http` on a loopback host the port is ignored. Host, path and
- * query still have to be the same.
+ * time, so for `http` on a loopback host the port is ignored. Scheme, host,
+ * path and query still have to match byte for byte.
  */
 export function redirectMatches(
   registered: readonly string[],
@@ -182,20 +221,12 @@ export function redirectMatches(
   // The rules first, as they stand now, whatever was registered under them.
   if (redirectUriProblem(presented)) return false
   if (registered.includes(presented)) return true
-  const url = URL.parse(presented)
-  if (!url || !isLoopback(url)) return false
-  const wanted = withoutPort(url)
+  const wanted = loopbackParts(presented)
+  if (!wanted) return false
   return registered.some((candidate) => {
-    const known = URL.parse(candidate)
-    return known !== null && isLoopback(known) && withoutPort(known) === wanted
+    const known = loopbackParts(candidate)
+    return known !== null && known[0] === wanted[0] && known[1] === wanted[1]
   })
-}
-
-/** A URL as text with its port removed: everything else has to be the same. */
-function withoutPort(url: URL): string {
-  const copy = new URL(url.href)
-  copy.port = ''
-  return copy.href
 }
 
 /** A client's name as it is stored: one line of visible text, or the default. */
@@ -273,7 +304,7 @@ function redirectHost(uri: string): string {
   const url = URL.parse(uri)
   if (!url) return 'unknown'
   return url.protocol === 'http:' || url.protocol === 'https:'
-    ? url.hostname
+    ? url.hostname.replace(/\.$/, '')
     : url.protocol
 }
 
@@ -287,13 +318,17 @@ const HOUR = 60 * 60
  * each time. Both are counted in the database, so they hold across restarts
  * and processes.
  */
-async function limitRegistration(request: Request, redirectUri: string) {
+async function limitRegistration(
+  request: Request,
+  redirectUris: readonly string[]
+) {
   const address = clientNetwork(request.headers) ?? 'unknown'
+  const hosts = [...new Set(redirectUris.map(redirectHost))]
   const limits = [
-    {
-      key: `oauth-register:${address}:${redirectHost(redirectUri)}`,
+    ...hosts.map((host) => ({
+      key: `oauth-register:${address}:${host}`,
       limit: REGISTRATIONS_PER_HOUR,
-    },
+    })),
     {
       key: `oauth-register:${address}`,
       limit: REGISTRATIONS_PER_HOUR * 10,
@@ -339,7 +374,7 @@ export async function findClient(clientId: unknown) {
  */
 export async function registerClient(request: Request, body: unknown) {
   const { name, redirectUris } = readRegistration(body, issuer(request))
-  await limitRegistration(request, redirectUris[0])
+  await limitRegistration(request, redirectUris)
   const client = await prisma.oAuthClient.create({
     data: {
       id: CLIENT_ID_PREFIX + randomBytes(32).toString('base64url'),

@@ -1,7 +1,10 @@
+import type { RateLimiterMemory } from 'rate-limiter-flexible'
+
 import { HttpError } from '@/lib/http/errors'
 import { readBody } from '@/lib/http/request'
 import type { RouteContract } from '@/lib/http/route'
 import { mcpEnabled, mcpNotFound } from '@/lib/mcp/settings'
+import { rateLimit } from '@/lib/security/rate-limit'
 
 /**
  * A refusal as OAuth words it: a code clients act on and a sentence for the
@@ -31,7 +34,11 @@ const NO_STORE = { 'Cache-Control': 'no-store', Pragma: 'no-cache' }
  */
 export const clientRoutes: RouteContract = {
   failure: { message: 'server_error' },
-  headers: { ...NO_STORE, 'Access-Control-Allow-Origin': '*' },
+  headers: {
+    ...NO_STORE,
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Expose-Headers': 'Retry-After',
+  },
   translate: (error) =>
     error instanceof HttpError && !(error instanceof OAuthError)
       ? new OAuthError(
@@ -40,6 +47,28 @@ export const clientRoutes: RouteContract = {
           error.status
         )
       : undefined,
+}
+
+/**
+ * Enforces a per-IP request limit on an OAuth client endpoint, answering 429
+ * `temporarily_unavailable` with `Retry-After` so clients back off instead of
+ * treating the refusal as a broken grant.
+ */
+export async function rateLimitOAuth(
+  request: Request,
+  limiter: RateLimiterMemory,
+  message = 'Too many requests. Try again later.'
+) {
+  try {
+    await rateLimit(request, limiter)
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 429) {
+      throw new OAuthError('temporarily_unavailable', message, 429, {
+        'Retry-After': error.headers['Retry-After'] ?? String(limiter.duration),
+      })
+    }
+    throw error
+  }
 }
 
 /**

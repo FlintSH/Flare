@@ -4,6 +4,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { setAuditActor, setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { lockSettings, lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
+import { getEmailConfig } from '@/lib/email/config'
+import { requiresEmailVerification } from '@/lib/email/policy'
 import { holdsAdminScope, isAdminScope } from '@/lib/integrations/bearer-routes'
 import { hashApiToken } from '@/lib/integrations/tokens'
 import { administrationOn } from '@/lib/mcp/settings'
@@ -46,6 +48,15 @@ type Ceiling = { narrowed: boolean; scopes: string[] }
 
 const AUDIT_TARGET = 'agent_connection'
 const HOUR = 60 * 60_000
+
+const EMAIL_POLICY_USER_SELECT = {
+  email: true,
+  emailVerified: true,
+  emailVerifiedFor: true,
+  emailVerificationSource: true,
+  emailExempt: true,
+  createdAt: true,
+} as const
 
 /** One answer for every code or refresh token that cannot be used, whatever the reason. */
 const invalidGrant = () =>
@@ -169,6 +180,7 @@ export async function exchangeCode(
     select: { userId: true, scopes: true },
   })
   if (!issued) throw invalidGrant()
+  const emailConfig = await getEmailConfig()
   // A code that grants an administration scope takes turns with the switch:
   // the settings lock first, before the account's row. Turning
   // administration off strips codes, and so can only take scopes away from
@@ -189,7 +201,15 @@ export async function exchangeCode(
     })
     const row = await tx.oAuthCode.findUnique({
       where: { hash },
-      include: { user: { select: { name: true, sessionVersion: true } } },
+      include: {
+        user: {
+          select: {
+            name: true,
+            sessionVersion: true,
+            ...EMAIL_POLICY_USER_SELECT,
+          },
+        },
+      },
     })
     if (!row) return { refused: 'grant' as const }
     if (!count) {
@@ -211,7 +231,8 @@ export async function exchangeCode(
       row.sessionVersion !== row.user.sessionVersion ||
       row.clientId !== client.id ||
       row.redirectUri !== redirectUri ||
-      !pkceMatches(verifier, row.codeChallenge)
+      !pkceMatches(verifier, row.codeChallenge) ||
+      requiresEmailVerification(row.user, emailConfig, now)
     )
       return { refused: 'grant' as const }
     if ((await countLiveConnections(tx, row.userId, now)) >= MAX_CONNECTIONS)
@@ -303,13 +324,20 @@ export async function refreshTokens(
     select: { connectionId: true },
   })
   if (!issued) throw invalidGrant()
+  const emailConfig = await getEmailConfig()
 
   const outcome = await prisma.$transaction(async (tx) => {
     await lockConnection(tx, issued.connectionId)
     // Read again under the lock: this is the token as it stands now.
     const token = await tx.agentToken.findUnique({
       where: { refreshHash },
-      include: { connection: true },
+      include: {
+        connection: {
+          include: {
+            user: { select: EMAIL_POLICY_USER_SELECT },
+          },
+        },
+      },
     })
     const now = new Date()
     // A connection with an administration scope ends 30 days after it was
@@ -337,6 +365,8 @@ export async function refreshTokens(
       connection.clientId !== client.id
     )
       return { refused: 'grant' as const }
+    if (requiresEmailVerification(connection.user, emailConfig, now))
+      return { refused: 'email' as const }
     let ceiling: Ceiling = { narrowed: token.narrowed, scopes: token.scopes }
     if (requested.length) {
       const held = new Set(effectiveScopes(connection.scopes, token))
@@ -393,6 +423,12 @@ export async function refreshTokens(
   })
 
   if (!('refused' in outcome)) return outcome.tokens
+  if (outcome.refused === 'email')
+    throw new OAuthError(
+      'temporarily_unavailable',
+      'Verify your email address before refreshing this connection.',
+      503
+    )
   if (outcome.refused === 'scope')
     throw new OAuthError(
       'invalid_scope',

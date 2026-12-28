@@ -9,6 +9,7 @@ import {
   saveEmailConfig,
 } from '@/lib/email/config'
 import { emailEnvironmentName } from '@/lib/email/environment'
+import { limitEmailRequestBy } from '@/lib/email/rate-limit'
 import { type EmailConfig, emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
 import { requireActorPermission } from '@/lib/permissions/server'
@@ -36,6 +37,18 @@ const sections = {
   limits: shape.limits.unwrap().shape,
   branding: shape.branding.unwrap().shape,
 }
+
+const logoUrl = z
+  .string()
+  .max(2048)
+  .refine(
+    (value) => !/[\u0000-\u001f\u007f]/.test(value),
+    'Use a URL without control characters'
+  )
+  .refine(
+    (value) => sections.branding.logoUrl.unwrap().safeParse(value).success,
+    'Use an HTTP(S) URL without credentials, query, or fragment'
+  )
 
 const emailInput = z.strictObject({
   enabled: z
@@ -100,8 +113,7 @@ const emailInput = z.strictObject({
   branding: z
     .strictObject({
       instance_name: sections.branding.instanceName.unwrap().optional(),
-      logo_url: sections.branding.logoUrl
-        .unwrap()
+      logo_url: logoUrl
         .optional()
         .describe(
           'An http(s) image address. Mail clients load it from wherever it points, which tells that server when mail is opened'
@@ -255,7 +267,7 @@ const sendTestEmailTool = defineTool({
     action: z.enum(['connection', 'send']),
     message: z.string(),
   }),
-  async run(args) {
+  async run(args, context) {
     if (args.action === 'send' && !args.recipient)
       throw new ToolError('Give a `recipient` for the test message.')
     if (args.action === 'connection' && args.recipient)
@@ -263,6 +275,10 @@ const sendTestEmailTool = defineTool({
         '`recipient` is for `send`. Leave it out to test the connection only.'
       )
     setAuditTarget({ type: 'settings', name: 'email' })
+    await limitEmailRequestBy(
+      `account:${context.principal.user.id}`,
+      args.recipient
+    )
     try {
       const message = await testSavedEmailSettings(
         compact({ action: args.action, recipient: args.recipient })

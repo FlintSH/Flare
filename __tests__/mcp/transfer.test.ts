@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentPrincipal } from '@/lib/mcp/auth'
 import { ToolError } from '@/lib/mcp/tool'
@@ -13,6 +13,7 @@ import {
   releaseUpload,
   uploadOf,
 } from '@/lib/mcp/transfer'
+import { startTransferCleanupWorker } from '@/lib/mcp/worker'
 
 // Claims, limits, expiry and the sweep are questions for PostgreSQL:
 // database.test.ts asks them.
@@ -23,12 +24,21 @@ const agentTransfer = vi.hoisted(() => ({
   findUnique: vi.fn(),
   updateMany: vi.fn(),
 }))
+const cleanupMocks = vi.hoisted(() => ({
+  executeRaw: vi.fn(),
+  cleanUpSignIn: vi.fn(),
+}))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
     agentTransfer,
+    $executeRaw: cleanupMocks.executeRaw,
     $transaction: async (run: (tx: unknown) => Promise<unknown>) =>
       run({ agentTransfer, $queryRaw: async () => [] }),
   },
+}))
+vi.mock('@/lib/oauth/cleanup', () => ({
+  CLEANUP_BATCH_LIMIT: 1000,
+  cleanUpSignIn: cleanupMocks.cleanUpSignIn,
 }))
 
 const ORIGIN = 'https://flare.test'
@@ -191,4 +201,61 @@ describe('a link made in moderator mode', () => {
       expect(modeOf({ options } as never)).toBeNull()
     }
   )
+})
+
+describe('startTransferCleanupWorker backlog draining', () => {
+  let worker: ReturnType<typeof startTransferCleanupWorker> | undefined
+
+  afterEach(() => {
+    worker?.stop()
+    worker = undefined
+    vi.useRealTimers()
+  })
+
+  it('drains a full batch of 1000 deleted connections again after 1 second', async () => {
+    vi.useFakeTimers()
+    cleanupMocks.executeRaw.mockResolvedValue(0)
+    cleanupMocks.cleanUpSignIn
+      .mockResolvedValueOnce({
+        codes: 0,
+        clients: 0,
+        pairs: 0,
+        connections: 1000,
+      })
+      .mockResolvedValueOnce({
+        codes: 0,
+        clients: 0,
+        pairs: 0,
+        connections: 12,
+      })
+
+    worker = startTransferCleanupWorker()
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(cleanupMocks.cleanUpSignIn).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(cleanupMocks.cleanUpSignIn).toHaveBeenCalledTimes(2)
+
+    // Partial batch stops draining until the next 15-minute interval.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(cleanupMocks.cleanUpSignIn).toHaveBeenCalledTimes(2)
+  })
+
+  it('drains a full batch of 1000 expired transfers again after 1 second', async () => {
+    vi.useFakeTimers()
+    cleanupMocks.executeRaw.mockResolvedValueOnce(1000).mockResolvedValueOnce(5)
+    cleanupMocks.cleanUpSignIn.mockResolvedValue({
+      codes: 0,
+      clients: 0,
+      pairs: 0,
+      connections: 0,
+    })
+
+    worker = startTransferCleanupWorker()
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(cleanupMocks.executeRaw).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(cleanupMocks.executeRaw).toHaveBeenCalledTimes(2)
+  })
 })

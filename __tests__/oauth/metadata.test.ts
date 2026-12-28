@@ -73,19 +73,36 @@ describe('the issuer and the resource', () => {
     expect(mcpResource(request)).toBe(`${APP}/api/mcp`)
   })
 
-  it('drop a trailing slash and keep a path, as every generated link does', () => {
+  it('drop a trailing slash, strip query and hash, and keep a path, as every generated link does', () => {
     vi.stubEnv('NEXTAUTH_URL', 'https://files.example.com/')
     expect(issuer(get('/'))).toBe(APP)
     vi.stubEnv('NEXTAUTH_URL', 'https://example.com/flare/')
     expect(issuer(get('/'))).toBe('https://example.com/flare')
     expect(mcpResource(get('/'))).toBe('https://example.com/flare/api/mcp')
+    vi.stubEnv('NEXTAUTH_URL', 'https://example.com/flare/?a=1#frag')
+    expect(issuer(get('/'))).toBe('https://example.com/flare')
+    expect(mcpResource(get('/'))).toBe('https://example.com/flare/api/mcp')
   })
 
-  it('fall back to the address of the request only when none is configured', () => {
+  it('fall back to the listen origin and ignore spoofed Host or request URL when none is configured', () => {
+    vi.stubEnv('FLARE_LISTEN_HOST', '')
+    vi.stubEnv('HOSTNAME', '')
+    vi.stubEnv('PORT', '')
+    const spoofed = new Request('http://evil.example:9999/api/mcp', {
+      headers: { host: 'evil.example' },
+    })
     vi.stubEnv('NEXTAUTH_URL', '')
-    expect(issuer(get('/api/mcp'))).toBe('http://10.0.0.5:3000')
+    expect(issuer(spoofed)).toBe('http://localhost:3000')
     vi.stubEnv('NEXTAUTH_URL', 'not a url')
-    expect(issuer(get('/api/mcp'))).toBe('http://10.0.0.5:3000')
+    expect(issuer(spoofed)).toBe('http://localhost:3000')
+    vi.stubEnv('PORT', '4123')
+    expect(
+      issuer(
+        new Request('http://evil.example:9999/api/mcp', {
+          headers: { host: 'evil.example', 'x-forwarded-proto': 'https' },
+        })
+      )
+    ).toBe('https://localhost:4123')
   })
 
   it.each([
@@ -103,7 +120,18 @@ describe('the issuer and the resource', () => {
     [`${APP}:443/api/mcp`, true],
     [`${APP}:8443/api/mcp`, false],
     [`${APP}/api/mcp#fragment`, false],
+    [`${APP}/api/mcp#`, false],
+    [`${APP}/api/mcp?`, false],
+    [` ${APP}/api/mcp`, false],
+    [`${APP}/api/mcp `, false],
+    [`${APP}/api/mcp\t`, false],
+    ['https://files.example.com\\api\\mcp', false],
     ['https://user@files.example.com/api/mcp', false],
+    ['https://@files.example.com/api/mcp', false],
+    ['https://:@files.example.com/api/mcp', false],
+    [`${APP}/foo/../api/mcp`, false],
+    [`${APP}/api/./mcp`, false],
+    [`${APP}/api/mcp/.`, false],
     [`${APP}/API/MCP`, false],
     [`${APP}/api%2Fmcp`, false],
     ['/api/mcp', false],
@@ -208,6 +236,7 @@ describe('authorization server metadata (RFC 8414)', () => {
       token_endpoint: `${APP}/api/oauth/token`,
       registration_endpoint: `${APP}/api/oauth/register`,
       revocation_endpoint: `${APP}/api/oauth/revoke`,
+      revocation_endpoint_auth_methods_supported: ['none'],
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],

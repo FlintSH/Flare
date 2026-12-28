@@ -202,6 +202,65 @@ describe('search_files', () => {
       expect(tool.input.safeParse({ sort: 'random' }).success).toBe(false)
     })
 
+    it('rejects unknown arguments on search_files, get_file and read_file', () => {
+      expect(
+        toolNamed(fileTools, 'search_files').input.safeParse({
+          folderId: 'folder-work',
+        }).success
+      ).toBe(false)
+      expect(
+        toolNamed(fileTools, 'get_file').input.safeParse({
+          file: 'file-1',
+          fileId: 'file-2',
+        }).success
+      ).toBe(false)
+      expect(
+        toolNamed(fileTools, 'read_file').input.safeParse({
+          file: 'file-1',
+          maxBytes: 1024,
+        }).success
+      ).toBe(false)
+    })
+
+    it('validates uploaded_after and uploaded_before as calendar-valid 4-digit dates or ISO datetimes with offset', () => {
+      const tool = toolNamed(fileTools, 'search_files')
+      for (const bad of [
+        '-010000-01-01T00:00:00Z',
+        '+010000-01-01T00:00:00Z',
+        '0000-01-01',
+        '0000-01-01T00:00:00Z',
+        '2026-02-30',
+        '1900-02-29',
+        '2026-11-21T12:00:00',
+        'not-a-date',
+      ]) {
+        expect(
+          tool.input.safeParse({ uploaded_after: bad }).success,
+          `after ${bad}`
+        ).toBe(false)
+        expect(
+          tool.input.safeParse({ uploaded_before: bad }).success,
+          `before ${bad}`
+        ).toBe(false)
+      }
+      for (const good of [
+        '0001-01-01',
+        '2024-02-29',
+        '9999-12-31',
+        '2026-11-21T09:00:00Z',
+        '2026-11-21T09:00:00+02:00',
+      ]) {
+        expect(
+          tool.input.safeParse({ uploaded_after: good }).success,
+          `after ${good}`
+        ).toBe(true)
+        expect(
+          tool.input.safeParse({ uploaded_before: good }).success,
+          `before ${good}`
+        ).toBe(true)
+      }
+    })
+
     it('passes the page size on, up to 100', async () => {
       expect((await queried({ limit: 100 })).limit).toBe('100')
       const tool = fileTools.find(({ name }) => name === 'search_files')!
@@ -685,6 +744,16 @@ describe('get_file', () => {
     )
   })
 
+  it.each(['file\0-1', '/alex/a%00b.txt', 'https://flare.test/alex/a%00b.txt'])(
+    'rejects NUL byte reference %j without querying the database',
+    async (reference) => {
+      expect(await failure(run('get_file', { file: reference }))).toBe(
+        NOT_FOUND(reference)
+      )
+      expect(mocks.findFile).not.toHaveBeenCalled()
+    }
+  )
+
   it('names the file as the audit target', async () => {
     store(stored())
     const audit: AuditContext = {}
@@ -1104,6 +1173,27 @@ describe('read_file', () => {
       expect(structured).not.toHaveProperty('next_offset')
       expect(untrusted(blocks![0]).text).toBe('')
       expect(mocks.stream).not.toHaveBeenCalled()
+    })
+
+    it('refuses a positive offset on an empty file and caps offset below MAX_SAFE_INTEGER', async () => {
+      textFile('')
+      expect(
+        await failure(run('read_file', { file: 'file-1', offset: 1 }))
+      ).toBe('The file has 0 bytes; `offset` 1 is past its end.')
+      expect(mocks.stream).not.toHaveBeenCalled()
+      const tool = toolNamed(fileTools, 'read_file')
+      expect(
+        tool.input.safeParse({
+          file: 'file-1',
+          offset: Number.MAX_SAFE_INTEGER,
+        }).success
+      ).toBe(false)
+      expect(
+        tool.input.safeParse({
+          file: 'file-1',
+          offset: Number.MAX_SAFE_INTEGER - 96 * 1024,
+        }).success
+      ).toBe(true)
     })
 
     it.each([
@@ -2384,6 +2474,16 @@ describe('read_file on an archive', () => {
         download_url: false,
       })
       expect(mocks.entryUrl).not.toHaveBeenCalled()
+    })
+
+    it('refuses a positive offset on an empty archive entry', async () => {
+      archive()
+      entry('')
+      expect(
+        await failure(
+          run('read_file', { file: 'file-1', entry: 'empty.txt', offset: 1 })
+        )
+      ).toBe('The entry has 0 bytes; `offset` 1 is past its end.')
     })
 
     it('does not read on when the reader sends the whole entry in place of a range too deep in compressed data', async () => {

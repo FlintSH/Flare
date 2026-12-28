@@ -304,6 +304,21 @@ describe('save_role', () => {
       ).toBe(false)
     }
   )
+
+  it('rejects NUL bytes in name and description', async () => {
+    await expect(call('save_role', { name: 'Bad\0Name' })).rejects.toThrow()
+    await expect(
+      call('save_role', { name: 'Good', description: 'Bad\0Desc' })
+    ).rejects.toThrow()
+    await expect(
+      call('save_role', { role: 'Members', name: 'Bad\0Name' })
+    ).rejects.toThrow()
+    await expect(
+      call('save_role', { role: 'Members', description: 'Bad\0Desc' })
+    ).rejects.toThrow()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
 })
 
 describe('delete_role', () => {
