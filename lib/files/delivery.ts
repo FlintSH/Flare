@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { createHash } from 'node:crypto'
+import { type FileHandle, open, stat } from 'node:fs/promises'
 import type { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
@@ -17,10 +18,10 @@ import {
 import { readJson } from '@/lib/http/request'
 import { loggers } from '@/lib/logger'
 import { getRequestHeaders } from '@/lib/runtime/request-scope'
-import { clientNetwork } from '@/lib/security/client-ip'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
 import type { StorageProvider } from '@/lib/storage/types'
+import { untilAborted } from '@/lib/storage/unanswered'
 
 import {
   type FileAccessDenied,
@@ -42,10 +43,11 @@ import {
   FILE_STREAM_LIMITS,
   acquireFileStreamSlot,
   busyStreamResponse,
+  createPrepareScope,
   fileRequester,
   openGuardedStreamResponse,
   openOrRelease,
-  prepareSignal,
+  requestClientNetwork,
 } from './stream-guard'
 
 const logger = loggers.files
@@ -105,17 +107,29 @@ function ownerColumn(value: unknown): string | null {
   return `(SELECT json_build_object(${pairs}) FROM "User" o WHERE o."id" = f."userId") AS "user"`
 }
 
+const scalarSelectSqlCache = new WeakMap<Prisma.FileSelect, string | null>()
+
 function buildScalarSelectSql(select: Prisma.FileSelect): string | null {
+  const cached = scalarSelectSqlCache.get(select)
+  if (cached !== undefined) return cached
   const columns: string[] = []
   for (const [key, value] of Object.entries(select)) {
     if (!value) continue
-    if (value !== true && key !== 'user') return null
+    if (value !== true && key !== 'user') {
+      scalarSelectSqlCache.set(select, null)
+      return null
+    }
     const column =
       key === 'user' ? ownerColumn(value) : FILE_SCALAR_COLUMNS[key]
-    if (!column) return null
+    if (!column) {
+      scalarSelectSqlCache.set(select, null)
+      return null
+    }
     columns.push(column)
   }
-  return columns.length > 0 ? columns.join(', ') : null
+  const sql = columns.length > 0 ? columns.join(', ') : null
+  scalarSelectSqlCache.set(select, sql)
+  return sql
 }
 
 function stripConfigRev<T>(row: T | undefined, withConfig: boolean): T | null {
@@ -412,8 +426,10 @@ const refusals = {
  * in the `password` query parameter. A POST body that isn't JSON carries none.
  */
 async function requestPassword(request: Request): Promise<string | null> {
-  if (request.method !== 'POST')
+  if (request.method !== 'POST') {
+    if (!request.url.includes('?')) return null
     return new URL(request.url).searchParams.get('password')
+  }
   try {
     const body = (await readJson(request)) as { password?: string }
     return body.password || null
@@ -437,16 +453,15 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
 ): Promise<FileGrant<Found<typeof deliveredFields & S>> | Response> {
   // The session also names the request's actor in the audit log, so it is read
   // even when no file matches.
-  const [session, found, password] = await Promise.all([
-    getAccessSession(),
-    findFileInternal(
-      locator,
-      {
+  const fields = select
+    ? ({
         ...deliveredFields,
         ...select,
-      } as typeof deliveredFields & S,
-      true
-    ),
+      } as typeof deliveredFields & S)
+    : (deliveredFields as typeof deliveredFields & S)
+  const [session, found, password] = await Promise.all([
+    getAccessSession(),
+    findFileInternal(locator, fields, true),
     requestPassword(request),
   ])
   const answer: Refusal = refusals[refusal]
@@ -455,7 +470,7 @@ export async function authorizeFile<S extends Prisma.FileSelect = object>(
   const file = found as typeof found & DeliveredFile
   setAuditTarget({ type: 'file', id: file.id, name: file.name })
   const access = await checkFileAccess(file, session, password, {
-    requester: clientNetwork(request.headers),
+    requester: file.password ? requestClientNetwork(request.headers) : null,
   })
   if (access.allowed) return { file, session, password }
   setAuditOutcome('denied')
@@ -472,10 +487,12 @@ export async function checkPageAccess(
   requestHeaders?: Headers
 ) {
   const session = await getAccessSession()
-  const resolvedHeaders = requestHeaders ?? getRequestHeaders() ?? new Headers()
-  const access = await checkFileAccess(file, session, password, {
-    requester: clientNetwork(resolvedHeaders),
-  })
+  const requester = file.password
+    ? requestClientNetwork(
+        requestHeaders ?? getRequestHeaders() ?? new Headers()
+      )
+    : null
+  const access = await checkFileAccess(file, session, password, { requester })
   return { session, access }
 }
 
@@ -550,6 +567,9 @@ export function cacheHeaders(
  */
 const REFUSED_RANGE_CACHE = { 'Cache-Control': 'private, no-store' }
 
+const ETAG_CACHE_MAX = 512
+const etagCache = new Map<string, string>()
+
 /**
  * The tag of a public file's bytes and name, so a client asks again instead of
  * fetching them again. Flare never rewrites a stored object, and a new upload
@@ -558,9 +578,119 @@ const REFUSED_RANGE_CACHE = { 'Cache-Control': 'private, no-store' }
  */
 function entityTag(file: DeliveredFile, size: number): string | null {
   if (file.visibility !== 'PUBLIC' || file.password) return null
+  const key = `${file.path}\0${file.name}\0${file.mimeType}\0${size}`
+  const cached = etagCache.get(key)
+  if (cached !== undefined) return cached
   const version = JSON.stringify([file.path, file.name, file.mimeType, size])
   const hash = createHash('sha256').update(version).digest('base64url')
-  return `"${hash.slice(0, 22)}"`
+  const tag = `"${hash.slice(0, 22)}"`
+  if (etagCache.size >= ETAG_CACHE_MAX) {
+    const oldest = etagCache.keys().next().value
+    if (oldest !== undefined) etagCache.delete(oldest)
+  }
+  etagCache.set(key, tag)
+  return tag
+}
+
+const GZIP_CACHE_MAX_BYTES = 8 * 1024 * 1024
+
+type PackedBytes = Awaited<ReturnType<typeof gzipBytes>>
+
+type GzipCacheEntry = {
+  ino: number
+  size: number
+  mtimeMs: number
+  ctimeMs: number
+  mode: number
+  packed: PackedBytes
+}
+
+const gzipCache = new Map<string, GzipCacheEntry>()
+let gzipCacheBytes = 0
+
+function gzipCacheGet(
+  fullPath: string,
+  stats: Pick<GzipCacheEntry, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs' | 'mode'>
+): PackedBytes | null {
+  const entry = gzipCache.get(fullPath)
+  if (!entry) return null
+  if (
+    entry.ino !== stats.ino ||
+    entry.size !== stats.size ||
+    entry.mtimeMs !== stats.mtimeMs ||
+    entry.ctimeMs !== stats.ctimeMs ||
+    entry.mode !== stats.mode
+  ) {
+    gzipCache.delete(fullPath)
+    gzipCacheBytes -= entry.packed.byteLength
+    return null
+  }
+  gzipCache.delete(fullPath)
+  gzipCache.set(fullPath, entry)
+  return entry.packed
+}
+
+function gzipCacheSet(
+  fullPath: string,
+  stats: Pick<GzipCacheEntry, 'ino' | 'size' | 'mtimeMs' | 'ctimeMs' | 'mode'>,
+  packed: PackedBytes
+) {
+  const bytes = packed.byteLength
+  if (bytes > GZIP_CACHE_MAX_BYTES) return
+  const existing = gzipCache.get(fullPath)
+  if (existing) {
+    gzipCache.delete(fullPath)
+    gzipCacheBytes -= existing.packed.byteLength
+  }
+  while (gzipCacheBytes + bytes > GZIP_CACHE_MAX_BYTES && gzipCache.size > 0) {
+    const oldest = gzipCache.entries().next().value
+    if (!oldest) break
+    gzipCache.delete(oldest[0])
+    gzipCacheBytes -= oldest[1].packed.byteLength
+  }
+  gzipCache.set(fullPath, {
+    ino: stats.ino,
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    ctimeMs: stats.ctimeMs,
+    mode: stats.mode,
+    packed,
+  })
+  gzipCacheBytes += bytes
+}
+
+function checkLocalFile(fullPath: string, signal: AbortSignal): Promise<void> {
+  const checking = open(fullPath, 'r').then((handle) => handle.close())
+  checking.catch(() => {})
+  return untilAborted(checking, signal)
+}
+
+async function readHandleAndGzip(
+  handle: FileHandle,
+  size: number,
+  signal: AbortSignal
+): Promise<{ packed: PackedBytes; complete: boolean }> {
+  const buffer = Buffer.allocUnsafe(size)
+  let offset = 0
+  try {
+    while (offset < size) {
+      signal.throwIfAborted()
+      const reading = handle.read(buffer, offset, size - offset, offset)
+      reading.catch(() => {})
+      const { bytesRead } = await untilAborted(reading, signal)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+  } finally {
+    if (signal.aborted) void handle.close().catch(() => {})
+    else await handle.close().catch(() => {})
+  }
+  signal.throwIfAborted()
+  const bytes = offset === size ? buffer : buffer.subarray(0, offset)
+  return {
+    packed: await gzipBytes(bytes),
+    complete: offset === size,
+  }
 }
 
 /**
@@ -576,9 +706,9 @@ function knownTag(request: Request, etag: string | null) {
 }
 
 /** The range to send: none when `If-Range` names another version of the file. */
-function requestedRange(request: Request, file: DeliveredFile, size: number) {
+function requestedRange(request: Request, etag: string | null, size: number) {
   const ifRange = request.headers.get('if-range')
-  if (ifRange !== null && ifRange.trim() !== entityTag(file, size)) return null
+  if (ifRange !== null && ifRange.trim() !== etag) return null
   return parseByteRange(request.headers.get('range'), size)
 }
 
@@ -598,13 +728,16 @@ export async function serveFile(
     delivery.requester !== undefined
       ? delivery.requester
       : fileRequester(request)
+  const isText = showsText(file, delivery)
   const guard: Record<string, string> = {
     ...(delivery.sandbox ? { 'Content-Security-Policy': 'sandbox' } : {}),
     'X-Content-Type-Options': 'nosniff',
-    ...(showsText(file, delivery) ? { Vary: 'Accept-Encoding' } : {}),
+    ...(isText ? { Vary: 'Accept-Encoding' } : {}),
   }
   const { name } = file
-  const boundedSignal = () => prepareSignal(request, delivery.prepareTimeoutMs)
+  let prepare: ReturnType<typeof createPrepareScope> | undefined
+  const boundedSignal = () =>
+    (prepare ??= createPrepareScope(request, delivery.prepareTimeoutMs)).signal
   try {
     const storage = await getStorageProvider()
     if (delivery.signedRedirect) {
@@ -645,7 +778,7 @@ export async function serveFile(
       const etag = entityTag(file, size)
       const known = knownTag(request, etag)
       if (known) return notModified(known)
-      const range = requestedRange(request, file, size)
+      const range = requestedRange(request, etag, size)
       if (range === 'unsatisfiable')
         return new Response(null, {
           status: 416,
@@ -698,22 +831,134 @@ export async function serveFile(
       )
     }
 
+    if (
+      sendsStreamsWithoutLength() &&
+      storage.localPath &&
+      delivery.disposition
+    ) {
+      const localPath = storage.localPath.bind(storage)
+      try {
+        const signal = boundedSignal()
+        const fullPath = localPath(file.path)
+        const stating = stat(fullPath)
+        stating.catch(() => {})
+        const stats = await untilAborted(stating, signal)
+        const { size } = stats
+        const etag = entityTag(file, size)
+        const known = knownTag(request, etag)
+        if (known) {
+          await countDelivery(request, file, delivery, signal)
+          return notModified(known)
+        }
+        // HTTP defines ranges for GET only; HEAD was answered above.
+        const range =
+          request.method === 'POST' ? null : requestedRange(request, etag, size)
+        if (range === 'unsatisfiable') {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              'Content-Range': `bytes */${size}`,
+              'Accept-Ranges': 'bytes',
+              ...guard,
+              ...REFUSED_RANGE_CACHE,
+            },
+          })
+        }
+        const length = range ? range.end - range.start + 1 : size
+        // Invalid headers throw here, before a view or download is counted.
+        const headers = new Headers({
+          ...contentHeaders,
+          ...(etag && { ETag: etag }),
+          'Accept-Ranges': 'bytes',
+          ...(range && {
+            'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+          }),
+          'Content-Length': String(length),
+        })
+        const packs =
+          isText &&
+          !request.headers.has('range') &&
+          worthCompressing(size) &&
+          acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
+        const room = packs ? reserveSizedBody(size) : null
+        if (packs && room !== null) {
+          let held = false
+          try {
+            const cacheable = file.visibility === 'PUBLIC' && !file.password
+            const cached = cacheable ? gzipCacheGet(fullPath, stats) : null
+            if (cached) {
+              await countDelivery(request, file, delivery, signal)
+              if (request.signal.aborted)
+                return new Response(null, { status: 204 })
+              headers.set('Content-Encoding', 'gzip')
+              headers.set('Content-Length', String(cached.byteLength))
+              headers.delete('Accept-Ranges')
+              const tag = headers.get('etag')
+              if (tag) headers.set('ETag', `W/${tag}`)
+              room.holdUntilSent()
+              held = true
+              return new Response(cached, { status: 200, headers })
+            }
+            const opening = open(fullPath, 'r')
+            let handle: FileHandle
+            try {
+              handle = await untilAborted(opening, signal)
+            } catch (error) {
+              void opening.then((h) => h.close()).catch(() => {})
+              throw error
+            }
+            const [{ packed, complete }] = await Promise.all([
+              readHandleAndGzip(handle, size, signal),
+              countDelivery(request, file, delivery, signal),
+            ])
+            if (request.signal.aborted)
+              return new Response(null, { status: 204 })
+            if (cacheable && complete) gzipCacheSet(fullPath, stats, packed)
+            headers.set('Content-Encoding', 'gzip')
+            headers.set('Content-Length', String(packed.byteLength))
+            headers.delete('Accept-Ranges')
+            const tag = headers.get('etag')
+            if (tag) headers.set('ETag', `W/${tag}`)
+            room.holdUntilSent()
+            held = true
+            return new Response(packed, { status: 200, headers })
+          } finally {
+            if (!held) room.release()
+          }
+        }
+        await checkLocalFile(fullPath, signal)
+        await countDelivery(request, file, delivery, signal)
+        if (delivery.count) {
+          const restating = stat(fullPath)
+          restating.catch(() => {})
+          await untilAborted(restating, signal)
+        }
+        if (request.signal.aborted) return new Response(null, { status: 204 })
+        const bunFile = Bun.file(fullPath)
+        const body = range ? bunFile.slice(range.start, range.end + 1) : bunFile
+        return new Response(body, { status: range ? 206 : 200, headers })
+      } finally {
+        release()
+      }
+    }
+
     const opened = await openOrRelease(release, () =>
       openObject(storage, file.path, request)
     )
     let size: number
+    let etag: string | null
     let range: ReturnType<typeof parseByteRange>
     try {
       size =
         opened?.size ?? (await storage.getFileSize(file.path, boundedSignal()))
+      etag = entityTag(file, size)
       // HTTP defines ranges for GET only; HEAD was answered above.
       range =
-        request.method === 'POST' ? null : requestedRange(request, file, size)
+        request.method === 'POST' ? null : requestedRange(request, etag, size)
     } catch (error) {
       release()
       throw error
     }
-    const etag = entityTag(file, size)
     const known = knownTag(request, etag)
     if (known) {
       try {
@@ -759,6 +1004,8 @@ export async function serveFile(
         delivery,
         local,
         init,
+        isText,
+        boundedSignal(),
         release
       )
     // Storage may have sent another part than this answers with.
@@ -779,6 +1026,8 @@ export async function serveFile(
         body,
         init,
         length,
+        isText,
+        boundedSignal(),
         release,
         room
       )
@@ -788,6 +1037,8 @@ export async function serveFile(
     if (!isMissingObject(error)) throw error
     logger.error('File serve error:', error)
     return refusals.content.missing()
+  } finally {
+    prepare?.dispose()
   }
 }
 
@@ -843,15 +1094,14 @@ function showsText(file: DeliveredFile, delivery: Delivery) {
  */
 async function bytesResponse(
   request: Request,
-  file: DeliveredFile,
-  delivery: Delivery,
+  isText: boolean,
   body: Blob | ArrayBuffer,
   init: ResponseInit & { headers: Headers }
 ): Promise<Response> {
   const { headers } = init
   const length = Number(headers.get('content-length'))
   const packs =
-    showsText(file, delivery) &&
+    isText &&
     !request.headers.has('range') &&
     worthCompressing(length) &&
     acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
@@ -888,20 +1138,21 @@ async function respondWithFile(
   delivery: Delivery,
   local: LocalFileBody,
   init: ResponseInit,
+  isText: boolean,
+  signal: AbortSignal,
   release: () => void
 ): Promise<Response> {
   try {
     // Invalid headers throw here, before a view or download is counted.
     const headers = new Headers(init.headers)
-    const signal = prepareSignal(request, delivery.prepareTimeoutMs)
     // Bun opens the file only after this returns. One that can't be opened
     // fails before its view or download is counted, and one deleted while it
     // was counted answers 404 rather than Bun's error.
     await local.check(signal)
     await countDelivery(request, file, delivery, signal)
-    await local.check(signal)
+    if (delivery.count) await local.check(signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
-    return await bytesResponse(request, file, delivery, local.body, {
+    return await bytesResponse(request, isText, local.body, {
       ...init,
       headers,
     })
@@ -924,6 +1175,8 @@ async function respondWithBytes(
   body: Readable,
   init: ResponseInit,
   length: number,
+  isText: boolean,
+  signal: AbortSignal,
   release: () => void,
   room: SizedBodyReservation
 ): Promise<Response> {
@@ -931,7 +1184,6 @@ async function respondWithBytes(
   let held = false
   try {
     const headers = new Headers(init.headers)
-    const signal = prepareSignal(request, delivery.prepareTimeoutMs)
     const prepareTimeoutMs =
       delivery.prepareTimeoutMs ?? FILE_STREAM_LIMITS.prepareTimeoutMs
     const started = performance.now()
@@ -958,7 +1210,7 @@ async function respondWithBytes(
     }
     await countDelivery(request, file, delivery, signal)
     if (request.signal.aborted) return new Response(null, { status: 204 })
-    const response = await bytesResponse(request, file, delivery, bytes, {
+    const response = await bytesResponse(request, isText, bytes, {
       ...init,
       headers,
     })

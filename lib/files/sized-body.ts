@@ -249,7 +249,10 @@ export function localFileBody(
   headers: Record<string, string>
 ): LocalFileBody | null {
   if (!sendsStreamsWithoutLength() || !storage.localPath) return null
-  if (!Object.keys(headers).some((n) => /^content-disposition$/i.test(n)))
+  if (!(
+    'Content-Disposition' in headers ||
+    Object.keys(headers).some((n) => /^content-disposition$/i.test(n))
+  ))
     return null
   const fullPath = storage.localPath(path)
   const file = Bun.file(fullPath)
