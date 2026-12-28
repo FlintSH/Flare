@@ -259,6 +259,8 @@ function AccountLinks() {
   )
 }
 
+type Removed = { names: string[]; from: string }
+
 /**
  * Where a link is made. It reads the long link as it arrives: adds a
  * missing `https://`, offers to drop tracking parameters, names a link
@@ -287,14 +289,10 @@ function LinkComposer({
   // Warn before making an address with credentials public.
   const carries = address ? linkCarriesCredential(address) : null
   const suggestion = code ? null : suggestEnding(address)
-  const exact = address
-    ? links.find((link) => sameDestination(link.targetUrl, address))
-    : undefined
-  const existing =
-    exact ??
-    (tracking
-      ? links.find((link) => sameDestination(link.targetUrl, tracking.cleaned))
-      : undefined)
+  const findLink = (target: string) =>
+    links.find((link) => sameDestination(link.targetUrl, target))
+  const exact = address ? findLink(address) : undefined
+  const existing = exact ?? (tracking ? findLink(tracking.cleaned) : undefined)
   const reuse = !code && exact
 
   const change = (next: string) => {
@@ -344,6 +342,57 @@ function LinkComposer({
       }
     )
   }
+
+  const notes = [
+    carries && (
+      <p key="carries">
+        <span className="font-medium text-warning">
+          This address contains {carries}. Anyone with the short link could use
+          it.
+        </span>
+      </p>
+    ),
+    tracking && (
+      <ComposerNote
+        key="tracking"
+        action={<>Remove {tracking.names.length === 1 ? 'it' : 'them'}</>}
+        onClick={() => {
+          setRemoved({ names: tracking.names, from: address })
+          setUrl(tracking.cleaned)
+        }}
+      >
+        {tracking.names.length === 1
+          ? `Tracking parameter: ${tracking.names[0]}`
+          : `${tracking.names.length} tracking parameters`}
+      </ComposerNote>
+    ),
+    removed && !tracking && (
+      <ComposerNote
+        key="removed"
+        action="Undo"
+        onClick={() => {
+          setUrl(removed.from)
+          setRemoved(null)
+        }}
+      >
+        Removed {removed.names.join(', ')}.
+      </ComposerNote>
+    ),
+    existing && (
+      <ComposerNote
+        key="existing"
+        action="Copy it"
+        onClick={reuse ? undefined : () => onCopyExisting(existing)}
+      >
+        Existing link{' '}
+        <span className="break-all font-mono text-foreground">
+          /u/{existing.shortCode}
+        </span>{' '}
+        {!exact && 'without tracking parameters '}·{' '}
+        {countOf(existing.clicks, 'click')}
+      </ComposerNote>
+    ),
+  ].filter(Boolean)
 
   return (
     <form
@@ -411,23 +460,16 @@ function LinkComposer({
           </Button>
         )}
       </div>
-      <ComposerNotes
-        carries={carries}
-        tracking={tracking}
-        removed={removed}
-        existing={existing}
-        error={error}
-        onRemoveTracking={(found) => {
-          setRemoved({ names: found.names, from: address })
-          setUrl(found.cleaned)
-        }}
-        onUndo={(undone) => {
-          setUrl(undone.from)
-          setRemoved(null)
-        }}
-        onCopyExisting={reuse ? undefined : onCopyExisting}
-        withoutTracking={!!existing && !exact}
-      />
+      {(notes.length > 0 || error) && (
+        <div className="mt-2.5 space-y-1 px-1 text-sm text-muted-foreground">
+          {notes}
+          {error && (
+            <p id="link-error" role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
     </form>
   )
 }
@@ -469,113 +511,30 @@ function useLinkIntake() {
   return [url, setUrl, field] as const
 }
 
-type Tracking = NonNullable<ReturnType<typeof trackingParameters>>
-type Removed = { names: string[]; from: string }
-
-function ComposerNotes({
-  carries,
-  tracking,
-  removed,
-  existing,
-  error,
-  onRemoveTracking,
-  onUndo,
-  withoutTracking,
-  onCopyExisting,
+function ComposerNote({
+  action,
+  onClick,
+  children,
 }: {
-  carries: string | null
-  tracking: Tracking | null
-  removed: Removed | null
-  existing: ShortLink | undefined
-  error: string
-  onRemoveTracking: (tracking: Tracking) => void
-  onUndo: (removed: Removed) => void
-  withoutTracking: boolean
-  onCopyExisting?: (link: ShortLink) => void
+  action: React.ReactNode
+  onClick?: () => void
+  children: React.ReactNode
 }) {
-  const notes = [
-    carries && {
-      key: 'carries',
-      note: (
-        <span className="font-medium text-warning">
-          This address contains {carries}. Anyone with the short link could use
-          it.
-        </span>
-      ),
-    },
-    tracking && {
-      key: 'tracking',
-      note: (
-        <span className="inline-flex flex-wrap items-center gap-x-1.5">
-          <span>
-            {tracking.names.length === 1
-              ? `Tracking parameter: ${tracking.names[0]}`
-              : `${tracking.names.length} tracking parameters`}
-          </span>
+  return (
+    <p>
+      <span className="inline-flex flex-wrap items-center gap-x-1.5">
+        <span>{children}</span>
+        {onClick && (
           <button
             type="button"
             className="font-medium text-foreground underline underline-offset-4"
-            onClick={() => onRemoveTracking(tracking)}
+            onClick={onClick}
           >
-            Remove {tracking.names.length === 1 ? 'it' : 'them'}
+            {action}
           </button>
-        </span>
-      ),
-    },
-    removed &&
-      !tracking && {
-        key: 'removed',
-        note: (
-          <span className="inline-flex flex-wrap items-center gap-x-1.5">
-            <span>Removed {removed.names.join(', ')}.</span>
-            <button
-              type="button"
-              className="font-medium text-foreground underline underline-offset-4"
-              onClick={() => onUndo(removed)}
-            >
-              Undo
-            </button>
-          </span>
-        ),
-      },
-    existing && {
-      key: 'existing',
-      note: (
-        <span className="inline-flex flex-wrap items-center gap-x-1.5">
-          <span>
-            Existing link{' '}
-            <span className="break-all font-mono text-foreground">
-              /u/{existing.shortCode}
-            </span>{' '}
-            {withoutTracking && 'without tracking parameters '}·{' '}
-            {countOf(existing.clicks, 'click')}
-          </span>
-          {onCopyExisting && (
-            <button
-              type="button"
-              className="font-medium text-foreground underline underline-offset-4"
-              onClick={() => onCopyExisting(existing)}
-            >
-              Copy it
-            </button>
-          )}
-        </span>
-      ),
-    },
-  ].filter((item) => !!item)
-
-  if (!notes.length && !error) return null
-  return (
-    <div className="mt-2.5 space-y-1 px-1 text-sm text-muted-foreground">
-      {notes.map(({ key, note }) => (
-        <p key={key}>{note}</p>
-      ))}
-      {error && (
-        <p id="link-error" role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
+        )}
+      </span>
+    </p>
   )
 }
 
