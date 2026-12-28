@@ -40,23 +40,13 @@ export type ModelState =
   | { status: 'downloading'; receivedBytes: number; totalBytes: number }
   | { status: 'failed'; error: string; failedAt: number }
 
-type DownloadState = {
-  running: Promise<void> | null
-  receivedBytes: number
-  failure: { error: string; failedAt: number } | null
-}
-
 /** A failed download isn't started again by a worker until this has passed. */
 const RETRY_AFTER_MS = 15 * 60 * 1000
-
-async function exists(path: string) {
-  try {
-    await access(path)
-    return true
-  } catch {
-    return false
-  }
-}
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false
+  )
 
 /**
  * Where a model lives and how it gets there: downloaded once into
@@ -69,20 +59,18 @@ export function modelStore(
   logger: Pick<Logger, 'info' | 'warn'>
 ) {
   const totalBytes = spec.files.reduce((sum, file) => sum + file.bytes, 0)
-
-  const download: DownloadState = {
-    running: null,
-    receivedBytes: 0,
-    failure: null,
-  }
+  let running: Promise<void> | null = null
+  let receivedBytes = 0
+  let failure: { error: string; failedAt: number } | null = null
 
   function directory() {
     const configured = process.env[spec.directoryEnv]?.trim()
-    if (configured) return { path: configured, provided: true }
-    return {
-      path: join(process.cwd(), 'uploads', '.models', spec.id),
-      provided: false,
-    }
+    return configured
+      ? { path: configured, provided: true }
+      : {
+          path: join(process.cwd(), 'uploads', '.models', spec.id),
+          provided: false,
+        }
   }
 
   /** Whether every file is in place. A file is only there once checked. */
@@ -93,21 +81,15 @@ export function modelStore(
   }
 
   async function state(): Promise<ModelState> {
-    if (download.running)
-      return {
-        status: 'downloading',
-        receivedBytes: download.receivedBytes,
-        totalBytes,
-      }
+    if (running) return { status: 'downloading', receivedBytes, totalBytes }
     if (await present()) return { status: 'ready' }
-    if (download.failure) return { status: 'failed', ...download.failure }
-    return { status: 'missing' }
+    return failure ? { status: 'failed', ...failure } : { status: 'missing' }
   }
 
   async function fetchFile(path: string, file: ModelFile) {
     const target = join(path, file.name)
     if (await exists(target)) {
-      download.receivedBytes += file.bytes
+      receivedBytes += file.bytes
       return
     }
     // Replicas sharing the directory each write their own partial file;
@@ -124,11 +106,9 @@ export function modelStore(
     const counter = new Transform({
       transform(chunk: Buffer, _encoding, done) {
         size += chunk.length
-        if (size > file.bytes) {
-          done(new Error(`${file.name}: larger than expected`))
-          return
-        }
-        download.receivedBytes += chunk.length
+        if (size > file.bytes)
+          return done(new Error(`${file.name}: larger than expected`))
+        receivedBytes += chunk.length
         hash.update(chunk)
         done(null, chunk)
       },
@@ -157,48 +137,44 @@ export function modelStore(
    * directory without the files.
    */
   function ensure(): Promise<void> {
-    if (download.running) return download.running
-    const run = (async () => {
-      const { path, provided } = directory()
-      if (await present(path)) return
-      if (provided)
-        throw new Error(
-          `${spec.directoryEnv} does not hold every ${spec.purpose} model file`
-        )
-      await mkdir(path, { recursive: true })
-      download.receivedBytes = 0
-      logger.info(`Downloading the ${spec.purpose} model`, {
-        model: spec.name,
-        bytes: totalBytes,
-      })
-      for (const file of spec.files) await fetchFile(path, file)
-      logger.info(`The ${spec.purpose} model is ready`, { model: spec.name })
-    })()
-    download.running = run
-      .then(() => {
-        download.failure = null
-      })
-      .catch((error: unknown) => {
+    return (running ??= (async () => {
+      try {
+        const { path, provided } = directory()
+        if (await present(path)) return
+        if (provided)
+          throw new Error(
+            `${spec.directoryEnv} does not hold every ${spec.purpose} model file`
+          )
+        await mkdir(path, { recursive: true })
+        receivedBytes = 0
+        logger.info(`Downloading the ${spec.purpose} model`, {
+          model: spec.name,
+          bytes: totalBytes,
+        })
+        for (const file of spec.files) await fetchFile(path, file)
+        logger.info(`The ${spec.purpose} model is ready`, { model: spec.name })
+        failure = null
+      } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        download.failure = { error: message, failedAt: Date.now() }
+        failure = { error: message, failedAt: Date.now() }
         logger.warn(`The ${spec.purpose} model is unavailable`, {
           error: message,
         })
         throw error
-      })
-      .finally(() => {
-        download.running = null
-      })
-    return download.running
+      } finally {
+        running = null
+      }
+    })())
   }
 
   /** Whether a worker should try a download now, after any recent failure. */
-  function mayStart() {
-    return (
-      !download.failure ||
-      Date.now() - download.failure.failedAt > RETRY_AFTER_MS
-    )
+  const mayStart = () =>
+    !failure || Date.now() - failure.failedAt > RETRY_AFTER_MS
+
+  const usable = async () => {
+    const { status } = await state()
+    return status === 'ready' || status === 'downloading' || mayStart()
   }
 
-  return { totalBytes, directory, present, state, ensure, mayStart }
+  return { totalBytes, directory, present, state, ensure, mayStart, usable }
 }

@@ -40,14 +40,6 @@ type Pending = {
   timer: ReturnType<typeof setTimeout>
 }
 
-type ProcessState = {
-  child: ChildProcess | null
-  ready: Promise<ChildProcess> | null
-  pending: Map<number, Pending>
-  nextId: number
-  idle: ReturnType<typeof setTimeout> | null
-}
-
 type Answer = {
   ready?: boolean
   id?: number
@@ -57,50 +49,53 @@ type Answer = {
 }
 
 export function modelProcess(options: ModelProcessOptions) {
-  const state: ProcessState = {
-    child: null,
-    ready: null,
-    pending: new Map(),
-    nextId: 1,
-    idle: null,
+  let activeChild: ChildProcess | null = null
+  let readyPromise: Promise<ChildProcess> | null = null
+  const pending = new Map<number, Pending>()
+  let nextId = 1
+  let idle: ReturnType<typeof setTimeout> | null = null
+
+  function take(id: number) {
+    const entry = pending.get(id)
+    if (!entry) return undefined
+    pending.delete(id)
+    clearTimeout(entry.timer)
+    return entry
   }
 
   function failAll(child: ChildProcess, error: Error) {
-    for (const [id, pending] of state.pending) {
+    for (const [id, entry] of pending) {
       // A process stopped after a timeout can exit while its replacement
       // already has work; that work isn't its to fail.
-      if (pending.child !== child) continue
-      clearTimeout(pending.timer)
-      pending.reject(error)
-      state.pending.delete(id)
+      if (entry.child !== child) continue
+      take(id)?.reject(error)
     }
   }
 
   function cancelIdleStop() {
-    if (state.idle) clearTimeout(state.idle)
-    state.idle = null
+    if (idle) clearTimeout(idle)
+    idle = null
   }
 
   function stop() {
     cancelIdleStop()
-    state.child?.kill()
-    state.child = null
-    state.ready = null
+    activeChild?.kill()
+    activeChild = null
+    readyPromise = null
   }
 
   function scheduleIdleStop(child: ChildProcess) {
     // Count from this process's last answer. A stopped process can still
     // have requests of its own while its replacement is already idle.
-    if (state.child !== child) return
-    for (const pending of state.pending.values())
-      if (pending.child === child) return
+    if (activeChild !== child) return
+    for (const entry of pending.values()) if (entry.child === child) return
     cancelIdleStop()
-    state.idle = setTimeout(stop, options.idleMs)
-    state.idle.unref()
+    idle = setTimeout(stop, options.idleMs)
+    idle.unref()
   }
 
   function start(): Promise<ChildProcess> {
-    if (state.ready) return state.ready
+    if (readyPromise) return readyPromise
     const ready = new Promise<ChildProcess>((resolve, reject) => {
       const child = fork(options.script(), options.args(), {
         // Pixels travel as bytes, not JSON number lists.
@@ -122,26 +117,23 @@ export function modelProcess(options: ModelProcessOptions) {
       child.on('message', (message: Answer) => {
         if (message.ready) {
           clearTimeout(startup)
-          if (state.ready !== ready) {
+          if (readyPromise !== ready) {
             child.kill('SIGTERM')
-            reject(new Error(`${options.name} was replaced before starting`))
-            return
+            return reject(
+              new Error(`${options.name} was replaced before starting`)
+            )
           }
-          state.child = child
-          resolve(child)
-          return
+          activeChild = child
+          return resolve(child)
         }
-        const pending = message.id ? state.pending.get(message.id) : undefined
-        if (!pending || !message.id) return
-        if ('progress' in message) {
-          pending.progress?.(message.progress)
-          return
-        }
-        state.pending.delete(message.id)
-        clearTimeout(pending.timer)
-        if ('result' in message) pending.resolve(message.result)
+        if (!message.id) return
+        if ('progress' in message)
+          return pending.get(message.id)?.progress?.(message.progress)
+        const entry = take(message.id)
+        if (!entry) return
+        if ('result' in message) entry.resolve(message.result)
         else
-          pending.reject(
+          entry.reject(
             new AnsweredError(message.error ?? `${options.name} failed`)
           )
       })
@@ -152,10 +144,10 @@ export function modelProcess(options: ModelProcessOptions) {
       child.on('exit', (code, signal) => {
         clearTimeout(startup)
         // One that exits before it is ready is cleared by the catch below.
-        if (state.child === child) {
+        if (activeChild === child) {
           cancelIdleStop()
-          state.child = null
-          if (state.ready === ready) state.ready = null
+          activeChild = null
+          if (readyPromise === ready) readyPromise = null
         }
         const error = new Error(
           `${options.name} exited (${signal ?? code})${errors ? `: ${errors.trim().split('\n').pop()}` : ''}`
@@ -165,10 +157,10 @@ export function modelProcess(options: ModelProcessOptions) {
         failAll(child, error)
       })
     })
-    state.ready = ready
+    readyPromise = ready
     // A failed start is tried again by the next request without clearing a replacement.
     ready.catch(() => {
-      if (state.ready === ready) state.ready = null
+      if (readyPromise === ready) readyPromise = null
     })
     return ready
   }
@@ -184,14 +176,14 @@ export function modelProcess(options: ModelProcessOptions) {
   ): Promise<T> {
     const child = await start()
     cancelIdleStop()
-    const id = state.nextId++
+    const id = nextId++
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
-        state.pending.delete(id)
+        pending.delete(id)
         reject(new Error(`${options.name} took too long`))
-        if (state.child === child) stop()
+        if (activeChild === child) stop()
       }, options.requestMs)
-      state.pending.set(id, {
+      pending.set(id, {
         child,
         resolve: resolve as (result: unknown) => void,
         reject,
@@ -200,16 +192,14 @@ export function modelProcess(options: ModelProcessOptions) {
       })
       // A process that went away since it was started can't take messages.
       child.send({ id, ...message }, (error) => {
-        if (!error || !state.pending.has(id)) return
-        state.pending.delete(id)
-        clearTimeout(timer)
-        reject(new Error(`${options.name} could not be reached`))
+        if (error)
+          take(id)?.reject(new Error(`${options.name} could not be reached`))
       })
     }).finally(() => scheduleIdleStop(child))
   }
 
   /** Starts the process for work that is about to come. */
-  function prepare() {
+  const prepare = () => {
     start().then(scheduleIdleStop, () => {})
   }
 

@@ -33,8 +33,10 @@ export interface IntervalWorkerStatus {
   lastFailedAt: string | null
 }
 
-const workers = new Map<string, IntervalWorker>()
-const workerStatuses = new Map<string, IntervalWorkerStatus>()
+const registry = new Map<
+  string,
+  { worker: IntervalWorker; status: IntervalWorkerStatus }
+>()
 
 /**
  * Calls `run` every `everyMs` until stopped. Runs never overlap: a run that
@@ -49,8 +51,8 @@ export function startIntervalWorker({
   logger,
   failure,
 }: IntervalWorkerOptions): IntervalWorker {
-  const running = workers.get(key)
-  if (running) return running
+  const existing = registry.get(key)
+  if (existing) return existing.worker
 
   const status: IntervalWorkerStatus = {
     key,
@@ -60,10 +62,7 @@ export function startIntervalWorker({
     lastSucceededAt: null,
     lastFailedAt: null,
   }
-  workerStatuses.set(key, status)
-
   const timeouts = new Set<NodeJS.Timeout>()
-  let busy = false
   let stopped = false
   let rerunPending = false
   let wakeTimer: NodeJS.Timeout | null = null
@@ -71,20 +70,14 @@ export function startIntervalWorker({
   const scheduleRun = (ms: number, isWake = false) => {
     if (stopped) return
     if (isWake) {
-      if (busy) {
-        rerunPending = true
-        return
-      }
+      if (status.running) return void (rerunPending = true)
       if (wakeTimer) return
     }
     const timeout = setTimeout(() => {
       timeouts.delete(timeout)
       if (wakeTimer === timeout) wakeTimer = null
       if (stopped) return
-      if (busy) {
-        rerunPending = true
-        return
-      }
+      if (status.running) return void (rerunPending = true)
       void tick()
     }, ms)
     timeout.unref()
@@ -96,13 +89,12 @@ export function startIntervalWorker({
     // Timers inherit the async context of whoever started them, such as a
     // request, so each run starts a fresh one attributed to System.
     auditContext.run({ actorId: null, actorName: 'System' }, async () => {
-      if (stopped || busy) return
+      if (stopped || status.running) return
       if (wakeTimer) {
         clearTimeout(wakeTimer)
         timeouts.delete(wakeTimer)
         wakeTimer = null
       }
-      busy = true
       status.running = true
       status.lastStartedAt = new Date().toISOString()
       try {
@@ -112,7 +104,6 @@ export function startIntervalWorker({
         status.lastFailedAt = new Date().toISOString()
         logger.warn(failure)
       } finally {
-        busy = false
         status.running = false
         status.lastFinishedAt = new Date().toISOString()
         if (rerunPending && !stopped) {
@@ -122,12 +113,7 @@ export function startIntervalWorker({
       }
     })
 
-  const controls = {
-    runAgainIn(ms: number) {
-      scheduleRun(ms, false)
-    },
-  }
-
+  const controls = { runAgainIn: (ms: number) => scheduleRun(ms) }
   const interval = setInterval(tick, everyMs)
   interval.unref()
   if (firstRunAfterMs !== undefined) controls.runAgainIn(firstRunAfterMs)
@@ -141,22 +127,19 @@ export function startIntervalWorker({
       clearInterval(interval)
       for (const timeout of timeouts) clearTimeout(timeout)
       timeouts.clear()
-      if (workers.get(key) === worker) {
-        workers.delete(key)
-        workerStatuses.delete(key)
-      }
+      if (registry.get(key)?.worker === worker) registry.delete(key)
     },
   }
-  workers.set(key, worker)
+  registry.set(key, { worker, status })
   return worker
 }
 
 /** Wakes the worker named `key` if this process runs it. */
 export function wakeIntervalWorker(key: string) {
-  workers.get(key)?.wake()
+  registry.get(key)?.worker.wake()
 }
 
 /** Snapshot of interval workers registered in this process. */
 export function getIntervalWorkerStatuses(): IntervalWorkerStatus[] {
-  return [...workerStatuses.values()].map((status) => ({ ...status }))
+  return [...registry.values()].map(({ status }) => ({ ...status }))
 }

@@ -55,13 +55,7 @@ export const OCR_MODEL = {
 export const OCR_MODEL_DIRECTORY_ENV = 'FLARE_OCR_MODEL_DIR'
 
 const store = modelStore(
-  {
-    id: OCR_MODEL.id,
-    name: OCR_MODEL.name,
-    purpose: 'OCR',
-    directoryEnv: OCR_MODEL_DIRECTORY_ENV,
-    files: OCR_MODEL.files,
-  },
+  { ...OCR_MODEL, purpose: 'OCR', directoryEnv: OCR_MODEL_DIRECTORY_ENV },
   loggers.ocr
 )
 
@@ -72,13 +66,4 @@ export const ocrModelDirectory = store.directory
 export const ocrModelState = store.state
 export const ensureOcrModel = store.ensure
 export const ocrDownloadMayStart = store.mayStart
-
-/**
- * Whether reading can go ahead: the model is there, downloading, or may be
- * downloaded now. After a failed download it waits out the retry delay, so
- * a server that can't reach Hugging Face doesn't try again on every image.
- */
-export async function ocrModelUsable() {
-  const { status } = await store.state()
-  return status === 'ready' || status === 'downloading' || store.mayStart()
-}
+export const ocrModelUsable = store.usable

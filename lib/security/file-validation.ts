@@ -1,16 +1,5 @@
 import { fileTypeFromBuffer } from 'file-type'
 
-export interface FileValidationResult {
-  valid: boolean
-  detectedType: string | null
-  /**
-   * Set when the bytes identify a more accurate MIME type that should be
-   * recorded instead of the claimed one (for example a `.jpg` whose actual
-   * bytes are WebP, or an unknown `application/octet-stream` binary).
-   */
-  preferredType?: string | null
-}
-
 /** Lowercase base MIME type without parameters such as `; charset=utf-8`. */
 export function normalizeMimeType(mime: string): string {
   return mime.split(';', 1)[0]?.trim().toLowerCase() ?? ''
@@ -20,36 +9,11 @@ export function normalizeMimeType(mime: string): string {
 const FLEXIBLE_PREFIXES = ['video/', 'audio/']
 
 /** Raster image formats that browsers and sites commonly mis-extension (e.g. WebP saved as .jpg). */
-const RASTER_IMAGE_TYPES = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/pjpeg',
-  'image/png',
-  'image/gif',
-  'image/webp',
-  'image/avif',
-  'image/bmp',
-  'image/x-ms-bmp',
-  'image/x-bmp',
-  'image/tiff',
-  'image/tif',
-  'image/heic',
-  'image/heif',
-  'image/heic-sequence',
-  'image/heif-sequence',
-  'image/jxl',
-  'image/x-icon',
-  'image/vnd.microsoft.icon',
-  'image/vnd.adobe.photoshop',
-  'image/x-photoshop',
-  'image/x-canon-cr2',
-  'image/x-nikon-nef',
-  'image/x-sony-arw',
-  'image/x-adobe-dng',
-  'image/x-olympus-orf',
-  'image/x-panasonic-rw2',
-  'image/x-fuji-raf',
-])
+const RASTER_IMAGE_TYPES = new Set(
+  'jpeg jpg pjpeg png gif webp avif bmp x-ms-bmp x-bmp tiff tif heic heif heic-sequence heif-sequence jxl x-icon vnd.microsoft.icon vnd.adobe.photoshop x-photoshop x-canon-cr2 x-nikon-nef x-sony-arw x-adobe-dng x-olympus-orf x-panasonic-rw2 x-fuji-raf'
+    .split(' ')
+    .map((sub) => `image/${sub}`)
+)
 
 // ZIP and its many vendor spellings. Windows reports x-zip-compressed which
 // does not match the detected application/zip (GitHub #174).
@@ -154,66 +118,43 @@ const ZIP_CONTAINER_FORMATS = new Set([
   'application/vnd.oasis.opendocument.spreadsheet',
   'application/vnd.oasis.opendocument.presentation',
   'application/vnd.oasis.opendocument.graphics',
-  'application/epub+zip',
   'application/java-archive',
   'application/x-java-archive',
   'application/vnd.android.package-archive',
   'application/x-xpinstall',
   'application/x-chrome-extension',
-  'application/vnd.comicbook+zip',
   'application/vnd.google-earth.kmz',
   'model/3mf',
 ])
 
 const XML_TYPES = new Set(['application/xml', 'text/xml'])
-
-function isZipContainer(mime: string): boolean {
-  return ZIP_CONTAINER_FORMATS.has(mime) || mime.endsWith('+zip')
-}
-
-function isXmlVariant(mime: string): boolean {
-  return XML_TYPES.has(mime) || mime.endsWith('+xml')
-}
-
-function inSameGroup(a: string, b: string): boolean {
-  return MIME_EQUIVALENCE_GROUPS.some(
+const isZipContainer = (mime: string) =>
+  ZIP_CONTAINER_FORMATS.has(mime) || mime.endsWith('+zip')
+const isXmlVariant = (mime: string) =>
+  XML_TYPES.has(mime) || mime.endsWith('+xml')
+const inSameGroup = (a: string, b: string) =>
+  MIME_EQUIVALENCE_GROUPS.some(
     (group) => group.includes(a) && group.includes(b)
   )
-}
 
 export function mimeTypesMatch(detected: string, claimed: string): boolean {
   const a = normalizeMimeType(detected)
   const b = normalizeMimeType(claimed)
-  if (a === b) return true
-
-  if (inSameGroup(a, b)) return true
-
-  // Windows can label a ZIP-based workbook with the legacy Excel type (#352).
-  if (
-    b === 'application/vnd.ms-excel' &&
-    (ZIP_TYPES.has(a) ||
-      a === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  return (
+    a === b ||
+    inSameGroup(a, b) ||
+    // Windows can label a ZIP-based workbook with the legacy Excel type (#352).
+    (b === 'application/vnd.ms-excel' &&
+      (ZIP_TYPES.has(a) ||
+        a ===
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) ||
+    (ZIP_TYPES.has(a) && isZipContainer(b)) ||
+    (ZIP_TYPES.has(b) && isZipContainer(a)) ||
+    (XML_TYPES.has(a) && isXmlVariant(b)) ||
+    (XML_TYPES.has(b) && isXmlVariant(a)) ||
+    (RASTER_IMAGE_TYPES.has(a) && RASTER_IMAGE_TYPES.has(b)) ||
+    FLEXIBLE_PREFIXES.some((p) => a.startsWith(p) && b.startsWith(p))
   )
-    return true
-
-  // A generic ZIP detection is compatible with any known zip-based document or
-  // archive type (and vice versa), since they share the same container bytes.
-  if (ZIP_TYPES.has(a) && isZipContainer(b)) return true
-  if (ZIP_TYPES.has(b) && isZipContainer(a)) return true
-
-  // XML detection is compatible with any structured +xml format (SVG, XHTML, GPX, etc.).
-  if (XML_TYPES.has(a) && isXmlVariant(b)) return true
-  if (XML_TYPES.has(b) && isXmlVariant(a)) return true
-
-  // Two raster image formats (for example a WebP or PNG saved with a .jpg
-  // extension) are both still images; the caller records the real byte type.
-  if (RASTER_IMAGE_TYPES.has(a) && RASTER_IMAGE_TYPES.has(b)) return true
-
-  if (FLEXIBLE_PREFIXES.some((p) => a.startsWith(p) && b.startsWith(p))) {
-    return true
-  }
-
-  return false
 }
 
 /**
@@ -235,36 +176,33 @@ function readsAsText(bytes: Buffer): boolean {
 export async function validateFileType(
   buffer: Buffer,
   claimedMimeType: string
-): Promise<FileValidationResult> {
+): Promise<{
+  valid: boolean
+  detectedType: string | null
+  preferredType?: string | null
+}> {
   const detected = await fileTypeFromBuffer(buffer)
+  if (!detected) return { valid: true, detectedType: null }
 
-  if (!detected) {
-    return { valid: true, detectedType: null }
-  }
-
-  const normalizedClaim = normalizeMimeType(claimedMimeType)
-  if (mimeTypesMatch(detected.mime, normalizedClaim)) {
-    // When a raster image's extension disagrees with its actual bytes (e.g. a
-    // WebP saved as .jpg), prefer the real byte-detected image type so
-    // thumbnails and Content-Type match the stored bytes.
+  const claimed = normalizeMimeType(claimedMimeType)
+  if (mimeTypesMatch(detected.mime, claimed)) {
     const preferredType =
-      detected.mime !== normalizedClaim &&
+      detected.mime !== claimed &&
       RASTER_IMAGE_TYPES.has(detected.mime) &&
-      RASTER_IMAGE_TYPES.has(normalizedClaim) &&
-      !inSameGroup(detected.mime, normalizedClaim)
+      RASTER_IMAGE_TYPES.has(claimed) &&
+      !inSameGroup(detected.mime, claimed)
         ? detected.mime
-        : null
+        : undefined
     return {
       valid: true,
       detectedType: detected.mime,
       ...(preferredType ? { preferredType } : {}),
     }
   }
-
   // Some formats are recognized by two or three letters, so prose that begins
   // with BM, MZ, GIF, ID3 or %PDF looks like one.
-  if (normalizedClaim.startsWith('text/') && readsAsText(buffer))
-    return { valid: true, detectedType: detected.mime }
-
-  return { valid: false, detectedType: detected.mime }
+  return {
+    valid: claimed.startsWith('text/') && readsAsText(buffer),
+    detectedType: detected.mime,
+  }
 }
