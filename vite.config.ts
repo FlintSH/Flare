@@ -12,6 +12,16 @@ import {
 const rootDir = import.meta.dirname
 const workers = Math.min(availableParallelism(), 8)
 
+async function reactCompiler() {
+  const plugin = await babel({
+    presets: [reactCompilerPreset()],
+    parallel: process.env.NODE_ENV === 'production' && workers > 1 && workers,
+  })
+  const hook = plugin.transform
+  if (hook && typeof hook !== 'function') hook.cache = true
+  return plugin
+}
+
 /** Match exact files. A prefix like ui/alert also catches ui/alert-dialog. */
 function sourceFiles(...files: string[]) {
   const paths = new Set(
@@ -82,14 +92,7 @@ function checkClientChunks(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [
-    react(),
-    babel({
-      presets: [reactCompilerPreset()],
-      parallel: process.env.NODE_ENV === 'production' && workers > 1 && workers,
-    }),
-    checkClientChunks(),
-  ],
+  plugins: [react(), reactCompiler(), checkClientChunks()],
   resolve: {
     alias: {
       '@': rootDir,
@@ -102,6 +105,25 @@ export default defineConfig({
     copyPublicDir: false,
     manifest: true,
     rolldownOptions: {
+      experimental: {
+        cache: {
+          dir: 'node_modules/.cache/rolldown',
+          cacheKey: JSON.stringify([
+            process.versions,
+            process.env.NODE_ENV,
+            process.env.BABEL_ENV,
+          ]),
+          buildDependencies: [
+            'bun.lock',
+            'package.json',
+            'tsconfig.json',
+            'vite.config.ts',
+            'server/html/manifest.ts',
+            'tailwind.config.ts',
+            'postcss.config.mjs',
+          ],
+        },
+      },
       input: {
         main: path.resolve(rootDir, 'client/main.tsx'),
         shareIsland: path.resolve(rootDir, SHARE_ISLAND_ENTRY),
