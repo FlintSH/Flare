@@ -1,6 +1,7 @@
 import busboy from 'busboy'
 import { Readable } from 'node:stream'
 
+import { HttpError } from '@/lib/http/errors'
 import type { StorageProvider } from '@/lib/storage'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
 import { uploadRequestOptionFields } from '@/lib/uploads/schema'
@@ -46,6 +47,17 @@ interface ParseUploadOptions {
   settleGraceMs?: number
 }
 
+const brokenForm = () => new HttpError(400, 'Invalid form data.')
+
+/** busboy, which refuses a content type without a usable boundary. */
+function formParser(config: busboy.BusboyConfig) {
+  try {
+    return busboy(config)
+  } catch {
+    throw brokenForm()
+  }
+}
+
 /**
  * Parses a multipart/form-data request containing a single file and streams the
  * file directly to storage without buffering it in memory. The upload options
@@ -64,16 +76,13 @@ export async function parseSingleFileUpload({
   const effectiveLimit = Math.min(maxBytes, quotaLimitBytes)
   const quotaIsBinding = quotaLimitBytes < maxBytes
 
-  if (!req.body) {
-    throw new Error('Request has no body')
-  }
+  if (!req.body) throw brokenForm()
   req.signal.throwIfAborted()
 
   return await new Promise<ParseUploadResult>((resolve, reject) => {
-    const bb = busboy({
+    const bb = formParser({
       headers: { 'content-type': contentType },
       limits: {
-        files: 1,
         // busboy reports a limit only when a file reaches it exactly. 1.2 MB is
         // 1,258,291.2 bytes, which none does, and the file would be cut off in
         // silence. So stop at the first whole byte that doesn't fit.
@@ -179,6 +188,22 @@ export async function parseSingleFileUpload({
       if (Object.hasOwn(uploadRequestOptionFields, name)) fields[name] = value
     })
 
+    // A part with a filename or the type application/octet-stream comes as a
+    // file. A second one may hold the password, so it can't be ignored.
+    let files = 0
+    const countFile = () => {
+      files++
+      if (files === 2)
+        queueMicrotask(() =>
+          fail(
+            new HttpError(
+              400,
+              'Send one file per request, and every option as a text field.'
+            )
+          )
+        )
+    }
+
     bb.on('file', (name, fileStream, info) => {
       // Attach an error listener immediately before checking the field name so
       // destroying Busboy on client disconnect can never emit an uncaught error
@@ -187,7 +212,11 @@ export async function parseSingleFileUpload({
       openFileStreams.add(fileStream)
       fileStream.once('close', () => openFileStreams.delete(fileStream))
 
-      if (name !== 'file') {
+      // A file input that a form leaves empty has no filename and no content.
+      const isUpload = name === 'file' && files === 0
+      if (isUpload || info.filename) countFile()
+      else fileStream.once('data', countFile)
+      if (!isUpload) {
         fileStream.resume()
         return
       }
@@ -238,11 +267,13 @@ export async function parseSingleFileUpload({
       // during storage ends the parse now and lets the rest of the body drain.
       filePromise.catch((error) => {
         fileStream.resume()
-        fail(error)
+        // An unfinished form ends the file with busboy's error, which the
+        // storage write can report before busboy does.
+        fail(error === bb.errored ? brokenForm() : error)
       })
     })
 
-    bb.on('error', (error) => fail(error as Error))
+    bb.on('error', () => fail(brokenForm()))
 
     bb.on('close', () => {
       filePromise
