@@ -34,7 +34,7 @@ Given that AI written code is such a contentious topic, I want to make it explic
 
 Flare is (by design) pretty easy to develop for. Since the backend and frontend are bundled together as one Bun server, everything is pretty plug and play. To get going you just need a Postgres instance running, Docker and Bun.
 
-Flare uses [Bun](https://bun.sh) 1.5 or newer to install packages and run everything. CI uses Bun 1.5.0. If you don't have it yet, [Bun's install guide](https://bun.sh/docs/installation) is the quickest way to get started.
+You need [Bun](https://bun.sh/docs/installation) 1.5 or newer. CI uses 1.5.0.
 
 ```bash
 # install deps
@@ -56,23 +56,18 @@ bun run dev
 
 A few things that are easy to miss:
 
-- `bun run test` skips the tests that need a database and is green anyway. `node .agents/skills/verify/flare.mjs test [FILE]` runs those too.
-- Flare refuses `BEGIN` and `COMMIT` in a migration, so delete the ones Prisma writes when an enum loses a value. `CREATE INDEX CONCURRENTLY` needs a file of its own.
-- In Zod 4, the default of an object needs `.prefault()`, and `.partial()` resets every field you leave out that has a default.
-- The React Compiler silently skips a component with `try … finally`, or with a `throw` inside a `try`.
-- `overrides` in `package.json`: `glob` can go with `archiver` 8. `effect` and `deepmerge-ts` are patched versions of packages that Prisma 6 pins.
-- In a workflow, `uses:` names a full commit SHA, not a tag like `@v4`. A tag can be moved to other code, and the release workflow has the logins for Docker Hub and GitHub's registry.
+- `bun run test` skips the tests that need a database and still comes out green. To run those, use `node .agents/skills/verify/flare.mjs test [FILE]`.
+- Flare won't run a migration with `BEGIN` and `COMMIT` in it. Prisma writes them when an enum loses a value, so take them out. `CREATE INDEX CONCURRENTLY` needs its own file.
+- In Zod 4, use `.prefault()` for the default of an object. Watch out for `.partial()` too: if a field has a default and you leave it out, it's reset.
+- The React Compiler skips components that have a `try … finally`, or a `throw` inside a `try`. It doesn't tell you.
+- The `overrides` in `package.json` swap in patched versions of what other packages depend on. `effect` and `deepmerge-ts` are there for Prisma 6, and `glob` can go once `archiver` is on 8.
+- Workflows name every action by its full commit SHA, not by a tag like `@v4`. Somebody could move a tag to other code, and the release workflow has the logins for Docker Hub and GitHub's registry.
 
 ## Making Commits
 
 No strict rules here on your commits, just make sure your commit messages describe what the change does in some capacity. The exact format isn't important to me. What matters is that anyone reading it can understand what was changed and why.
 
-When a commit changes what a user, administrator, operator, or integration sees,
-update the handbook pages that describe it in the same commit. Other commits don't
-need a handbook edit. Read [AGENTS.md](AGENTS.md) for the required checks, and the
-[documentation contribution guide](docs/site/contributing.md) for local preview,
-screenshots, testing, and publishing. The docs have their own dependencies and do
-not add anything to Flare's runtime.
+If a commit changes something users, admins or API clients will notice, update its page in the handbook in the same commit. [AGENTS.md](AGENTS.md) lists the checks. The [docs contribution guide](docs/site/contributing.md) covers previews, screenshots and publishing.
 
 ## Pull Requests
 

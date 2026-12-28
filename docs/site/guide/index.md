@@ -1,31 +1,24 @@
 ---
 title: Start here
-description: How to send somebody your first file, what to know before you do, and where to go next.
+description: How to send your first file, and what to know before you do.
 ---
 
 # Start here
 
-A file goes up as soon as you drop it on **Upload**, so look at the **Public** button under the drop area first. That's the default, and it means that anyone who has the link can open the file. You can add a password there, or choose **Private** if only you and the people who run your Flare should get in.
+A file starts uploading as soon as you drop it on the **Upload** page. By default it's public: anyone who has the link can open it. To change that, click the **Public** button under the drop area before you drop the file. There you can set a password, or choose **Private** so that only you and the people who run your Flare can open it.
 
-Then send what **Copy link** gives you, because the address in your browser only works for you. The link doesn't include the password, so send that separately.
+When the upload is done, click **Copy link** and send that, not the address in your browser, which only works for you. If you've set a password, send it separately. You can [take the link back](./sharing#take-a-link-back) if it was the wrong file.
 
-People can [guess a link](./uploading#what-the-link-is-called), because it's made of your ID and the file's name. For anything personal, use **Private** or a password. Flare also leaves files exactly as they are, so people can see [where a photo was taken](./sharing#what-the-other-side-sees) if your phone saved that in it.
+Anyone who has one of your links can [guess the others](./uploading#what-the-link-is-called) by trying file names. Use **Private** or a password for anything personal. Flare doesn't change your files, so people can see [where a photo was taken](./sharing#what-the-other-side-sees) if your phone saves that.
 
-Deleting is final. There's no trash, and backups are up to whoever runs your Flare.
+By default, a file can be [up to 100 MB](./uploading#size-and-quota) and never expires. Once you delete it, it's gone: there's no trash, and backups are up to the person who runs your Flare.
 
-<Screenshot src="/screenshots/account-menu.webp" alt="The header with Files, Upload, Paste, Links and Admin, and the account menu open under the avatar with Search, Profile, the theme and Sign out." caption="Your settings are under Profile in the avatar menu." />
+<Screenshot src="/screenshots/account-menu.webp" alt="The account menu with Search, Profile, the theme and Sign out." caption="Your settings are under Profile in the avatar menu." />
 
-Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) to find any file, link, folder or setting. If something in this handbook isn't on your screen, your role probably doesn't allow it, so ask whoever runs your Flare. You need Chrome or Edge 111, Firefox 125, Safari or iOS 16.4, or newer.
+<kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) finds any file, link, folder or setting.
 
-What you may want next:
+You can also upload [a whole folder](./uploading), [sort your files](./library), [paste text or shorten links](./pastes), and send files straight from [ShareX and other screenshot tools](./screenshot-tools) or [an AI agent](./agents).
 
-- [Upload a big file or a whole folder](./uploading)
-- [Decide who can open a file, or take a link back](./sharing)
-- [Find, sort or delete files](./library)
-- [Use ShareX or another screenshot tool](./screenshot-tools)
-- [Share text or shorten a link](./pastes)
-- [Let an AI agent use your files](./agents)
-- [Get back into your account, export it or delete it](./account)
-- [Invite somebody, or get an account](../admin/roles#accounts-and-sign-up)
-- [Run a Flare of your own](../hosting/docker)
-- [Fix something that doesn't work](../hosting/troubleshooting)
+The page about [your account](./account) covers a lost password or phone, exporting your files and deleting the account.
+
+If something in this handbook isn't on your screen, your role probably doesn't allow it. For error messages, see [When a file is refused](./uploading#when-a-file-is-refused) and [Troubleshooting](../hosting/troubleshooting). Flare needs Chrome or Edge 111, Firefox 125, Safari or iOS 16.4, or newer.

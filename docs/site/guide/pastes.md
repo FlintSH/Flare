@@ -1,26 +1,28 @@
 ---
 title: Pastes and short links
-description: Who can read a paste and what it's called, and what happens to a short link once you've given it out.
+description: Show somebody a log, and make short links you can point somewhere else later.
 ---
 
 # Pastes and short links
 
 ## Pastes
 
-A paste is a text file in your library, with the same [access rules](./sharing#who-can-open-a-file) as any other file. It's public unless [your Default](./uploading#upload-settings-and-profiles) says otherwise. Flare warns you about common kinds of keys and lines like `PASSWORD=`, but a log can leak plenty that it doesn't recognize. A password is only for one paste, so set it again if the next one needs it too.
+To show somebody a log, paste it on the **Paste** page, choose **Create paste** and send them the link. If the log is over 1 MiB, they can't read it on the page, only copy or download it.
 
-Give a paste a name if you'll want it again, because search doesn't look at the text inside. Without one it's called `paste.txt`, `paste.py` and so on, unless it's Markdown or HTML with a title. An extension you type, like `.py`, sets the highlighting.
+A paste starts out public: [anyone with the link](./sharing#who-can-open-a-file) can open it. If you've changed [your Default](./uploading#upload-settings-and-profiles), it starts with that instead. Flare warns you about common kinds of keys and lines like `PASSWORD=`, but a log can leak plenty that it doesn't recognize.
 
-You can't edit a paste later. Make a new one, send its link and delete the old one. A draft exists only in its tab, and closing or reloading the tab loses it. <kbd>Tab</kbd> indents, so press <kbd>Esc</kbd> first if you want to leave the editor with it.
+Set the options last. If you open another page of your Flare, your text stays but the options are reset, and a log you'd set to **Private** can end up public. The password is also reset after every paste. If you close or reload the tab, the text is gone too.
 
-The share page shows text up to 1 MiB. Anything longer has to be copied or downloaded.
+You can't edit a paste once it's created. Give it a name, because search doesn't look at the text inside. Without one, the link of a log ends in `paste.txt`. That's easy to guess, and if you delete the paste, its old link opens the next log you don't name.
+
+To leave the editor with the keyboard, press <kbd>Esc</kbd> and then <kbd>Tab</kbd>.
 
 ## Short links
 
-Anyone can open a short link. It has no password and never expires, but the page behind it still has its own access rules.
+On the **Links** page, you can make a short link like `/u/launch` to any web address. It has no password and never expires, but a private file behind it stays private.
 
-The ending, such as `launch` in `/u/launch`, can have up to 64 letters, numbers, `-` and `_`. If you leave it empty, you get six random characters. Case matters, so `/u/Launch` doesn't open `/u/launch`.
+You can choose the ending (up to 64 letters, numbers, `-` and `_`) or leave it empty and get six random characters. It can't be changed later, and capitals matter: `/u/Launch` doesn't open `/u/launch`.
 
-To send a link somewhere else, click its short address in the list and choose **Change**. Don't delete it for that, because anyone on your Flare can then take its ending. The ending itself can't be changed. The clicks and a QR code are there too.
+To point a link somewhere else, click its short address in the list and choose **Change**. You'll also find a QR code there and the number of clicks, which includes your own visits and previews in chat apps.
 
-Clicks count requests and not people, so your own visits and chat previews are included.
+If you delete a link you've given out, anyone on your Flare can take its ending and send your visitors somewhere else.

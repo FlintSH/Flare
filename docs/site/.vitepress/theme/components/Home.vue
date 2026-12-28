@@ -33,26 +33,26 @@ const tools = [
 const features = [
   {
     icon: 'image',
-    title: 'Links that preview',
-    text: 'Supported public images and videos can preview in Discord and Slack. PDFs and code open in the browser.',
+    title: 'Previews in chat apps',
+    text: 'Discord, Slack and other chat apps show most public images and videos right in the chat. PDFs and code get a card instead.',
     link: '/guide/sharing.html',
   },
   {
     icon: 'link',
     title: 'Pastes and short links',
-    text: 'Share code with syntax highlighting, and shorten URLs under your own domain.',
+    text: 'Code you paste gets syntax highlighting, and short links use your own domain.',
     link: '/guide/pastes.html',
   },
   {
     icon: 'search',
     title: 'Folders, tags and search',
-    text: 'Group files in folders, label them with tags, and search the text inside your screenshots.',
+    text: 'Search also finds the text in your screenshots.',
     link: '/guide/library.html',
   },
   {
     icon: 'lock',
-    title: 'Private and expiring links',
-    text: 'Public, private or behind a password, with an expiry date when you want one.',
+    title: 'Private and expiring files',
+    text: 'A file can be public, private or behind a password, and Flare can delete it on a date you choose.',
     link: '/guide/sharing.html',
   },
 ]
@@ -60,12 +60,12 @@ const features = [
 const installs = [
   {
     title: 'Docker Compose',
-    text: 'For your own server, NAS or VPS.',
+    text: 'For your own server, NAS or VPS. PostgreSQL is included.',
     link: '/hosting/docker.html',
   },
   {
     title: 'Railway',
-    text: 'A managed host, deployed from a template.',
+    text: 'A paid host, if you don’t have a server.',
     link: '/hosting/railway.html',
   },
 ]
@@ -124,7 +124,7 @@ const installs = [
           />
           <span>
             <b>Ember for Android<DocIcon name="external" /></b>
-            <small>Shares from any app and syncs your screenshots.</small>
+            <small>Share files to it, or let it upload new screenshots.</small>
           </span>
         </a>
       </div>
@@ -155,7 +155,8 @@ const installs = [
         <div>
           <h2 id="product-install-title">Install</h2>
           <p>
-            Flare is free and open source, and runs anywhere Docker does.
+            Flare is free and open source, and runs in Docker on AMD64 and
+            ARM64.
             <a href="https://github.com/FlintSH/Flare"
               >Source on GitHub<DocIcon name="external"
             /></a>
