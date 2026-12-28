@@ -1,37 +1,26 @@
 import type { AuditQuery } from '@/lib/audit/query'
 import { AUDIT_OUTCOMES, type AuditOutcome } from '@/lib/audit/types'
 
-/**
- * The audit log's filters as the form holds them. Applied filters live in the
- * page's address under the same names, so a filtered log can be linked to.
- */
-export type Filters = {
-  q: string
-  category: string
-  action: string
-  outcome: string
-  /** `all`, a number of days back, or `custom` with `from` and `to`. */
-  range: string
-  /** Local date and time, as a `datetime-local` field holds it. */
-  from: string
-  to: string
-  actorId: string
-  targetId: string
-  requestId: string
-}
-
-export const emptyFilters: Filters = {
+export const emptyFilters = {
   q: '',
   category: '',
   action: '',
   outcome: '',
+  /** `all`, a number of days back, or `custom` with `from` and `to`. */
   range: 'all',
+  /** Local date and time, as a `datetime-local` field holds it. */
   from: '',
   to: '',
   actorId: '',
   targetId: '',
   requestId: '',
-}
+} satisfies Record<string, string>
+
+/**
+ * The audit log's filters as the form holds them. Applied filters live in the
+ * page's address under the same names, so a filtered log can be linked to.
+ */
+export type Filters = typeof emptyFilters
 
 export const AUDIT_PATH = '/dashboard/audit'
 
