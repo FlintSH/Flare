@@ -10,24 +10,14 @@ import { LinkFormatMenu, useLinkFormat } from '@/components/upload/link-format'
 
 import { viewImage } from '@/lib/client/file-sheet'
 import { fileKind } from '@/lib/files/file-kind'
-import { fileUrls, thumbnailLoader } from '@/lib/files/urls'
+import { thumbnailLoader } from '@/lib/files/urls'
 import { formatLink } from '@/lib/uploads/link-formats'
 
 import { CopyBar } from './copy-bar'
-import type { FileActions } from './file-sheet'
+import type { SheetFileProps } from './file-sheet'
 
 /** The file itself, as large as the sheet allows, or its icon. */
-export function SheetPreview({
-  file,
-  actions,
-  canBrowseArchive,
-  onBrowse,
-}: {
-  file: FileType
-  actions: FileActions
-  canBrowseArchive: boolean
-  onBrowse: () => void
-}) {
+export function SheetPreview({ file, actions }: SheetFileProps) {
   // A still picture is shown at the sheet's size, not downloaded whole for
   // each step; an animation or a drawing is shown as it is. The original
   // when the smaller copy can't be made.
@@ -36,7 +26,9 @@ export function SheetPreview({
   )
   const [sizedFailed, setSizedFailed] = useState<string | null>(null)
   const kind = fileKind(file)
-  const urls = fileUrls(file)
+  const { urls } = actions
+  const browse = actions.offered('browseArchive')
+  const ocr = actions.offered('ocr')
   return (
     <div className="max-h-[27dvh] min-h-24 shrink-0 overflow-auto border-y border-border/60 bg-muted/20 sm:max-h-[42dvh]">
       {kind.kind === 'archive' ||
@@ -47,8 +39,8 @@ export function SheetPreview({
             file={file}
             className="h-10 w-10 text-muted-foreground"
           />
-          {kind.kind === 'archive' && canBrowseArchive && (
-            <Button variant="outline" size="sm" onClick={onBrowse}>
+          {kind.kind === 'archive' && browse && (
+            <Button variant="outline" size="sm" onClick={browse.run}>
               Browse archive
             </Button>
           )}
@@ -88,31 +80,26 @@ export function SheetPreview({
               className="mx-auto max-h-[27dvh] w-auto max-w-full object-contain sm:max-h-[42dvh]"
             />
           </a>
-          {actions.offered('ocr') && (
+          {ocr && (
             // What you can do with the picture, on it.
             <Button
               variant="secondary"
               size="sm"
               className="absolute bottom-2 right-2 h-8 shadow-sm focus-visible:shadow-focus-gap"
-              disabled={actions.ocrBusy}
-              onClick={actions.offered('ocr')?.run}
+              disabled={ocr.disabled}
+              onClick={ocr.run}
             >
               <ScanText className="h-4 w-4" />
-              {actions.ocrBusy ? 'Extracting text…' : 'Extract text'}
+              {ocr.disabled ? 'Extracting text…' : 'Extract text'}
             </Button>
           )}
         </div>
       ) : (
         <FileViewer
-          file={{
-            id: file.id,
-            name: file.name,
-            urlPath: file.urlPath,
-            mimeType: file.mimeType,
-            visibility: file.visibility,
-            size: Math.round(file.size * 1024 * 1024),
-            ...kind,
-          }}
+          {...kind}
+          name={file.name}
+          bytes={Math.round(file.size * 1024 * 1024)}
+          urls={urls}
         />
       )}
     </div>

@@ -135,7 +135,6 @@ export function useFileActions(
     offered,
     permitted,
     menuLabel,
-    ocrBusy: ocr.loading,
     preloadDialogs,
     dialogs,
   }
