@@ -9,6 +9,7 @@ import {
   requestPathname,
 } from '@/lib/http/request'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
+import { URL_ID_LENGTH } from '@/lib/users/public-id-rules'
 
 import { escapeAttr } from './html/escape'
 
@@ -285,6 +286,16 @@ const FILE_ROUTES: RouteTable = {
     import('@/app/(raw)/[userUrlId]/[filename]/raw/route'),
 }
 
+/**
+ * Whether the segment after `/api/files/` can be a file ID. A file's content
+ * is at `/api/files/{URL ID}/{name}`, and its name can be that of a route
+ * here, such as `download`. File IDs are longer than URL IDs.
+ */
+function namesFileId(pathname: string): boolean {
+  const start = '/api/files/'.length
+  return pathname.indexOf('/', start) !== start + URL_ID_LENGTH
+}
+
 /** The parameter that holds the rest of the path under each `*`. */
 const CATCH_ALL_PARAMS: Record<string, string> = {
   '/.well-known/oauth-protected-resource/*': 'resource',
@@ -527,7 +538,13 @@ export function registerRoutes(app: Hono): void {
 
   const spaPageHandler = (c: Context) => handleSpaPage(c, loadSpaData)
 
-  for (const [path, load] of Object.entries(ROUTES)) mount(app, path, load)
+  for (const [path, load] of Object.entries(ROUTES))
+    mount(
+      app,
+      path,
+      load,
+      path.startsWith('/api/files/:id/') ? namesFileId : undefined
+    )
 
   // ── 1. Internal SPA bootstrap JSON endpoint ───────────────────────────────
   page(app, '/_flare/data', async (c) => {

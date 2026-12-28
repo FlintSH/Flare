@@ -2,8 +2,9 @@
 export type ByteRange = { start: number; end: number }
 
 // Spaces and tabs are allowed where Bun.serve allows them, so a range Flare
-// ignores is one Bun's own file serving ignores too.
-const SINGLE_RANGE = /^bytes[ \t]*=[ \t]*(\d*)[ \t]*-[ \t]*(\d*)$/i
+// ignores is one Bun's own file serving ignores too. The spaces after the first
+// number belong to it: two runs of them in a row take quadratic time to refuse.
+const SINGLE_RANGE = /^bytes[ \t]*=[ \t]*(?:(\d+)[ \t]*)?-[ \t]*(\d*)$/i
 
 /**
  * Interpret a `Range` header for a resource of `size` bytes (RFC 9110 §14).

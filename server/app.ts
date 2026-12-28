@@ -94,6 +94,10 @@ export function createApp(): Hono {
   // in place, compress eligible responses, and finalize HEAD responses.
   app.use('*', async (c, next) => {
     const rawRequest = c.req.raw
+    // Without a Host header that is a host, Bun hands on a URL nothing can
+    // read.
+    if (!URL.canParse(rawRequest.url))
+      return new Response(null, { status: 400 })
     const pathname = requestPathname(rawRequest)
 
     // Before anything else reads the path: `/dashboard/` and `/api/files//x`

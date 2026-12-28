@@ -201,7 +201,13 @@ export async function readJson(
   const { limit = JSON_BODY_LIMIT, signal } = schema
     ? options
     : ((schemaOrOptions as BodyOptions | undefined) ?? {})
-  if (browserWrites.has(request)) assertMediaType(request, 'application/json')
+  // A page of another site can post JSON as plain text without a CORS
+  // preflight, unless it sets an Authorization header.
+  if (
+    browserWrites.has(request) ||
+    (!isSameOriginRequest(request) && !request.headers.has('authorization'))
+  )
+    assertMediaType(request, 'application/json')
   const text = (await readBody(request, limit, { signal })).toString('utf8')
   let value: unknown
   try {

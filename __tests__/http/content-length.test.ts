@@ -814,6 +814,18 @@ describe.skipIf(!onBun)('pages and JSON on the wire', () => {
 // was answered asynchronously, and closed the connection; Bun 1.5.0 answers
 // each in order.
 describe.skipIf(!onBun)('pipelined requests', () => {
+  it('refuses a Host header that is not a host', async () => {
+    for (const host of ['a b', 'x@y', 'a?b', '[::1', 'a:99999', '']) {
+      const socket = connect(port, '127.0.0.1')
+      socket.write(
+        `GET /api/health HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`
+      )
+      const [answer] = await once(socket, 'data')
+      expect(String(answer), host).toMatch(/^HTTP\/1\.1 400 /)
+      socket.destroy()
+    }
+  })
+
   it('answers every request sent in one write, in order', async () => {
     mocks.file = fileRow('large.bin')
     const result = await pipelined([

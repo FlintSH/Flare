@@ -157,6 +157,24 @@ describe('addresses with a null byte', () => {
   })
 })
 
+describe('a Host header that is not a host', () => {
+  it('is refused, and fills no error log', async () => {
+    const logged = vi.spyOn(loggers.api, 'error')
+    // The addresses Bun gives such requests, which no constructor accepts.
+    for (const url of [
+      '/api/health',
+      '/owner/file.txt',
+      'http://a:99999/dashboard',
+      'http://[::1/api/files',
+    ]) {
+      const request = new Request('http://localhost/')
+      Object.defineProperty(request, 'url', { value: url })
+      expect((await app.fetch(request)).status, url).toBe(400)
+    }
+    expect(logged).not.toHaveBeenCalled()
+  })
+})
+
 describe('methods a route has no handler for', () => {
   it('answers OPTIONS with 204 and the methods the route has', async () => {
     for (const [path, allow] of [
@@ -238,6 +256,32 @@ describe('methods a route has no handler for', () => {
         'Content-Range'
       )
     }
+  })
+})
+
+describe("a file's content address", () => {
+  const routes = ['archive', 'download', 'expiry', 'name', 'ocr', 'thumbnail']
+
+  it('finds the file when its name is also a route under a file ID', async () => {
+    for (const name of routes) {
+      mocks.findFile.mockClear()
+      const response = await send(`/api/files/abc12/${name}`)
+      expect(response.status, name).toBe(404)
+      expect(JSON.stringify(mocks.findFile.mock.calls), name).toContain(
+        `/abc12/${name}`
+      )
+    }
+  })
+
+  it('leaves those routes to file IDs', async () => {
+    const id = 'cm0000000000000000000000a'
+    for (const name of routes) {
+      await send(`/api/files/${id}/${name}`)
+      expect(JSON.stringify(mocks.findFile.mock.calls), name).not.toContain(
+        `/${id}/${name}`
+      )
+    }
+    expect((await send(`/api/files/${id}/name`)).status).toBe(405)
   })
 })
 
