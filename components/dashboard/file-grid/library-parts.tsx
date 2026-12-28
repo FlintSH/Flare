@@ -52,6 +52,7 @@ import {
   folderDestination,
   uploadHref,
 } from '@/lib/library/contract'
+import { isNarrowed } from '@/lib/library/narrowing'
 import { allows } from '@/lib/permissions/actions'
 import type { PermissionSubject } from '@/lib/permissions/catalog'
 import Link from '@/lib/router/link'
@@ -335,65 +336,7 @@ export function LibraryError({ onRetry }: { onRetry: () => void }) {
   )
 }
 
-function onlyTag(filters: LibraryFilters) {
-  // In a folder, the tag may have files elsewhere, and that is a filter that
-  // found nothing here.
-  return (
-    !!filters.tag &&
-    !filters.folder &&
-    !filters.search &&
-    !filters.types.length &&
-    !filters.visibility.length &&
-    !filters.dateFrom &&
-    !filters.dateTo
-  )
-}
-
-function emptyTitle(
-  filters: LibraryFilters,
-  narrowed: boolean,
-  tagName: string,
-  emptyFilterTitle: string
-) {
-  if (onlyTag(filters))
-    return filters.tag === UNTAGGED
-      ? 'Every file has a tag'
-      : `No files tagged “${tagName}” yet`
-  if (narrowed) return emptyFilterTitle
-  if (filters.folder === UNFILED) return 'Every file is in a folder'
-  return filters.folder ? 'No files in this folder yet' : 'No files yet'
-}
-
-/**
- * A search or filter that found nothing says so, and offers the one way out:
- * no sentence between the two. A tag with no files yet says how it gets
- * some, to someone who can tag.
- */
-function emptyHint(filters: LibraryFilters, narrowed: boolean, user: User) {
-  if (onlyTag(filters)) {
-    // A file's tags are edited in its sheet (Tags), not from a menu. Tagging
-    // needs `tags.manage`, so whoever reads this has Manage tags.
-    return filters.tag !== UNTAGGED && allows(user, 'tagFiles')
-      ? 'Open a file and add this tag under Tags, select several files, or give it an automatic rule in Manage tags.'
-      : null
-  }
-  if (narrowed || filters.folder === UNFILED) return null
-  if (filters.folder) return emptyFolderHint(user)
-  return allows(user, 'uploadFiles')
-    ? 'Drop files anywhere on this page.'
-    : null
-}
-
-/** A library, folder or filter with no files, and the way out of it. */
-export function EmptyLibrary({
-  filters,
-  narrowed,
-  tags,
-  user,
-  empty,
-  onClear,
-  onAllFiles,
-}: {
+type EmptyLibraryProps = {
   filters: LibraryFilters
   /** A search or filter is on. */
   narrowed: boolean
@@ -403,23 +346,69 @@ export function EmptyLibrary({
   /** Takes out the search and the filters. */
   onClear: () => void
   onAllFiles: () => void
-}) {
-  const activeTagName =
-    filters.tag === UNTAGGED
-      ? 'Untagged'
-      : tags.find((tag) => tag.id === filters.tag)?.name || 'Selected tag'
-  const hint = emptyHint(filters, narrowed, user)
+}
+
+/**
+ * A search or filter that found nothing says so, and offers the one way out:
+ * no sentence between the two. A tag with no files yet says how it gets
+ * some, to someone who can tag.
+ */
+function emptyMessage({
+  filters,
+  narrowed,
+  tags,
+  user,
+  empty,
+}: EmptyLibraryProps) {
+  // In a folder, the tag may have files elsewhere. The special tag wording
+  // applies only when nothing else narrows the library.
+  if (
+    filters.tag &&
+    !filters.folder &&
+    !isNarrowed({ ...filters, tag: null })
+  ) {
+    if (filters.tag === UNTAGGED) return { title: 'Every file has a tag' }
+    const name =
+      tags.find((tag) => tag.id === filters.tag)?.name || 'Selected tag'
+    return {
+      title: `No files tagged “${name}” yet`,
+      // Tagging needs `tags.manage`, so whoever reads this has Manage tags.
+      hint: allows(user, 'tagFiles')
+        ? 'Open a file and add this tag under Tags, select several files, or give it an automatic rule in Manage tags.'
+        : null,
+    }
+  }
+  if (narrowed) return { title: empty.title }
+  if (filters.folder === UNFILED) return { title: 'Every file is in a folder' }
+  if (filters.folder)
+    return { title: 'No files in this folder yet', hint: emptyFolderHint(user) }
+  return {
+    title: 'No files yet',
+    hint: allows(user, 'uploadFiles')
+      ? 'Drop files anywhere on this page.'
+      : null,
+  }
+}
+
+/** A library, folder or filter with no files, and the way out of it. */
+export function EmptyLibrary(props: EmptyLibraryProps) {
+  const { filters, narrowed, user, empty, onClear, onAllFiles } = props
+  const { title, hint } = emptyMessage(props)
+  const Icon = narrowed ? SearchX : FolderOpen
+  const reset = narrowed || filters.folder === UNFILED
+  const canUpload =
+    !reset &&
+    allows(
+      user,
+      filters.folder ? ['uploadFiles', 'fileIntoFolder'] : 'uploadFiles'
+    )
   return (
     <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border border-dashed border-border/60 bg-panel p-6 text-center">
       <div className="mb-4 rounded-xl bg-primary/10 p-3 text-primary">
-        {narrowed ? (
-          <SearchX className="h-7 w-7" />
-        ) : (
-          <FolderOpen className="h-7 w-7" />
-        )}
+        <Icon className="h-7 w-7" />
       </div>
       <h2 className="max-w-full break-words text-balance text-xl font-semibold tracking-tight">
-        {emptyTitle(filters, narrowed, activeTagName, empty.title)}
+        {title}
       </h2>
       {hint && (
         <p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
@@ -427,59 +416,21 @@ export function EmptyLibrary({
         </p>
       )}
       <div aria-hidden="true" className="h-6" />
-      <EmptyLibraryAction
-        filters={filters}
-        narrowed={narrowed}
-        user={user}
-        clearLabel={empty.action}
-        onClear={onClear}
-        onAllFiles={onAllFiles}
-      />
+      {reset ? (
+        <Button variant="outline" onClick={narrowed ? onClear : onAllFiles}>
+          {narrowed ? empty.action : 'All files'}
+        </Button>
+      ) : (
+        canUpload && (
+          <Button asChild>
+            <Link href={uploadHref(filters.folder)}>
+              <Upload className="mr-2 h-4 w-4" />
+              {filters.folder ? 'Upload here' : 'Upload files'}
+            </Link>
+          </Button>
+        )
+      )}
     </div>
-  )
-}
-
-function EmptyLibraryAction({
-  filters,
-  narrowed,
-  user,
-  clearLabel,
-  onClear,
-  onAllFiles,
-}: {
-  filters: LibraryFilters
-  narrowed: boolean
-  user: User
-  clearLabel: string
-  onClear: () => void
-  onAllFiles: () => void
-}) {
-  if (narrowed)
-    return (
-      <Button variant="outline" onClick={onClear}>
-        {clearLabel}
-      </Button>
-    )
-  if (filters.folder === UNFILED)
-    return (
-      <Button variant="outline" onClick={onAllFiles}>
-        All files
-      </Button>
-    )
-  if (
-    !allows(
-      user,
-      filters.folder ? ['uploadFiles', 'fileIntoFolder'] : 'uploadFiles'
-    )
-  )
-    return null
-  return (
-    <Button asChild>
-      <Link href={uploadHref(filters.folder)}>
-        <Upload className="mr-2 h-4 w-4" />
-        {filters.folder ? 'Upload here' : 'Upload files'}
-      </Link>
-    </Button>
   )
 }
 
@@ -488,12 +439,8 @@ type Gallery = NonNullable<ReturnType<typeof useImageGallery>['gallery']>
 /** The full-screen viewer over the library's images. */
 export function LibraryLightbox({
   gallery,
-  onClose,
-  onMove,
-  navigationPending,
   navigationStale,
-  fallbackFocusRef,
-  canCopyLink,
+  ...viewer
 }: {
   gallery: Gallery
   onClose: () => void
@@ -519,22 +466,18 @@ export function LibraryLightbox({
         }
       })}
       index={gallery.index}
-      onMove={onMove}
-      onClose={onClose}
-      fallbackFocusRef={fallbackFocusRef}
+      {...viewer}
       hasPrevious={navigationStale || gallery.index > 0 || !gallery.atStart}
       hasNext={
         navigationStale ||
         gallery.index < gallery.files.length - 1 ||
         !gallery.atEnd
       }
-      navigationPending={navigationPending}
       positionLabel={
         gallery.pagination
           ? `${gallery.pagination.offset + gallery.index + 1} of ${gallery.pagination.total}`
           : gallery.files[gallery.index].name
       }
-      canCopyLink={canCopyLink}
       copyAs={{
         label: COPY_ITEMS[linkFormat],
         text: (link, image) =>
