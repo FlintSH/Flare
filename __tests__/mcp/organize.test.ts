@@ -407,8 +407,8 @@ describe('set_file_expiry', () => {
       organize
     )
     expect(mocks.cancel.mock.calls).toEqual([
-      ['owner', 'f1'],
-      ['owner', 'f2'],
+      ['owner', 'f1', { refuseExpiredPublic: true }],
+      ['owner', 'f2', { refuseExpiredPublic: true }],
     ])
     expect(mocks.schedule).not.toHaveBeenCalled()
     expect(structured).toEqual({
@@ -548,8 +548,8 @@ describe('set_file_expiry', () => {
       organize
     )
     expect(mocks.cancel.mock.calls).toEqual([
-      ['owner', 'f2'],
-      ['owner', 'f3'],
+      ['owner', 'f2', { refuseExpiredPublic: true }],
+      ['owner', 'f3', { refuseExpiredPublic: true }],
     ])
     expect(structured.results).toEqual([
       {

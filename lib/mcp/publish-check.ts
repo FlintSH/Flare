@@ -5,6 +5,7 @@ import type { SharedArchiveAccess } from '@/lib/archives/sharing'
 import { sharedSourceSelect } from '@/lib/archives/source'
 import { readConfig } from '@/lib/config'
 import { prisma } from '@/lib/database/prisma'
+import { resolveEmailConfig } from '@/lib/email/config'
 import { requiresEmailVerification } from '@/lib/email/policy'
 import { MCP_SCOPE, holdsAdminScope } from '@/lib/integrations/bearer-routes'
 import { tokenUsable } from '@/lib/integrations/tokens'
@@ -59,34 +60,9 @@ export async function credentialHolds(
     return false
   const savedEmail = config.settings.email
   if (savedEmail && tx.user) {
-    const envEnabled = process.env.FLARE_EMAIL_ENABLED
-    const envMode = process.env.FLARE_EMAIL_VERIFICATION_MODE
-    const envTrustOidc = process.env.FLARE_EMAIL_VERIFICATION_TRUST_OIDC
-    const effectiveEmail =
-      envEnabled !== undefined ||
-      envMode !== undefined ||
-      envTrustOidc !== undefined
-        ? {
-            ...savedEmail,
-            enabled:
-              envEnabled !== undefined
-                ? envEnabled === 'true'
-                : savedEmail.enabled,
-            verification: {
-              ...savedEmail.verification,
-              mode:
-                envMode === 'off' ||
-                envMode === 'new_users' ||
-                envMode === 'all_users'
-                  ? envMode
-                  : savedEmail.verification.mode,
-              trustOidc:
-                envTrustOidc !== undefined
-                  ? envTrustOidc === 'true'
-                  : savedEmail.verification.trustOidc,
-            },
-          }
-        : savedEmail
+    const effectiveEmail = resolveEmailConfig(savedEmail, process.env, {
+      decryptPassword: false,
+    }).config
     if (
       effectiveEmail.enabled &&
       (effectiveEmail.verification?.mode === 'new_users' ||

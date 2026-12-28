@@ -199,11 +199,18 @@ export async function scheduleFileExpiration(
 /** Remove an owned file's pending expiry; false when none was pending. */
 export async function cancelFileExpiration(
   userId: string,
-  fileId: string
+  fileId: string,
+  settings?: { refuseExpiredPublic?: boolean }
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await lockUserRow(tx, userId)
     const file = await ownedFile(tx, userId, fileId)
+    if (
+      settings?.refuseExpiredPublic &&
+      file.visibility === 'PUBLIC' &&
+      expiryPassed(file.uploadOptions)
+    )
+      throw new HttpError(403, 'This file has already expired.')
     const count = await clearSchedules(tx, fileId)
     const options = jsonObject(file.uploadOptions)
     await tx.file.updateMany({

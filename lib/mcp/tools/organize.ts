@@ -366,7 +366,17 @@ const setFileExpiry = defineTool({
         async (file) => {
           if (file.visibility === 'PUBLIC' && expiryPassed(file.uploadOptions))
             throw new ToolError('This file has already expired.', 'denied')
-          return { cancelled: await cancelFileExpiration(user.id, file.id) }
+          try {
+            return {
+              cancelled: await cancelFileExpiration(user.id, file.id, {
+                refuseExpiredPublic: true,
+              }),
+            }
+          } catch (error) {
+            if (error instanceof HttpError && error.status === 403)
+              throw new ToolError(error.message, 'denied')
+            throw error
+          }
         },
         { visibility: true, uploadOptions: true }
       )
