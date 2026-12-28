@@ -20,7 +20,7 @@ export FLARE_TOKEN=flr_YOUR_TOKEN
 
 Now you can [upload a file](./files#upload-a-file). Without **Share files** in your role, uploads still go through, but they're all private and the response doesn't tell you.
 
-A token lasts 90 days unless you choose something else. After that, your script gets a `401` until you extend the token under **Connections**. You can also add scopes there.
+A token lasts 90 days unless you choose something else. After that, your script gets a `401` until you extend the token under **Connections**. You can also add scopes there. A token with an `admin:` scope can't be extended, and you can't add an `admin:` scope to an existing token. Create a new token in those cases.
 
 Never commit a token. If one gets out, delete it under **Connections** (a new password won't stop it). That doesn't undo what somebody did with it, so [check your files, short links and invites](../guide/agents#disconnect-an-agent) too.
 
