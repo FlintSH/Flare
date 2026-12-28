@@ -9,9 +9,9 @@ export const buttonVariants = cva(
         // they match disabled outline buttons in every palette instead of a
         // grey that follows the accent.
         default:
-          'border border-transparent bg-primary text-primary-foreground shadow hover:bg-primary/90 disabled:border-control disabled:bg-transparent disabled:shadow-none',
+          'border border-transparent bg-primary text-primary-foreground shadow hover:bg-primary/95 disabled:border-control disabled:bg-transparent disabled:shadow-none [&_kbd]:opacity-100',
         destructive:
-          'border border-transparent bg-destructive-fill text-destructive-foreground shadow-sm hover:brightness-110 disabled:border-control disabled:bg-transparent disabled:shadow-none',
+          'border border-transparent bg-destructive-fill text-destructive-foreground shadow-sm hover:brightness-95 disabled:border-control disabled:bg-transparent disabled:shadow-none dark:hover:brightness-[1.02]',
         // Outline buttons take the surface they sit on, so they don't read as
         // recessed slots on lifted dialogs.
         outline:

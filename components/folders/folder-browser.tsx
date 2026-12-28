@@ -1,4 +1,4 @@
-import { type RefObject, useId, useRef, useState } from 'react'
+import { type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import {
   ChevronDown,
@@ -171,6 +171,14 @@ export function FolderBrowser({
           createDisabled={createDisabled}
           onAction={open}
         />
+        {current && !loading && !error && (
+          <FolderTrail
+            trail={folderTrail(folders, current.id)}
+            currentId={current.id}
+            canUpload={allows(user, ['uploadFiles', 'fileIntoFolder'])}
+            onChange={onChange}
+          />
+        )}
       </div>
       <FolderStatus
         error={error}
@@ -180,14 +188,6 @@ export function FolderBrowser({
         onRetry={onRetry}
         onChange={onChange}
       >
-        {current && (
-          <FolderTrail
-            trail={folderTrail(folders, current.id)}
-            currentId={current.id}
-            canUpload={allows(user, ['uploadFiles', 'fileIntoFolder'])}
-            onChange={onChange}
-          />
-        )}
         {children.length > 0 && (
           <SubfolderGrid
             id={foldersId}
@@ -228,7 +228,7 @@ function FolderToolbar({
         <Button
           variant="ghost"
           size="sm"
-          className="gap-2"
+          className="max-sm:-ml-1 max-sm:gap-1 max-sm:px-1"
           onClick={(event) =>
             onAction({ kind: 'share', folder: current }, event.currentTarget)
           }
@@ -241,7 +241,10 @@ function FolderToolbar({
         <Button
           variant="outline"
           size="sm"
-          className="gap-2 px-2 sm:px-3"
+          className={cn(
+            'px-2 sm:px-3',
+            current && 'max-sm:gap-1 max-sm:px-1.5'
+          )}
           title="New folder"
           disabled={createDisabled}
           onClick={(event) =>
@@ -252,13 +255,14 @@ function FolderToolbar({
           }
         >
           <FolderPlus className="h-4 w-4" />
-          {/* Beside the library buttons a phone shows the icon alone; the
-              name is still what a screen reader says. */}
-          {compactCreate ? (
-            <span className="sr-only sm:not-sr-only">New folder</span>
-          ) : (
-            'New folder'
-          )}
+          <span
+            className={cn(
+              compactCreate && 'max-sm:sr-only',
+              current && 'max-[359px]:sr-only'
+            )}
+          >
+            New folder
+          </span>
         </Button>
       )}
       {current && (
@@ -349,7 +353,10 @@ function LibraryNav({
   return (
     <nav
       aria-label="File library"
-      className="flex min-w-0 flex-wrap items-center gap-1"
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-1 max-[359px]:gap-0.5 max-[359px]:[&>button]:px-1',
+        inFolder && 'max-sm:basis-full'
+      )}
     >
       <LibraryNavButton active={value === null} onClick={() => onChange(null)}>
         All files
@@ -552,19 +559,54 @@ function FolderTrail({
   canUpload: boolean
   onChange: (id: string | null) => void
 }) {
+  const path = useRef<HTMLOListElement>(null)
+  // Keep the current folder in view on entry and after a phone rotates.
+  // While navigating by keyboard, keep the focused ancestor in view instead.
+  useLayoutEffect(() => {
+    const list = path.current
+    if (!list) return
+    const align = () => {
+      // Fit whole levels across the available row, including their separators.
+      const levels = Math.max(4, Math.floor(list.clientWidth / 88))
+      list.style.setProperty('--level-width', `${100 / levels}%`)
+      const focused = list.querySelector('button:focus-visible')
+      if (focused)
+        focused.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      else list.scrollLeft = list.scrollWidth
+    }
+    align()
+    const observer = new ResizeObserver(align)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [currentId])
+
   return (
-    // One line at every width: long folder names truncate rather than
-    // wrap, so a separator never starts a line. The trail's text and
-    // the Upload here button's ink sit on the content edges.
-    <div className="mt-4 flex items-center justify-between gap-3">
-      <nav aria-label="Folder breadcrumbs" className="min-w-0 flex-1">
-        <ol className="-ml-1 flex min-w-0 items-center gap-1 text-sm text-muted-foreground">
+    // On a phone, Upload here joins the folder actions and the path gets
+    // the whole next line. Each separator keeps its own space beside a tap.
+    <div className="contents sm:mt-1 sm:flex sm:min-w-0 sm:basis-full sm:items-center sm:gap-3">
+      <nav
+        aria-label="Folder breadcrumbs"
+        className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full"
+      >
+        <ol
+          ref={path}
+          onFocus={(event) => {
+            // A partly visible ancestor may not scroll on Tab by itself.
+            if (event.target.matches(':focus-visible')) {
+              event.target.scrollIntoView({
+                block: 'nearest',
+                inline: 'nearest',
+              })
+            }
+          }}
+          className="-mx-1 flex items-center overflow-x-auto text-sm text-muted-foreground"
+        >
           <li className="shrink-0">
             <button
               data-flare-control
               type="button"
               onClick={() => onChange(null)}
-              className="rounded px-1 hover:text-foreground"
+              className="rounded px-1 hover:text-foreground focus-visible:-outline-offset-2"
             >
               Folders
             </button>
@@ -574,7 +616,7 @@ function FolderTrail({
             return (
               <li
                 key={folder.id}
-                className="flex min-w-0 shrink items-center gap-1"
+                className="flex min-w-[max(4.125rem,25%)] items-center gap-1 pl-1 sm:min-w-[var(--level-width,4.5rem)]"
               >
                 <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 <button
@@ -584,7 +626,7 @@ function FolderTrail({
                   aria-current={last ? 'page' : undefined}
                   title={folder.name}
                   className={cn(
-                    'max-w-56 truncate rounded px-1 hover:text-foreground',
+                    'max-w-56 truncate rounded px-1 hover:text-foreground focus-visible:-outline-offset-2',
                     last && 'font-medium text-foreground'
                   )}
                 >
@@ -599,7 +641,7 @@ function FolderTrail({
         <Button
           variant="ghost"
           size="sm"
-          className="-mr-3 shrink-0 gap-2"
+          className="-mr-3 shrink-0 max-sm:-mr-1 max-sm:gap-1 max-sm:px-1"
           asChild
         >
           <Link href={uploadHref(currentId)}>

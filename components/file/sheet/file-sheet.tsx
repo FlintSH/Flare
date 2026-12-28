@@ -29,6 +29,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { ToastSlot } from '@/components/ui/toaster'
 
 import { sheetNeighbor, sheetSeed } from '@/lib/client/file-sheet'
 import { isEditable } from '@/lib/client/paste-claim'
@@ -251,7 +252,7 @@ function FileSheetHeader({
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <>
-      <header className="flex items-start gap-3 px-5 pb-4 pt-5 pr-14">
+      <header className="flex items-start gap-3 px-5 pb-4 pt-5 pr-14 [@media(pointer:coarse)]:pr-16">
         <div className="min-w-0 flex-1">
           <SheetTitle
             className="line-clamp-2 break-words text-base font-semibold leading-snug [overflow-wrap:anywhere]"
@@ -481,6 +482,7 @@ function FileSheetBody({
         </dl>
       </div>
 
+      <ToastSlot />
       <SheetFooter file={file} actions={actions} />
 
       {actions.dialogs}

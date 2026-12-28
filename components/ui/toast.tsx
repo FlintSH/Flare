@@ -48,7 +48,11 @@ function Toast({
   VariantProps<typeof toastVariants>) {
   return (
     <ToastPrimitives.Root
-      className={cn(toastVariants({ variant }), 'relative', className)}
+      className={cn(
+        toastVariants({ variant }),
+        '[@media(pointer:coarse)]:pr-14',
+        className
+      )}
       {...props}
     />
   )
@@ -75,8 +79,9 @@ function ToastClose({
 }: React.ComponentProps<typeof ToastPrimitives.Close>) {
   return (
     <ToastPrimitives.Close
+      data-flare-control=""
       className={cn(
-        'absolute right-3 top-3.5 z-10 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'absolute right-3 top-3.5 z-10 inline-flex items-center justify-center rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(pointer:coarse)]:right-1 [@media(pointer:coarse)]:top-1',
         className
       )}
       aria-label="Dismiss notification"

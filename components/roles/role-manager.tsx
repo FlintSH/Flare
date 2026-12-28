@@ -515,6 +515,7 @@ function RoleSaveBar({
   return (
     <SaveBar
       sticky={dirty}
+      className="editor-save-bar"
       tone={!selected || dirty ? 'unsaved' : 'saved'}
       title={
         !selected

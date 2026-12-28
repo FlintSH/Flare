@@ -14,6 +14,7 @@ import {
 import { type Access, AccessSegments, Row } from '@/components/file/sheet/rows'
 import { SheetFrame } from '@/components/file/sheet/sheet-frame'
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { ToastSlot } from '@/components/ui/toaster'
 
 import {
   eachFile,
@@ -214,6 +215,7 @@ export function FilesSheet({
           </p>
         )}
       </div>
+      <ToastSlot />
     </SheetFrame>
   )
 }

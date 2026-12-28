@@ -66,6 +66,7 @@ import {
 } from '@/lib/library/narrowing'
 import { rememberServerTimeline } from '@/lib/library/timeline-memory'
 import { allows } from '@/lib/permissions/actions'
+import { cn } from '@/lib/utils'
 
 import { toastError } from '@/hooks/toast-error'
 import { SessionScoped, useAccountQuery } from '@/hooks/use-account-query'
@@ -377,7 +378,7 @@ function FileLibrary({
     <div className="space-y-6">
       <section
         aria-label="Find and filter files"
-        className={pagePanelClassName}
+        className={cn(pagePanelClassName, 'max-[375px]:px-2')}
       >
         <PageHeader
           className="mb-4 border-0 pb-0"

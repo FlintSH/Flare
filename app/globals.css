@@ -177,10 +177,11 @@ body {
       --destructive-text: oklch(
         from hsl(var(--destructive)) max(l, 0.72) min(c, 0.17) h
       );
-      /* Dark palettes keep a deep red for the fill (#7f1d1d by default),
-         which reads as disabled next to the readable red text: lift it to a
-         clear red that still carries light text. */
-      --destructive-fill: oklch(from hsl(var(--destructive)) max(l, 0.55) c h);
+      /* Keep 3:1 against the Jade and Tide dialog surfaces and 4.5:1 for
+         the light label. Increasing the fill further washes out the label. */
+      --destructive-fill: oklch(
+        from hsl(var(--destructive)) max(l, 0.5715) c h
+      );
     }
   }
 
@@ -401,6 +402,143 @@ body {
 }
 
 @layer components {
+  /* The dashboard has 2.5rem between the fixed header and the page.
+     Short confirmations fit there without covering navigation or actions. */
+  body:has(#main-content) [data-page-notifications] {
+    inset: 5rem max(0px, 50vw - 40rem) auto auto;
+    max-width: 26.25rem;
+    padding-block: 0.1875rem;
+  }
+
+  body:has(#main-content) [data-page-notifications] > [data-brief] {
+    padding-block: 0;
+    padding-right: 0.25rem;
+
+    > button {
+      position: static;
+      min-width: 2rem;
+      min-height: 2rem;
+    }
+  }
+
+  /* Image and video heights arrive with the media. Grow the preview down
+     from the toolbar so Download and Copy link stay under the pointer. */
+  [data-share-style]
+    main
+    > div:has(#flare-share-picture.object-contain, video) {
+    justify-content: flex-start;
+  }
+
+  /* Pin editor actions above a collapsed upload dock. */
+  .editor-save-bar.sticky {
+    bottom: calc(1rem + var(--upload-dock-offset, 0px));
+  }
+
+  /* With the full upload list open, leave the actions at the end of the
+     form on phones. Wider screens can keep them beside the dock. */
+  [data-upload-dock]:has([aria-expanded='true']) ~ main .editor-save-bar {
+    bottom: 1rem;
+
+    @media (width < 768px) {
+      position: static;
+    }
+  }
+
+  @media (min-width: 768px) {
+    /* Reserve the dock's 388px width and a gap, less any gutter outside
+       the 80rem dashboard. The footer also clears the minimized dock. */
+    [data-upload-dock]:has([aria-expanded='true']) ~ main .editor-save-bar,
+    [data-upload-dock]:has([aria-expanded]) ~ footer > div {
+      margin-inline-end: max(0px, 388px + 1rem - max(0px, 50vw - 40rem));
+      flex-wrap: wrap;
+    }
+
+    /* The compact footer fits in the space already reserved below the
+       last file or form action. It takes at least 7rem including padding. */
+    [data-upload-dock]:has([aria-expanded]) ~ footer {
+      margin-bottom: max(-7rem, 0px - var(--upload-dock-offset, 0px));
+      overflow-wrap: anywhere;
+    }
+  }
+
+  /* Let Tab scroll a control clear of the header and bottom actions.
+     Section anchors already have their own scroll margins. */
+  html:has(
+    #main-content :focus-visible,
+    [data-upload-dock] [aria-expanded='true']
+  ) {
+    scroll-padding-block: 5.75rem
+      calc(var(--editor-clearance, 0.5rem) + var(--upload-dock-offset, 0px));
+  }
+
+  /* The save bar stacks its actions on phones. An expanded dock already
+     reserves enough room for the bar beside it or at the end of the form. */
+  html:has(.editor-save-bar.sticky) {
+    --editor-clearance: 14rem;
+
+    @media (min-width: 640px) {
+      --editor-clearance: 7rem;
+    }
+  }
+
+  html:has([data-upload-dock] [aria-expanded='true']) {
+    --editor-clearance: 0.5rem;
+  }
+
+  /* Match the phone share page in a narrow studio preview. The download
+     row moves below the file so its name, size and expiry have room. */
+  [aria-label='Appearance preview'] {
+    container: appearance-preview / inline-size;
+  }
+
+  @container appearance-preview (max-width: 24rem) {
+    div:has(> span > .bg-primary) {
+      flex-wrap: wrap;
+    }
+
+    span:has(> .bg-primary) {
+      width: 100%;
+    }
+
+    span > .bg-primary {
+      flex: 1;
+      justify-content: center;
+    }
+  }
+
+  /* The copy button's negative margin would extend its target into the
+     filename link in the row above. Keep the compact list unchanged. */
+  [data-upload-page] ul.grid button.-my-1 {
+    margin-top: 0;
+  }
+
+  /* The Pause and Cancel targets extend past their icons on both sides. */
+  [data-upload-page] ul.grid .absolute:has(> button + button) {
+    column-gap: 1rem;
+  }
+
+  /* On small upload cards, put the controls in opposite corners and leave
+     space between the file extension and the progress badge. */
+  [data-upload-page] ul.grid > li {
+    container: upload-tile / inline-size;
+  }
+
+  @container upload-tile (max-width: 12.5rem) {
+    .absolute:has(> button + button) {
+      left: 0.5rem;
+      justify-content: space-between;
+    }
+
+    li > div:has(> div > svg + span) {
+      min-height: 7.5rem;
+    }
+
+    li > div > .flex:has(> svg + span) {
+      gap: 0.25rem;
+      padding-bottom: 1rem;
+    }
+  }
+
   /* Marks the transparent areas of an image. The dark theme uses mid-grey
      squares, so dark artwork such as a black logo stays visible on a dark
      page. Opaque images cover it completely. */
@@ -438,6 +576,30 @@ body {
 /* Coarse pointers get comfortable targets without changing desktop density.
    Restrict this to controls, not every button-shaped decorative element. */
 @media (pointer: coarse) {
+  [data-appearance-settings] summary {
+    line-height: 1.75rem;
+  }
+  [data-appearance-settings] input[type='range'] {
+    height: 2rem;
+  }
+  [data-appearance-settings] p > a {
+    display: inline-block;
+    line-height: 1.5rem;
+  }
+
+  /* Give saved paste links and uploaded filenames a full line to tap. */
+  [aria-labelledby='paste-heading']
+    a[target='_blank']:not([data-flare-control]),
+  [data-upload-page] :is(li, [role='listitem']) a[title] {
+    line-height: 1.5rem;
+  }
+
+  /* The dock has fixed-height rows. Use the space around the name. */
+  [data-upload-dock] li button[title]:not([data-flare-control]) {
+    margin-block: -0.25rem;
+    padding-block: 0.25rem;
+  }
+
   [data-flare-control] {
     min-height: 2.75rem;
   }

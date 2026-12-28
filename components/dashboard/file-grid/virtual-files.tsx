@@ -101,28 +101,46 @@ function useWindowScrollSync() {
   return { observeScroll, scrollTo, synchronizeScroll }
 }
 
-/** The grid's width, columns and page offset, as laid out. */
+type GridSize = { width: number; columns: number; rowHeight: number }
+type ContinuitySizes = GridSize & { rows: Map<number, number> }
+
+function sameGrid(a: GridSize, b: GridSize) {
+  return (
+    a.width === b.width &&
+    a.columns === b.columns &&
+    a.rowHeight === b.rowHeight
+  )
+}
+
+/** The grid's size and page offset, as laid out. */
 function useContentDimensions(container: RefObject<HTMLDivElement | null>) {
-  const [dimensions, setDimensions] = useState<Dimensions>({
+  const [dimensions, setDimensions] = useState({
     width: 0,
     columns: 1,
     top: 0,
+    rowHeight: 85,
   })
   useLayoutEffect(() => {
     const element = container.current
     if (!element) return
+    const wide = window.matchMedia('(min-width: 640px)')
     const measure = () => {
-      const width = element.getBoundingClientRect().width
+      const { width, top: viewportTop } = element.getBoundingClientRect()
+      const top = viewportTop + window.scrollY
       // Measure the content, not the viewport: sidebars and page gutters
       // change how much room the cards actually have.
       const columns = Math.max(2, Math.min(4, Math.floor((width + 16) / 256)))
-      const top = element.getBoundingClientRect().top + window.scrollY
+      // The 4:3 preview sits inside the card border. Below sm the size
+      // takes a second line in both FileCard and FileCardSkeleton. Round
+      // like the virtualizer so the footer stays put as rows mount.
+      const cardWidth = (width - (columns - 1) * 16) / columns
+      const details = wide.matches ? 71 : 85
+      const rowHeight = Math.round((cardWidth - 2) * 0.75 + details + 16)
+      const grid = { width, columns, rowHeight }
       setDimensions((old) =>
-        old.width === width &&
-        old.columns === columns &&
-        Math.abs(old.top - top) < 1
+        sameGrid(old, grid) && Math.abs(old.top - top) < 1
           ? old
-          : { width, columns, top }
+          : { ...grid, top }
       )
     }
     measure()
@@ -138,14 +156,6 @@ function useContentDimensions(container: RefObject<HTMLDivElement | null>) {
 
   return dimensions
 }
-
-type ContinuitySizes = {
-  width: number
-  columns: number
-  rows: Map<number, number>
-}
-
-type Dimensions = { width: number; columns: number; top: number }
 
 export function VirtualFiles({
   library,
@@ -173,7 +183,7 @@ export function VirtualFiles({
   const position = useRef(initialIndex)
   const initialized = useRef(false)
   const restoreIndex = useRef(initialIndex)
-  const previousSize = useRef({ width: 0, columns: 1 })
+  const previousSize = useRef<GridSize>(dimensions)
   const { observeScroll, scrollTo, synchronizeScroll } = useWindowScrollSync()
   const layout = useMemo(
     () =>
@@ -188,20 +198,12 @@ export function VirtualFiles({
     (index: number) => {
       const remembered = continuitySizes.current
       const knownSize =
-        remembered?.width === dimensions.width &&
-        remembered.columns === dimensions.columns
+        remembered && sameGrid(remembered, dimensions)
           ? remembered.rows.get(index + windowStart)
           : undefined
-      // A card has a 4:3 preview plus 69px for its details and borders,
-      // and each row adds 16px of spacing, so this matches the measured row.
       return (
         knownSize ??
-        (layout.row(index + windowStart).heading
-          ? 44
-          : ((dimensions.width - (dimensions.columns - 1) * 16) /
-              dimensions.columns) *
-              0.75 +
-            85)
+        (layout.row(index + windowStart).heading ? 44 : dimensions.rowHeight)
       )
     },
     [layout, dimensions, windowStart]
@@ -245,7 +247,13 @@ export function VirtualFiles({
     // getOffsetForIndex reads the measurement cache directly. Rebuild it after
     // resetting sizes, before a pending seek uses the new section's coordinates.
     virtualizer.getTotalSize()
-  }, [dimensions.width, dimensions.columns, windowStart, virtualizer])
+  }, [
+    dimensions.width,
+    dimensions.columns,
+    dimensions.rowHeight,
+    windowStart,
+    virtualizer,
+  ])
 
   useLayoutEffect(() => {
     if (Math.abs((virtualizer.scrollOffset ?? 0) - window.scrollY) > 1)
@@ -305,10 +313,7 @@ export function VirtualFiles({
         seek(layout.rowAt(Math.min(timeline.total - 1, restoreIndex.current)))
       else if (window.scrollY > dimensions.top)
         window.scrollTo({ top: 0, behavior: 'instant' })
-    } else if (
-      previousSize.current.columns !== dimensions.columns ||
-      previousSize.current.width !== dimensions.width
-    ) {
+    } else if (!sameGrid(previousSize.current, dimensions)) {
       previousSize.current = dimensions
       const target = layout.rowAt(
         Math.min(timeline.total - 1, position.current)
@@ -391,6 +396,7 @@ export function VirtualFiles({
       continuitySizes.current = {
         width: dimensions.width,
         columns: dimensions.columns,
+        rowHeight: dimensions.rowHeight,
         rows: new Map(rows.map((row) => [row.index + windowStart, row.size])),
       }
       pendingSeek.current = globalRow
@@ -409,6 +415,7 @@ export function VirtualFiles({
     rows,
     dimensions.width,
     dimensions.columns,
+    dimensions.rowHeight,
   ])
   const visibleKey = visibleRows
     .flatMap((row) => layout.row(row.index + windowStart).indices)

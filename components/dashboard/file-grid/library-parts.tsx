@@ -122,10 +122,11 @@ export function LibraryActions({
           {selecting ? 'Done' : 'Select'}
         </span>
       </Button>
+      {/* Reserve the width of Loading… so Select stays put during search. */}
       <span
         role="status"
         aria-live="polite"
-        className="text-xs tabular-nums text-muted-foreground"
+        className="min-w-14 text-center text-xs tabular-nums text-muted-foreground"
       >
         {loading
           ? 'Loading…'

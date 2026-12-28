@@ -90,7 +90,7 @@ export function FolderRow({
       <div className={cn(rowTextClassName, 'gap-1')}>
         <Link
           href={libraryHref({ folder: file.folderId ?? 'unfiled' })}
-          className="flex-1 truncate underline-offset-4 hover:underline"
+          className="flex-1 truncate underline-offset-4 hover:underline [@media(pointer:coarse)]:leading-[2.75rem]"
         >
           {folderValue(file.folderId, folders)}
         </Link>
@@ -179,7 +179,7 @@ export function TagsRow({
             <Link
               key={tag.id}
               href={libraryHref({ tag: tag.id })}
-              className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-0.5 text-xs hover:bg-muted"
+              className="rounded-md border border-border/60 bg-muted/70 px-1.5 py-0.5 text-xs [overflow-wrap:anywhere] hover:bg-muted [@media(pointer:coarse)]:py-1"
             >
               {tag.name}
             </Link>

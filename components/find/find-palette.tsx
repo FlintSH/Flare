@@ -207,8 +207,9 @@ export function FindPalette({
               Esc
             </kbd>
             <button
+              data-flare-control
               type="button"
-              className="text-sm text-muted-foreground sm:hidden"
+              className="-mr-1 px-1 text-sm text-muted-foreground sm:hidden"
               onClick={() => close()}
               onKeyDown={ownKeys}
             >

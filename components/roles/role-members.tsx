@@ -11,6 +11,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Skeleton } from '@/components/ui/skeleton'
 
 import { useSession } from '@/lib/auth/client'
 import { resolvePermissions } from '@/lib/permissions/catalog'
@@ -210,6 +211,38 @@ function SavedRoleMembers({
   )
 }
 
+const memberListClassName =
+  'mt-4 divide-y divide-border/60 rounded-xl border border-border/60'
+// Leave room to distinguish similar accounts before choosing Remove.
+const memberRowClassName =
+  'flex min-h-14 items-center gap-3 px-3 py-1.5 max-sm:px-2 max-[375px]:gap-1.5 [@media(pointer:coarse)]:min-h-[3.75rem]'
+const memberAvatarClassName = 'size-8 shrink-0 rounded-full max-[375px]:hidden'
+
+/** Match the known rows while loading so the permission search stays put. */
+function LoadingMembers({ count }: { count: number }) {
+  const message = 'Loading members…'
+  if (!count)
+    return (
+      <p role="status" className="mt-2 text-sm text-muted-foreground">
+        {message}
+      </p>
+    )
+  return (
+    <div role="status" className={memberListClassName}>
+      {Array.from({ length: count }, (_, index) => (
+        <div key={index} className={memberRowClassName}>
+          <Skeleton className={memberAvatarClassName} />
+          {index === 0 ? (
+            <span className="text-sm text-muted-foreground">{message}</span>
+          ) : (
+            <Skeleton className="h-4 w-28" />
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function MemberList({
   role,
   members,
@@ -232,7 +265,10 @@ function MemberList({
 }) {
   const { user: actor } = usePermissions()
   const people = members.data?.data ?? []
-  const pages = members.data?.pagination?.pageCount ?? 1
+  const pages =
+    members.data?.pagination?.pageCount ??
+    (members.isPending ? Math.ceil(role.memberCount / PAGE_SIZE) : 1)
+  const loading = members.isPending || members.isFetching
   // Removing the last person on the last page leaves one page fewer.
   const shownPage = Math.min(page, Math.max(pages, 1))
   return (
@@ -241,9 +277,12 @@ function MemberList({
         <p className="mt-2 text-sm text-muted-foreground">{refusal}</p>
       )}
       {members.isPending && (
-        <p role="status" className="mt-3 text-sm text-muted-foreground">
-          Loading members…
-        </p>
+        <LoadingMembers
+          count={Math.min(
+            PAGE_SIZE,
+            Math.max(0, role.memberCount - (page - 1) * PAGE_SIZE)
+          )}
+        />
       )}
       {members.isError && (
         <div
@@ -269,24 +308,27 @@ function MemberList({
       {people.length > 0 && (
         <ul
           aria-label={`People with the ${role.name} role`}
-          className="mt-4 divide-y divide-border/60 rounded-xl border border-border/60"
+          className={memberListClassName}
         >
           {people.map((person) => {
             const blocked = refusal ? null : personRefusal(person)
             return (
-              <li
-                key={person.id}
-                className="flex min-h-14 items-center gap-3 px-3 py-2"
-              >
-                <Avatar className="h-8 w-8 text-xs">
+              <li key={person.id} className={memberRowClassName}>
+                <Avatar className={`${memberAvatarClassName} text-xs`}>
                   <AvatarImage src={person.image || undefined} alt="" />
                   <AvatarFallback>{initials(person.name)}</AvatarFallback>
                 </Avatar>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold">
+                  <p
+                    className="truncate text-sm font-semibold"
+                    title={person.name ?? undefined}
+                  >
                     {person.name}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p
+                    className="truncate text-xs text-muted-foreground"
+                    title={blocked || person.email || undefined}
+                  >
                     {blocked || person.email}
                   </p>
                 </div>
@@ -297,7 +339,7 @@ function MemberList({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="shrink-0 text-muted-foreground"
+                    className="shrink-0 text-muted-foreground max-sm:px-1"
                     disabled={Boolean(pendingId)}
                     aria-label={`Remove ${person.name} from ${role.name}`}
                     onClick={() => onRemove(person)}
@@ -322,7 +364,7 @@ function MemberList({
             type="button"
             variant="outline"
             size="sm"
-            disabled={shownPage <= 1 || members.isFetching}
+            disabled={shownPage <= 1 || loading}
             onClick={() => onPage(shownPage - 1)}
           >
             Previous
@@ -334,7 +376,7 @@ function MemberList({
             type="button"
             variant="outline"
             size="sm"
-            disabled={shownPage >= pages || members.isFetching}
+            disabled={shownPage >= pages || loading}
             onClick={() => onPage(shownPage + 1)}
           >
             Next

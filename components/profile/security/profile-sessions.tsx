@@ -251,7 +251,9 @@ function SessionsCard({
               </dl>
               {session.userAgent && (
                 <details className="text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">Browser details</summary>
+                  <summary className="cursor-pointer [@media(pointer:coarse)]:leading-7">
+                    Browser details
+                  </summary>
                   <p className="mt-2 break-words">{session.userAgent}</p>
                 </details>
               )}

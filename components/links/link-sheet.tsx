@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SheetDescription, SheetTitle } from '@/components/ui/sheet'
+import { ToastSlot } from '@/components/ui/toaster'
 
 import { linkCarriesCredential } from '@/lib/client/give'
 import {
@@ -265,6 +266,7 @@ function LinkSheetBody({
         </dl>
       </div>
 
+      <ToastSlot />
       {/* Delete is the footer's one action; without it there's no footer. */}
       {canDelete && <DeleteFooter busy={busy} onDelete={() => void remove()} />}
     </>

@@ -100,6 +100,13 @@ import {
 type Can = (permission: Permission) => boolean
 type Role = NonNullable<ReturnType<typeof useRoles>['data']>['roles'][number]
 
+/** Give long addresses a natural break without changing the copied text. */
+function wrapEmail(email: string | null) {
+  return email
+    ?.split(/(?=@)/)
+    .flatMap((part, index) => (index ? [<wbr key={index} />, part] : [part]))
+}
+
 function UserTableHeader() {
   return (
     <TableHeader className="sr-only bg-muted/30 sm:not-sr-only sm:table-header-group">
@@ -231,7 +238,10 @@ export function UserList() {
           />
         </div>
         <Select value={role} onValueChange={setRole}>
-          <SelectTrigger aria-label="Filter users by role" className="w-40">
+          <SelectTrigger
+            aria-label="Filter users by role"
+            className="w-40 max-sm:min-w-0 max-sm:flex-1"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -260,6 +270,7 @@ export function UserList() {
           <Button
             variant="ghost"
             size="sm"
+            className="[@media(pointer:coarse)]:-my-1.5"
             onClick={() => {
               setSearch('')
               setRole('ALL')
@@ -307,8 +318,12 @@ export function UserList() {
         <DialogContent className={formDialogClassName}>
           <DialogHeader className="shrink-0">
             <DialogTitle>{editingUser ? 'Edit user' : 'New user'}</DialogTitle>
-            <DialogDescription className={editingUser ? undefined : 'sr-only'}>
-              {editingUser ? editingUser.email : 'Create a new user account.'}
+            <DialogDescription
+              className={editingUser ? '[overflow-wrap:anywhere]' : 'sr-only'}
+            >
+              {editingUser
+                ? wrapEmail(editingUser.email)
+                : 'Create a new user account.'}
             </DialogDescription>
           </DialogHeader>
           {/* Mounted with each opening, so it starts from the user chosen. */}
@@ -736,7 +751,7 @@ function UserForm({
   return (
     <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
       <div ref={scrollFadeRef} className={formDialogBodyClassName}>
-        <div className="grid gap-4">
+        <div className="grid grid-cols-1 gap-4">
           <div className="space-y-2">
             <Label htmlFor="name">Username</Label>
             <Input
@@ -766,7 +781,10 @@ function UserForm({
             value={formData.password}
             onChange={(password) => edit({ password })}
           />
-          <fieldset disabled={!can('users.roles')} className="space-y-2">
+          <fieldset
+            disabled={!can('users.roles')}
+            className="min-w-0 space-y-2"
+          >
             <legend className="text-sm font-medium">Roles</legend>
             <p className="text-xs text-muted-foreground">
               Everyone applies to all accounts. Other roles add permissions.
