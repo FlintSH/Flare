@@ -116,13 +116,18 @@ async function stageArchiveSource(
   }
 }
 
+async function ownedFile(actor: ArchiveActor, id: string) {
+  const [file] = await ownedFiles(actor, [id])
+  setAuditTarget({ type: 'file', id: file.id, name: file.name })
+  return file
+}
+
 async function inspect(
   actor: ArchiveActor,
   id: string,
   operation: ArchiveOperation
 ) {
-  const [file] = await ownedFiles(actor, [id])
-  setAuditTarget({ type: 'file', id: file.id, name: file.name })
+  const file = await ownedFile(actor, id)
   const { name } = archiveFormat(file)
   const source = await stageArchiveSource(
     file,
@@ -162,8 +167,7 @@ export async function listArchive(
   id: string,
   options: ListingOptions
 ) {
-  const [file] = await ownedFiles(actor, [id])
-  setAuditTarget({ type: 'file', id: file.id, name: file.name })
+  const file = await ownedFile(actor, id)
   return archiveListing(await archiveSourceRef(file), {
     ...options,
     requester: `user:${actor.user.id}`,
@@ -178,8 +182,7 @@ export async function readArchiveEntry(
   request: Request,
   inline: boolean
 ) {
-  const [file] = await ownedFiles(actor, [id])
-  setAuditTarget({ type: 'file', id: file.id, name: file.name })
+  const file = await ownedFile(actor, id)
   return archiveEntry(await archiveSourceRef(file), selector, {
     request,
     requester: `user:${actor.user.id}`,
@@ -373,6 +376,7 @@ async function archiveOptions(
     profileEffectiveRevision?: string
   }
 ) {
+  await validateOwnedFolderId(actor.user.id, input.folderId)
   const fixes = Boolean(
     actor.user.apiToken && tokenFixesUploads(actor.user.apiToken)
   )
@@ -441,44 +445,90 @@ async function sniffType(head: Buffer, name: string) {
     : 'application/octet-stream'
 }
 
-async function stageOutput(
-  actor: ArchiveActor,
-  storage: StorageProvider,
+type UploadOutput = (
   diskPath: string,
   name: string,
   expectedSize: number,
-  operation: ArchiveOperation,
-  written: string[],
-  options: ResolvedUploadOptions,
   mimeType?: string
-) {
-  operation.signal.throwIfAborted()
-  const destination = await prepareUploadDestination(actor.user, name, options)
-  const head = await readHead(diskPath)
-  const type = mimeType ?? (await sniffType(head, name))
-  written.push(destination.filePath)
-  const { size } = await storage.uploadStream(
-    createReadStream(diskPath, { signal: operation.signal }),
-    destination.filePath,
-    type,
-    operation.signal
-  )
-  if (size !== expectedSize)
-    throw new ArchiveError(
-      'The generated file size changed during upload.',
-      409
-    )
-  return prepareUpload({
-    user: actor.user,
-    storage,
-    ...destination,
-    mimeType: type,
-    size,
-    head,
+) => Promise<Prepared>
+
+async function publishArchive<Staged, Result>(
+  {
+    actor,
+    operation,
     options,
-    passwordHash: null,
-    signal: operation.signal,
-  })
+    sources,
+    permissions,
+  }: {
+    actor: ArchiveActor
+    operation: ArchiveOperation
+    options: ResolvedUploadOptions
+    sources: SourceFile[]
+    permissions: Permission[]
+  },
+  steps: {
+    stage: (upload: UploadOutput) => Promise<Staged>
+    commit: (tx: Prisma.TransactionClient, staged: Staged) => Promise<Result>
+  }
+): Promise<Result> {
+  const storage = await getStorageProvider()
+  const written: string[] = []
+  const upload: UploadOutput = async (
+    diskPath,
+    name,
+    expectedSize,
+    mimeType
+  ) => {
+    operation.signal.throwIfAborted()
+    const destination = await prepareUploadDestination(
+      actor.user,
+      name,
+      options
+    )
+    const head = await readHead(diskPath)
+    const type = mimeType ?? (await sniffType(head, name))
+    written.push(destination.filePath)
+    const { size } = await storage.uploadStream(
+      createReadStream(diskPath, { signal: operation.signal }),
+      destination.filePath,
+      type,
+      operation.signal
+    )
+    if (size !== expectedSize)
+      throw new ArchiveError(
+        'The generated file size changed during upload.',
+        409
+      )
+    return prepareUpload({
+      user: actor.user,
+      storage,
+      ...destination,
+      mimeType: type,
+      size,
+      head,
+      options,
+      passwordHash: null,
+      signal: operation.signal,
+    })
+  }
+  try {
+    const staged = await steps.stage(upload)
+    operation.signal.throwIfAborted()
+    const timeout = operation.transactionTimeout()
+    return await prisma.$transaction(
+      async (tx) => {
+        await lockPublication(tx, actor, sources, permissions, options)
+        operation.signal.throwIfAborted()
+        const result = await steps.commit(tx, staged)
+        operation.signal.throwIfAborted()
+        return result
+      },
+      { timeout, maxWait: Math.min(10_000, timeout) }
+    )
+  } catch (error) {
+    await cleanupWritten(actor, storage, written)
+    throw error
+  }
 }
 
 async function cleanupWritten(
@@ -539,98 +589,87 @@ export async function extractArchive(
   input: z.infer<typeof extractArchiveSchema>,
   operation: ArchiveOperation
 ) {
-  await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
   const parentId = options.folderId ?? null
   const { file: source, manifest } = await inspect(actor, id, operation)
   const directories = plannedDirectories(manifest)
+  const fileEntries = manifest.entries.filter((entry) => entry.type === 'file')
   await preflightCapacity(
     actor,
-    manifest.entries
-      .filter((entry) => entry.type === 'file')
-      .map((entry) => entry.size)
+    fileEntries.map((entry) => entry.size)
   )
-  const storage = await getStorageProvider()
-  const written: string[] = []
-  const prepared = new Map<string, Prepared>()
   try {
-    for (const entry of manifest.entries)
-      if (entry.type === 'file') {
-        if (!entry.diskPath)
-          throw new ArchiveError('Archive entry was not staged.', 500)
-        prepared.set(
-          entry.path,
-          await stageOutput(
-            actor,
-            storage,
-            entry.diskPath,
-            basename(entry.path),
-            entry.size,
-            operation,
-            written,
-            options
-          )
-        )
-      }
-    operation.signal.throwIfAborted()
-    const result = await prisma.$transaction(
-      async (tx) => {
-        await lockPublication(
-          tx,
-          actor,
-          [source],
-          actionPermissions('extractArchive'),
-          options
-        )
-        await validateOwnedFolderId(actor.user.id, parentId, tx)
-        const wrapper = await insertFolder(
-          tx,
-          actor.user.id,
-          { name: input.name, parentId },
-          { id: true }
-        )
-        const folderIds = new Map([['', wrapper.id]])
-        for (const [path, directory] of directories) {
-          operation.signal.throwIfAborted()
-          const folder = await insertFolder(
-            tx,
-            actor.user.id,
-            {
-              name: directory.name,
-              parentId: folderIds.get(directory.parentPath)!,
-            },
-            { id: true }
-          )
-          folderIds.set(path, folder.id)
-        }
-        const files = []
-        for (const [path, upload] of prepared) {
-          operation.signal.throwIfAborted()
-          const parentPath = path.split('/').slice(0, -1).join('/')
-          const file = await publishPreparedUpload({
-            ...upload,
-            options: {
-              ...upload.options,
-              folderId: folderIds.get(parentPath)!,
-            },
-            transaction: tx,
-          })
-          files.push(file)
-          await recordAudit({
-            action: 'archive.member.extract',
-            category: 'archives',
-            targetType: 'file',
-            targetId: file.id,
-            targetName: file.name,
-            details: { fileId: source.id, name: path, folderId: file.folderId },
-          })
-        }
-        operation.signal.throwIfAborted()
-        return { wrapper, files }
+    const result = await publishArchive(
+      {
+        actor,
+        operation,
+        options,
+        sources: [source],
+        permissions: actionPermissions('extractArchive'),
       },
       {
-        timeout: operation.transactionTimeout(),
-        maxWait: Math.min(10_000, operation.transactionTimeout()),
+        stage: async (upload) => {
+          const prepared = new Map<string, Prepared>()
+          for (const entry of fileEntries) {
+            if (!entry.diskPath)
+              throw new ArchiveError('Archive entry was not staged.', 500)
+            prepared.set(
+              entry.path,
+              await upload(entry.diskPath, basename(entry.path), entry.size)
+            )
+          }
+          return prepared
+        },
+        commit: async (tx, prepared) => {
+          await validateOwnedFolderId(actor.user.id, parentId, tx)
+          const wrapper = await insertFolder(
+            tx,
+            actor.user.id,
+            { name: input.name, parentId },
+            { id: true }
+          )
+          const folderIds = new Map([['', wrapper.id]])
+          for (const [path, directory] of directories) {
+            operation.signal.throwIfAborted()
+            const folder = await insertFolder(
+              tx,
+              actor.user.id,
+              {
+                name: directory.name,
+                parentId: folderIds.get(directory.parentPath)!,
+              },
+              { id: true }
+            )
+            folderIds.set(path, folder.id)
+          }
+          const files = []
+          for (const [path, upload] of prepared) {
+            operation.signal.throwIfAborted()
+            const parentPath = path.split('/').slice(0, -1).join('/')
+            const file = await publishPreparedUpload({
+              ...upload,
+              options: {
+                ...upload.options,
+                folderId: folderIds.get(parentPath)!,
+              },
+              transaction: tx,
+            })
+            files.push(file)
+            await recordAudit({
+              action: 'archive.member.extract',
+              category: 'archives',
+              targetType: 'file',
+              targetId: file.id,
+              targetName: file.name,
+              details: {
+                fileId: source.id,
+                name: path,
+                folderId: file.folderId,
+              },
+            })
+          }
+          return { wrapper, files }
+        },
       }
     )
     for (const file of result.files) enqueueUploadProcessing(file)
@@ -639,9 +678,6 @@ export async function extractArchive(
       fileCount: manifest.fileCount,
       totalBytes: manifest.totalBytes,
     }
-  } catch (error) {
-    await cleanupWritten(actor, storage, written)
-    throw error
   } finally {
     setAuditTarget({ type: 'file', id: source.id, name: source.name })
   }
@@ -679,7 +715,6 @@ export async function createAccountArchive(
   setAuditTarget({ type: 'file', name })
   if (input.folderId && !allows(actor.user, 'fileIntoFolder'))
     throw new ArchiveError('Your role cannot save archives into folders.', 403)
-  await validateOwnedFolderId(actor.user.id, input.folderId)
   const options = await archiveOptions(actor, input)
   const folderId = options.folderId ?? null
   // Sources are read only once the folder and profile are accepted, keeping
@@ -708,59 +743,41 @@ export async function createAccountArchive(
   await createArchive(outputPath, input.format, entries, operation.signal)
   const outputSize = (await stat(outputPath)).size
   await preflightCapacity(actor, [outputSize])
-  const storage = await getStorageProvider()
-  const written: string[] = []
-  try {
-    const prepared = await stageOutput(
+  const file = await publishArchive(
+    {
       actor,
-      storage,
-      outputPath,
-      name,
-      outputSize,
       operation,
-      written,
       options,
-      input.format === 'zip' ? 'application/zip' : 'application/gzip'
-    )
-    operation.signal.throwIfAborted()
-    const file = await prisma.$transaction(
-      async (tx) => {
-        await lockPublication(
-          tx,
-          actor,
-          sources,
-          actionPermissions(
-            folderId ? ['createArchive', 'fileIntoFolder'] : 'createArchive'
-          ),
-          options
-        )
-        operation.signal.throwIfAborted()
-        const result = await publishPreparedUpload({
+      sources,
+      permissions: actionPermissions(
+        folderId ? ['createArchive', 'fileIntoFolder'] : 'createArchive'
+      ),
+    },
+    {
+      stage: (upload) =>
+        upload(
+          outputPath,
+          name,
+          outputSize,
+          input.format === 'zip' ? 'application/zip' : 'application/gzip'
+        ),
+      commit: (tx, prepared) =>
+        publishPreparedUpload({
           ...prepared,
           options: { ...prepared.options, folderId },
           transaction: tx,
-        })
-        operation.signal.throwIfAborted()
-        return result
-      },
-      {
-        timeout: operation.transactionTimeout(),
-        maxWait: Math.min(10_000, operation.transactionTimeout()),
-      }
-    )
-    enqueueUploadProcessing(file)
-    setAuditTarget({ type: 'file', id: file.id, name: file.name })
-    return {
-      file: {
-        id: file.id,
-        name: file.name,
-        urlPath: file.urlPath,
-        folderId: file.folderId,
-      },
-      totalBytes: outputSize,
+        }),
     }
-  } catch (error) {
-    await cleanupWritten(actor, storage, written)
-    throw error
+  )
+  enqueueUploadProcessing(file)
+  setAuditTarget({ type: 'file', id: file.id, name: file.name })
+  return {
+    file: {
+      id: file.id,
+      name: file.name,
+      urlPath: file.urlPath,
+      folderId: file.folderId,
+    },
+    totalBytes: outputSize,
   }
 }

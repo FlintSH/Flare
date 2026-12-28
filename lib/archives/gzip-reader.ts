@@ -103,15 +103,6 @@ export class GzipSeekIndex {
   }
 }
 
-/** Decoded bytes discarded to read `[start, end)`. */
-export function gzipDiscard(
-  seek: GzipSeekIndex | null,
-  start: number,
-  end: number
-) {
-  return start - (seek?.resumeFor(start, end)?.output ?? 0)
-}
-
 function damagedStream() {
   return new ArchiveError(
     'The compressed data is damaged or incomplete, so Flare can’t read past this point.'
@@ -228,19 +219,19 @@ export async function openGzipRange(
 ): Promise<Readable> {
   if (end <= start) return Readable.from([], { objectMode: false })
   const point = seek?.resumeFor(start, end) ?? null
-  if (!point || point.member) {
-    // Node's gunzip continues across concatenated members in order.
-    return sliceStream(
-      await source.stream(point?.input ?? 0, source.size),
-      createGunzip(),
-      start - (point?.output ?? 0),
-      end - start
-    )
-  }
+  const raw = Boolean(point && !point.member)
   return sliceStream(
-    await source.stream(point.input, seek?.secondMember?.input ?? source.size),
-    createInflateRaw(point.window ? { dictionary: point.window } : undefined),
-    start - point.output,
+    await source.stream(
+      point?.input ?? 0,
+      raw ? (seek?.secondMember?.input ?? source.size) : source.size
+    ),
+    // Node's gunzip continues across concatenated members in order.
+    raw
+      ? createInflateRaw(
+          point?.window ? { dictionary: point.window } : undefined
+        )
+      : createGunzip(),
+    start - (point?.output ?? 0),
     end - start
   )
 }

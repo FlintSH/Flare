@@ -122,6 +122,19 @@ export interface ArchiveListingProgress {
   entriesFound: number
 }
 
+const ARCHIVE_MIME_FORMATS = new Map<string, ArchiveFormat>([
+  ['application/zip', 'zip'],
+  ['application/x-zip-compressed', 'zip'],
+  ['application/x-zip', 'zip'],
+  ['multipart/x-zip', 'zip'],
+  ['application/x-tar', 'tar'],
+  ['application/tar', 'tar'],
+  ['application/x-gtar', 'tar'],
+  ['application/gzip', 'gzip'],
+  ['application/x-gzip', 'gzip'],
+  ['application/x-gunzip', 'gzip'],
+])
+
 export function detectArchiveFormat(
   name: string,
   mimeType?: string
@@ -131,28 +144,7 @@ export function detectArchiveFormat(
   if (/\.zip$/.test(lower)) return 'zip'
   if (/\.tar$/.test(lower)) return 'tar'
   if (/\.gz$/.test(lower)) return 'gzip'
-  if (
-    [
-      'application/zip',
-      'application/x-zip-compressed',
-      'application/x-zip',
-      'multipart/x-zip',
-    ].includes(mimeType ?? '')
-  )
-    return 'zip'
-  if (
-    ['application/x-tar', 'application/tar', 'application/x-gtar'].includes(
-      mimeType ?? ''
-    )
-  )
-    return 'tar'
-  if (
-    ['application/gzip', 'application/x-gzip', 'application/x-gunzip'].includes(
-      mimeType ?? ''
-    )
-  )
-    return 'gzip'
-  return null
+  return (mimeType && ARCHIVE_MIME_FORMATS.get(mimeType)) || null
 }
 
 export function archiveBasename(name: string): string {

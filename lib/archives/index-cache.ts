@@ -45,10 +45,8 @@ const REMEMBERED_FAILURES = 1000
 
 class IndexJob {
   readonly controller = new AbortController()
-  readonly ref: ArchiveSourceRef
-  readonly requester: string
   index: ArchiveIndex | null = null
-  promise!: Promise<ArchiveIndex>
+  promise!: Promise<void>
   settled = false
   error: unknown = null
   lastSeen = Date.now()
@@ -56,69 +54,60 @@ class IndexJob {
   /** Abandoned or cleared: its failure says nothing about the archive. */
   dropped = false
 
-  constructor(ref: ArchiveSourceRef, requester: string) {
-    this.ref = ref
-    this.requester = requester
-  }
+  constructor(
+    readonly ref: ArchiveSourceRef,
+    readonly requester: string
+  ) {}
 }
 
-interface CacheState {
-  ready: Map<
-    string,
-    { index: ArchiveIndex; bytes: number; idle: NodeJS.Timeout }
-  >
-  bytes: number
-  jobs: Map<string, IndexJob>
-  running: number
-  queue: Array<{ start: () => void; signal: AbortSignal }>
-  failed: Map<string, { error: unknown; until: number }>
-}
+const ready = new Map<
+  string,
+  { index: ArchiveIndex; bytes: number; idle: NodeJS.Timeout }
+>()
+let readyBytes = 0
+const jobs = new Map<string, IndexJob>()
+let running = 0
+let queue: Array<() => void> = []
+const failed = new Map<string, { error: unknown; until: number }>()
 
-const state: CacheState = {
-  ready: new Map(),
-  bytes: 0,
-  jobs: new Map(),
-  running: 0,
-  queue: [],
-  failed: new Map(),
+function dropJob(job: IndexJob, message: string, status: number) {
+  job.dropped = true
+  if (jobs.get(job.ref.key) === job) jobs.delete(job.ref.key)
+  job.controller.abort(new ArchiveError(message, status))
 }
 
 export function clearArchiveIndexCache() {
-  const jobs = [...state.jobs.values()]
-  state.jobs.clear()
-  for (const job of jobs) {
-    job.dropped = true
-    job.controller.abort(new ArchiveError('Archive cache cleared.', 503))
-  }
-  for (const key of state.ready.keys()) forget(key)
-  state.failed.clear()
+  for (const job of [...jobs.values()])
+    dropJob(job, 'Archive cache cleared.', 503)
+  for (const key of ready.keys()) forget(key)
+  failed.clear()
 }
 
 function rememberFailure(key: string, error: unknown) {
   const now = Date.now()
-  for (const [oldKey, old] of state.failed) {
-    if (old.until > now && state.failed.size < REMEMBERED_FAILURES) break
-    state.failed.delete(oldKey)
+  for (const [oldKey, old] of failed) {
+    if (old.until > now && failed.size < REMEMBERED_FAILURES) break
+    failed.delete(oldKey)
   }
   // Re-inserting keeps the map ordered by expiry.
-  state.failed.delete(key)
-  state.failed.set(key, { error, until: now + ARCHIVE_INDEX_FAILURE_MS })
+  failed.delete(key)
+  failed.set(key, { error, until: now + ARCHIVE_INDEX_FAILURE_MS })
 }
 
 function recentFailure(key: string) {
-  const failed = state.failed.get(key)
-  if (!failed) return null
-  if (failed.until > Date.now()) return failed.error
-  state.failed.delete(key)
+  const entry = failed.get(key)
+  if (!entry) return null
+  if (entry.until > Date.now()) return entry.error
+  failed.delete(key)
   return null
 }
 
 function forget(key: string) {
-  const old = state.ready.get(key)
+  const old = ready.get(key)
   if (!old) return
   clearTimeout(old.idle)
-  state.ready.delete(key)
-  state.bytes -= old.bytes
+  ready.delete(key)
+  readyBytes -= old.bytes
 }
 
 function remember(key: string, index: ArchiveIndex) {
@@ -126,42 +115,39 @@ function remember(key: string, index: ArchiveIndex) {
   // Listings are bounded while they're built; never let one exceed the cache.
   if (bytes > ARCHIVE_INDEX_CACHE_BYTES) return
   forget(key)
-  for (const oldKey of state.ready.keys()) {
-    if (state.bytes + bytes <= ARCHIVE_INDEX_CACHE_BYTES) break
+  for (const oldKey of ready.keys()) {
+    if (readyBytes + bytes <= ARCHIVE_INDEX_CACHE_BYTES) break
     forget(oldKey)
   }
   const idle = setTimeout(forget, ARCHIVE_INDEX_IDLE_MS, key).unref()
-  state.ready.set(key, { index, bytes, idle })
-  state.bytes += bytes
+  ready.set(key, { index, bytes, idle })
+  readyBytes += bytes
 }
 
 async function acquireSlot(signal: AbortSignal) {
   signal.throwIfAborted()
-  if (state.running < ARCHIVE_INDEX_CONCURRENCY) {
-    state.running++
+  if (running < ARCHIVE_INDEX_CONCURRENCY) {
+    running++
     return
   }
   await new Promise<void>((resolve, reject) => {
-    const waiter = {
-      signal,
-      start: () => {
-        signal.removeEventListener('abort', cancel)
-        resolve()
-      },
+    const start = () => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
     }
     const cancel = () => {
-      state.queue = state.queue.filter((item) => item !== waiter)
+      queue = queue.filter((item) => item !== start)
       reject(signal.reason)
     }
     signal.addEventListener('abort', cancel, { once: true })
-    state.queue.push(waiter)
+    queue.push(start)
   })
 }
 
 function releaseSlot() {
-  const next = state.queue.shift()
-  if (next) next.start()
-  else state.running--
+  const next = queue.shift()
+  if (next) next()
+  else running--
 }
 
 export async function buildArchiveIndex(
@@ -206,11 +192,10 @@ export async function buildArchiveIndex(
     }
   )
   if (index.format === 'tar.gz') {
-    const input = new ChunkTarInput(decoded)
     try {
-      await scanTar(input, index, context)
+      await scanTar(new ChunkTarInput(decoded), index, context)
     } finally {
-      await input.close()
+      await decoded.return(undefined)
     }
     return
   }
@@ -238,49 +223,59 @@ export async function buildArchiveIndex(
   })
 }
 
-async function readArchive(job: IndexJob) {
+async function runJob(job: IndexJob, watchdog: NodeJS.Timeout) {
   const { signal } = job.controller
-  const source = await openByteSource(job.ref.storage, job.ref.path, {
-    signal,
-  })
+  let acquired = false
+  let deadline: NodeJS.Timeout | undefined
   try {
-    const index = new ArchiveIndex(job.ref.format, source.size)
-    job.index = index
-    await buildArchiveIndex(source, index, job.ref.name, signal)
-    signal.throwIfAborted()
-    index.complete = true
-    return index
-  } finally {
-    await source.close().catch(() => {})
-  }
-}
-
-async function runJob(job: IndexJob) {
-  const { signal } = job.controller
-  await acquireSlot(signal)
-  // Slow but progressing reads end at the listing budget with a partial
-  // listing; this deadline only stops a read that has stalled entirely.
-  const deadline = setTimeout(
-    () => job.controller.abort(storageStalled()),
-    ARCHIVE_BROWSE_LIMITS.scanMs + ARCHIVE_IDLE_MS
-  )
-  try {
+    await acquireSlot(signal)
+    acquired = true
+    // Slow but progressing reads end at the listing budget with a partial
+    // listing; this deadline only stops a read that has stalled entirely.
+    deadline = setTimeout(
+      () => job.controller.abort(storageStalled()),
+      ARCHIVE_BROWSE_LIMITS.scanMs + ARCHIVE_IDLE_MS
+    )
     // An aborted job gives up its slot even if a storage call ignores it.
-    return await Promise.race([readArchive(job), rejectOnAbort(signal)])
+    const index = await Promise.race([
+      (async () => {
+        const source = await openByteSource(job.ref.storage, job.ref.path, {
+          signal,
+        })
+        try {
+          const built = new ArchiveIndex(job.ref.format, source.size)
+          job.index = built
+          await buildArchiveIndex(source, built, job.ref.name, signal)
+          signal.throwIfAborted()
+          built.complete = true
+          return built
+        } finally {
+          await source.close().catch(() => {})
+        }
+      })(),
+      rejectOnAbort(signal),
+    ])
+    if (!job.dropped && !signal.aborted) remember(job.ref.key, index)
+  } catch (error) {
+    job.error = signal.aborted ? signal.reason : error
+    if (!job.dropped) rememberFailure(job.ref.key, job.error)
   } finally {
     clearTimeout(deadline)
-    releaseSlot()
+    if (acquired) releaseSlot()
+    job.settled = true
+    clearInterval(watchdog)
+    if (jobs.get(job.ref.key) === job) jobs.delete(job.ref.key)
   }
 }
 
 function startJob(ref: ArchiveSourceRef, requester: string) {
-  if (state.jobs.size >= ARCHIVE_INDEX_CONCURRENCY + QUEUED_INDEXES)
+  if (jobs.size >= ARCHIVE_INDEX_CONCURRENCY + QUEUED_INDEXES)
     throw new ArchiveError(
       'Flare is reading several archives right now. Try again shortly.',
       429
     )
   let started = 0
-  for (const other of state.jobs.values())
+  for (const other of jobs.values())
     if (other.requester === requester) started++
   if (started >= ARCHIVE_INDEX_JOBS_PER_REQUESTER)
     throw new ArchiveError(
@@ -288,39 +283,13 @@ function startJob(ref: ArchiveSourceRef, requester: string) {
       429
     )
   const job = new IndexJob(ref, requester)
-  state.jobs.set(ref.key, job)
+  jobs.set(ref.key, job)
   const watchdog = setInterval(() => {
-    if (!job.waiters && Date.now() - job.lastSeen > ABANDONED_MS) {
-      job.dropped = true
-      if (state.jobs.get(ref.key) === job) state.jobs.delete(ref.key)
-      job.controller.abort(
-        new ArchiveError('Nobody is waiting for this archive anymore.', 408)
-      )
-    }
+    if (!job.waiters && Date.now() - job.lastSeen > ABANDONED_MS)
+      dropJob(job, 'Nobody is waiting for this archive anymore.', 408)
   }, 5_000)
   watchdog.unref?.()
-  job.promise = runJob(job)
-    .then(
-      (index) => {
-        if (!job.dropped && !job.controller.signal.aborted) {
-          remember(ref.key, index)
-        }
-        return index
-      },
-      (error) => {
-        job.error = job.controller.signal.aborted
-          ? job.controller.signal.reason
-          : error
-        if (!job.dropped) rememberFailure(ref.key, job.error)
-        throw job.error
-      }
-    )
-    .finally(() => {
-      job.settled = true
-      clearInterval(watchdog)
-      if (state.jobs.get(ref.key) === job) state.jobs.delete(ref.key)
-    })
-  job.promise.catch(() => {})
+  job.promise = runJob(job, watchdog)
   return job
 }
 
@@ -368,15 +337,15 @@ export async function getArchiveIndex(
     requester: string
   }
 ): Promise<ArchiveIndexView> {
-  const ready = state.ready.get(ref.key)
-  if (ready) {
+  const hit = ready.get(ref.key)
+  if (hit) {
     // Refresh recency; Map iteration order doubles as the LRU order.
-    state.ready.delete(ref.key)
-    state.ready.set(ref.key, ready)
-    ready.idle.refresh()
-    return { index: ready.index, complete: true, cached: true }
+    ready.delete(ref.key)
+    ready.set(ref.key, hit)
+    hit.idle.refresh()
+    return { index: hit.index, complete: true, cached: true }
   }
-  let job = state.jobs.get(ref.key)
+  let job = jobs.get(ref.key)
   if (!job) {
     const failure = recentFailure(ref.key)
     if (failure) throw failure
