@@ -19,7 +19,7 @@ const group = (text, entries) => ({
 export default defineConfig({
   title: 'Flare Docs',
   description:
-    'Your files. Your server. Your rules. Learn to share, customize, automate, and self-host Flare.',
+    'How to use, run and build on Flare, the file host you run yourself.',
   lang: 'en-US',
   base,
   appearance: 'dark',

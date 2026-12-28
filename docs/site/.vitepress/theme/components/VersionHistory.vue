@@ -13,8 +13,8 @@ const href = (path) => root.value + path
     <div v-if="!releases.length" class="version-notice">
       <strong>Development preview</strong>
       <p>
-        This build describes the working source. The published website has the
-        dated release archive. Run
+        This build describes the code you have checked out. The published site
+        also has the older releases. Run
         <code>npm run build:releases --prefix docs/site</code> to preview that
         site locally.
       </p>
@@ -29,13 +29,12 @@ const href = (path) => root.value + path
       <section aria-labelledby="browse-releases">
         <h2 id="browse-releases">Browse releases</h2>
         <p>
-          Dates are when each stable release was published, in UTC. Choose a
-          version to read its documentation as it existed at that release. What
-          changed in Flare itself is in the
-          <a :href="href('changelog.html')" target="_self">changelog</a>. For
-          the source changes between two releases, use
+          Pick a release to read the handbook as it was then (dates are in UTC).
+          What changed in Flare is in the
+          <a :href="href('changelog.html')" target="_self">changelog</a>, and
+          GitHub can
           <a href="https://github.com/FlintSH/Flare/compare"
-            >GitHub's comparison</a
+            >compare the code of two releases</a
           >.
         </p>
         <ul class="release-list">

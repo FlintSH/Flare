@@ -5,43 +5,45 @@ description: Where Flare's MCP server differs from the specification, how files 
 
 # MCP server
 
-The MCP server's metadata, `tools/list` and error messages tell a client most of what it needs. If you use somebody else's client, follow [Connect an agent](../guide/agents) instead.
+If you aren't writing an MCP client yourself, follow [Connect an agent](../guide/agents) instead.
 
 ## Connect
 
-Use the address exactly [as Flare shows it](../guide/agents#connect-your-agent), such as `https://files.example.com/api/mcp`. Flare refuses a sign-in whose `resource` is another address, for example the internal name a gateway uses. A `404` usually means an administrator hasn't [switched the MCP server on](../guide/agents#switch-it-on-for-your-instance).
+The MCP server speaks Streamable HTTP, without sessions. Use the address exactly [as Flare shows it](../guide/agents#connect-your-agent), for example `https://files.example.com/api/mcp`. The sign-in fails if your client sends any other address as its `resource`, such as a gateway's internal name. If you get a `404`, the server is probably [still switched off](../guide/agents#switch-it-on-for-your-instance).
 
-The transport is Streamable HTTP without sessions. Your client signs in with OAuth or sends an [API token](../guide/agents#use-a-token) with **Agent access**. A token without it gets the same `401` as a wrong or expired one. The REST API refuses access tokens from a sign-in (`fla_...`) with `401`.
+Clients can sign in with OAuth or send an [API token](../guide/agents#use-a-token) that has **Agent access**. If the token doesn't have it, you'll see the same `401` as for a wrong or expired one. The access tokens you get from the sign-in (they start with `fla_`) only work on the MCP server.
+
+You can test your address and token without a client, with [the `curl` command further down](#files-in-and-out).
 
 ## Sign in
 
-Clients register themselves (RFC 7591). Flare doesn't support client ID metadata documents, which the MCP specification now prefers, or OpenID Connect discovery. If your client finds no way to sign in, a proxy may be [answering `/.well-known/` itself](../hosting/reverse-proxy#what-the-proxy-must-leave-alone).
+If your client can't find a way to sign in, [check whether a proxy answers `/.well-known/` itself](../hosting/reverse-proxy#what-the-proxy-must-leave-alone). If it isn't the proxy, your client may rely on client ID metadata documents (which the MCP specification now prefers) or OpenID Connect discovery. Flare has neither: clients register themselves (RFC 7591).
 
-Save the `client_id`, because [registrations are limited](#limits). Flare deletes it after 24 hours if nobody has signed in with it. Register again when you get `invalid_client`.
+There's [a limit on registrations](#limits) for each IP address, so save the `client_id` you get. If you run a hosted gateway, use it for all your users. Flare deletes it if nobody signs in within 24 hours, and then you have to register again.
 
-When Flare refuses a sign-in request, for example because it has deleted the `client_id`, the person sees why and your `redirect_uri` is never called. It isn't called when they take too long either. Stop waiting after 20 minutes, because they have 10 to log in and another 10 to decide.
+If the user isn't back at your `redirect_uri` after 20 minutes, you can stop waiting. They have 10 to log in and another 10 to decide. If Flare refuses the sign-in, for example because it has deleted the `client_id`, it only tells the user.
 
-The person can allow less than you asked for. What you got is in `scope` in the token response.
+After a refresh, the old refresh token works for another 60 seconds, in case the response got lost. Sending it later ends the whole connection, so let one worker refresh and pass the new tokens on to the others. Don't send `scope` when you refresh. It limits the new tokens for good, even if the user allows more later.
 
-Let only one worker refresh at a time. A used refresh token works again for 60 seconds, in case the answer got lost, but sending it later ends the whole connection. Leave `scope` out of a refresh. It limits the new tokens for good, even when the person allows more later.
+When a user signs in again, the old connection keeps working and counts towards the 50 an account can have. Revoke any of its tokens first. That ends the whole connection, including its file URLs.
 
-Revoking any token ends the whole connection, with all its tokens and file URLs. Do that before the person signs in again. Otherwise the old connection still works, and an account can't have more than 50.
+## When a call isn't allowed {#what-a-call-may-do}
 
-## What a call may do
-
-When the connection or the person's [role](../admin/roles) doesn't allow a call, Flare answers `200` with `isError: true` and a text that usually starts with `Not allowed`. It never sends the `403` with `insufficient_scope` that the specification asks for. Too many calls get a `200` with `isError` too, not a `429`.
-
-A tool that works on several files can fail for some of them without `isError`. Check `ok` for each file. `read_file` is the only tool without `structuredContent`. Its data is JSON in the first text block, and the file's contents come after it.
-
-Text from files comes between `<untrusted-data-...>` tags. Pass them on unchanged, because they make your model less likely to follow instructions that somebody hid in a file. They can't rule it out.
+If the connection or the user's [role](../admin/roles) doesn't allow a call, you still get a `200`, not the `403` with `insufficient_scope` from the specification. The result has `isError: true` and a text that usually starts with `Not allowed`.
 
 ## Tools
 
-`tools/list` returns the tools this connection may call, each with a schema for its arguments. If one is missing, the person usually didn't allow it when they [connected the agent](../guide/agents#what-to-allow), or their role doesn't. Get the list again when you connect and after a `Not allowed`, because Flare never announces a change.
+`tools/list` only has the tools that the user [allowed](../guide/agents#what-to-allow) and their role permits. Flare won't tell you when the list changes. Get it again when you connect and after a `Not allowed`.
+
+If a tool works on several files, `isError` isn't set when only some of them fail. Check `ok` for each file.
+
+The data is in `structuredContent`, except with `read_file`. There it's JSON in the first text block, followed by the contents of the file.
+
+Text from a file comes between `<untrusted-data-...>` tags. Pass it to your model with the tags unchanged. They help, but the model can still fall for instructions hidden in the file.
 
 ## Files in and out
 
-With the URLs from these tools, files don't have to go through your model.
+These tools give you a URL, so files don't have to go through your model:
 
 | Tool                                                                    | Request                                           | How long the URL works                    |
 | ----------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------- |
@@ -49,17 +51,15 @@ With the URLs from these tools, files don't have to go through your model.
 | `read_file` with `download_url: true`, for a file or an archive `entry` | `GET`                                             | 10 minutes, as often as you like          |
 | `export_account`                                                        | `GET`, which can't be resumed                     | 15 minutes to start, as often as you like |
 
-::: warning Whoever has the URL has the file
-These URLs work without a token or a password, and the one from `export_account` downloads every file in the account, private ones too. `read_file` returns one unasked when it can't show a file. Don't write these URLs to a log. If one gets out, delete the token or [disconnect the agent](../guide/agents#disconnect-an-agent), which ends its URLs at once.
+::: warning Anyone with the URL can get the file
+The URLs work without a token or a password, and the one from `export_account` downloads every file in the account, even private ones. Keep them out of your logs, and watch out for `read_file`: if it can't show a file, it returns a URL without being asked. If a URL gets out, [disconnect the agent or delete its token](../guide/agents#disconnect-an-agent).
 :::
 
-The file's settings are fixed when you create the upload URL. A token's own upload settings or its [profile](../api/#bind-uploads-to-a-profile) are the exception, because Flare reads them again at the upload.
+Set the file's name, visibility and other options when you create the upload URL. The upload can't change them.
 
-Send the whole file in one request, up to the `max_file_bytes` in the tool's answer. If a proxy allows less, [upload in parts](./files#upload-a-large-file-in-parts) over the REST API with an API token.
+The whole file goes into one request, up to the `max_file_bytes` in the tool's response. If a proxy allows less, [upload in parts](./files#upload-a-large-file-in-parts) over the REST API with an API token.
 
-Look for `"success":true` in the output of the returned `curl` command. It exits with 0 even when Flare refuses the file. A used URL answers `404` like an expired one. After a lost answer, check whether the file is there before you send it again.
-
-To test your address and token without a client, ask for an upload URL. The token needs **Agent access** and **Upload files**.
+You can also ask for an upload URL with `curl`. The token needs **Agent access** and **Upload files**.
 
 ```sh
 export FLARE_URL=https://files.example.com
@@ -72,9 +72,11 @@ curl -sS "$FLARE_URL/api/mcp" \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_upload_url","arguments":{"filename":"dashboard.png","visibility":"private"}}}'
 ```
 
-The answer is an event stream. The JSON on its `data:` line has the `upload_url` and a ready `curl` command.
+The response is an event stream, and the JSON on its `data:` line has the `upload_url` and a `curl` command. If you copy the command from there, take out the backslashes and put in the path to your file. It exits with 0 even if Flare refuses the file, so look for `"success":true` in its output.
 
-To download one of your files instead, private ones too, send these `params`. The token then needs **Read file contents**. `file` takes an ID, a share link or a path such as `/abc123/report.pdf`. The URL is `download_url` in the JSON of the answer's first text block.
+If you don't get a response to an upload, check whether the file is there before you try again. The URL answers `404` whether it's used or expired.
+
+To download one of your files, even a private one, send these `params` instead. `file` can be an ID, a share link or a path like `/abc123/report.pdf`. The token needs **Agent access** and **Read file contents**.
 
 ```json
 {
@@ -85,19 +87,19 @@ To download one of your files instead, private ones too, send these `params`. Th
 
 ## Limits
 
-| What                                   | Limit                                                                                  |
-| -------------------------------------- | -------------------------------------------------------------------------------------- |
-| Tool calls                             | 120 a minute for each token or connection                                              |
-| Uploads                                | 30 a minute for each token or connection, then `429` from an upload URL                |
-| Unexpired file URLs                    | 20 downloads, 20 uploads and 20 exports for each token or connection                   |
-| One request to `/api/mcp`              | 1 MiB                                                                                  |
-| `extract_archive` and `create_archive` | Up to 2 minutes without sending anything, which your timeout has to allow              |
-| Registrations                          | 10 an hour for each client address and redirect host, 100 for each address, then `429` |
-| New tokens                             | 30 pairs an hour for each connection, then `429`                                       |
-| Connection                             | Ends 90 days after its last refresh, or 30 days after sign-in with an `admin:*` scope  |
-
-A hosted gateway should register once and use that `client_id` for everybody, because all its users come from one address. After a `429` on a refresh, wait for `Retry-After` and send the same refresh token again.
+| What                                   | Limit                                                                                                    |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Tool calls                             | 120 a minute for each token or connection, then a `200` with `isError`                                   |
+| Uploads                                | 30 a minute for each token or connection, then `429` from an upload URL                                  |
+| Unexpired file URLs                    | 20 downloads, 20 exports and 20 unfinished uploads for each token or connection                          |
+| One request to `/api/mcp`              | 1 MiB                                                                                                    |
+| `extract_archive` and `create_archive` | Up to 2 minutes before you hear anything                                                                 |
+| Registrations                          | From one IP address: 10 an hour for the same redirect host, 100 an hour altogether, then `429`           |
+| New tokens                             | 30 pairs an hour for each connection, then `429`. Send the same refresh token again after `Retry-After`. |
+| Connection                             | Ends 90 days after its last refresh, or 30 days after sign-in with an `admin:*` scope                    |
 
 ## Browser clients
 
-A request with an `Origin` header gets a `403` unless that origin is Flare's own or listed in [`FLARE_CORS_ORIGINS`](../hosting/configuration#optional). A gateway has to leave out the browser's `Origin`. The sign-in endpoints a client calls answer every origin, which is why signing in can work from a web page and every call after it fails. File URLs send no CORS headers.
+If signing in works in your web page but every call after it fails, check [`FLARE_CORS_ORIGINS`](../hosting/configuration#optional). `/api/mcp` sends a `403` for any `Origin` header that isn't Flare's own or listed there. A gateway shouldn't pass on the browser's `Origin`.
+
+File URLs never send CORS headers, so your page can't read their responses even if its origin is listed.

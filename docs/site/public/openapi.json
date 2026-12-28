@@ -3,8 +3,8 @@
   "info": {
     "title": "Flare named-token API",
     "version": "1.0.0",
-    "summary": "Account-scoped file uploads, file metadata, short links, and outbound file-ready events.",
-    "description": "Replace the server URL with your own instance. Only the routes that accept a named token are listed here. Send the token as a bearer token. Each operation needs its scope (x-flare-scope) and the owner’s current role permission (x-flare-permissions), both checked on every request. Upload sizes are bytes; file sizes in lists are MiB. Some responses have no success or data wrapper.",
+    "summary": "Upload and list your own files, manage your short links, and get a webhook when a file is ready.",
+    "description": "Only the routes that accept a named API token are listed here. Send it as `Authorization: Bearer flr_…`.\n\nEvery operation names the scope your token needs and the permission its owner's role needs (they're also in `x-flare-scope` and `x-flare-permissions`). Flare checks both on every request.\n\nUpload sizes are in bytes, but file sizes in lists are in MiB. Some responses have no `success` or `data` wrapper.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/FlintSH/Flare/blob/main/LICENSE"
@@ -13,18 +13,18 @@
   "servers": [
     {
       "url": "https://files.example.com",
-      "description": "Replace with your Flare instance origin."
+      "description": "Replace this with the origin of your Flare instance."
     }
   ],
   "tags": [
     {
       "name": "Files",
-      "description": "Own-account uploads and metadata. Named tokens do not authorize private content downloads or file deletion."
+      "description": "Upload files and look up your own. You can't delete files or download private ones over this API."
     },
-    { "name": "Short links", "description": "Own-account short links." },
+    { "name": "Short links", "description": "Your own short links." },
     {
       "name": "Webhooks",
-      "description": "Outbound requests from Flare to a receiver you control."
+      "description": "Requests that Flare sends to your own server."
     }
   ],
   "security": [{ "BearerAuth": [] }],
@@ -34,7 +34,7 @@
         "operationId": "listFiles",
         "summary": "List and search your files",
         "tags": ["Files"],
-        "description": "Requires the files:read scope. Pagination is offset-based except for image-anchor requests. File sizes in this response are MiB, not bytes. Results include only this account and use Cache-Control: private, no-store. The token owner must currently have files.read; role revocation applies on the next request. The optional snapshot upload-time ceiling supports bounded timeline windows; it does not freeze deletions or edits.",
+        "description": "Returns one page of your files.\n\nScope `files:read`, permission `files.read`.\n\nPages are offset-based, except when you ask for the images next to a `galleryAnchor`.",
         "x-flare-scope": "files:read",
         "responses": {
           "200": {
@@ -80,7 +80,7 @@
             }
           },
           "400": {
-            "description": "Invalid page, limit, gallery pair, date, snapshot, visibility, or selected-ID filter.",
+            "description": "`page`, `limit`, a date, `snapshot`, `visibility`, `ids` or `galleryDirection` is invalid, or you sent only one of `galleryAnchor` and `galleryDirection`.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" }
@@ -90,7 +90,7 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PermissionMissing" },
           "404": {
-            "description": "The gallery anchor is missing, is not an image or falls outside the current account and filters.",
+            "description": "The `galleryAnchor` isn't one of your images, or it doesn't match the filters.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" }
@@ -106,14 +106,14 @@
             "name": "page",
             "in": "query",
             "required": false,
-            "description": "Positive page number.",
+            "description": "Page number.",
             "schema": { "type": "integer", "minimum": 1, "default": 1 }
           },
           {
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Positive integer. Values above 100 are capped at 100.",
+            "description": "Files per page. Anything above 100 counts as 100.",
             "schema": { "type": "integer", "minimum": 1, "default": 24 }
           },
           { "$ref": "#/components/parameters/FileSearch" },
@@ -128,21 +128,21 @@
             "name": "galleryAnchor",
             "in": "query",
             "required": false,
-            "description": "Image file ID in the current filter; requires galleryDirection. Returns adjacent images, excluding anchor.",
+            "description": "ID of an image that matches the filters. You get the images next to it, without the image itself. Needs `galleryDirection`.",
             "schema": { "type": "string" }
           },
           {
             "name": "galleryDirection",
             "in": "query",
             "required": false,
-            "description": "Requires galleryAnchor. Anchored responses include pagination.offset and only image files.",
+            "description": "`next` returns the images after the `galleryAnchor`, `previous` the ones before it.",
             "schema": { "type": "string", "enum": ["next", "previous"] }
           },
           {
             "name": "snapshot",
             "in": "query",
             "required": false,
-            "description": "Inclusive upload timestamp ceiling returned by GET /api/files/timeline. Reuse it unchanged across window reads; it is not a durable snapshot.",
+            "description": "Leaves out files uploaded after this time. Send the `snapshot` from `GET /api/files/timeline`, the same one for every date range. Later edits and deletions still change the results.",
             "schema": { "type": "string", "format": "date-time" }
           }
         ],
@@ -152,7 +152,7 @@
         "operationId": "uploadFile",
         "summary": "Upload one file",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Stream one multipart file. Select profile/folder in headers or query and naming in a profile or the account's default upload settings before sending bytes. All upload limits and quota apply; accounts with quotas.bypass or Administrator are exempt from the default quota but not file-size limits. No multipart idempotency key is implemented. After a 500 or a lost answer the file may be saved, even two minutes later, so wait and look for it with GET /api/files before sending it again. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage.",
+        "description": "Uploads one file as `multipart/form-data` and returns its links.\n\nScope `files:upload`, permission `files.upload`.\n\nChoose the profile and the folder with the `X-Upload-Profile` and `X-Upload-Folder` headers, or with `profileId` and `folderId` in the query. The form fields come too late for that.\n\nSending the request again saves a second copy. If you get no answer at all or any `5xx` except a `503` with `Retry-After`, the file may still be saved, even two minutes later. Wait, then look for it with `GET /api/files` before you try again.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -187,7 +187,7 @@
           "400": { "$ref": "#/components/responses/InvalidUploadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": {
-            "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed, or a profileId form field names another profile than the X-Upload-Profile header or profileId query chose.",
+            "description": "You get this when:\n\n- the owner's role lacks a permission the upload needs\n- the token has a profile or upload settings of its own, and the request sends a different setting, profile or folder, or any `expiresAt`\n- the `profileId` form field names another profile than the one the upload started with\n- the token expired, was deleted or got another profile before the file was saved\n\nEvery upload needs `files.upload`. A paste also needs `pastes.create`, tags need `tags.manage`, a folder you choose needs `folders.manage`, an expiration that deletes the file (`DELETE`) needs `files.delete`, and one that makes it private (`SET_PRIVATE`) needs `files.share`. That's also true for tags and expirations from saved settings.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -209,7 +209,7 @@
             "name": "X-Flare-Paste",
             "in": "header",
             "required": false,
-            "description": "Set to true to save the uploaded file as a paste. This also requires pastes.create on the token owner.",
+            "description": "Send `true` to save the file as a paste. That also needs the `pastes.create` permission.",
             "schema": { "type": "boolean", "default": false }
           }
         ],
@@ -229,9 +229,9 @@
     "/api/files/types": {
       "get": {
         "operationId": "listFileTypes",
-        "summary": "List MIME types present in your account",
+        "summary": "List your files' MIME types",
         "tags": ["Files"],
-        "description": "Requires the files:read scope. Sorted distinct stored MIME types, not an allowlist of permitted upload types. The token owner must currently have files.read; role revocation applies on the next request.",
+        "description": "Returns the MIME types your files have, sorted and without duplicates.\n\nScope `files:read`, permission `files.read`.",
         "x-flare-scope": "files:read",
         "responses": {
           "200": {
@@ -263,9 +263,9 @@
     "/api/files/chunks": {
       "post": {
         "operationId": "initializeChunkUpload",
-        "summary": "Initialize a chunk upload",
+        "summary": "Start a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Size is positive bytes. Snapshots upload options. Unknown JSON properties are rejected. Sessions depend on application temporary storage. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Records the actual storage target in server-side session metadata; clients cannot override that provenance.",
+        "description": "Starts an upload in parts and returns its `uploadId`. Send each part with `PUT /api/files/chunks/{uploadId}/part/{partNumber}` and finish with `POST /api/files/chunks/{uploadId}/complete`. On S3 you can also ask for a URL for each part (`GET` on the part's path) and send it straight to storage.\n\nScope `files:upload`, permission `files.upload`.\n\nFlare saves the upload options now, and later changes to your settings don't affect them. If the owner's role lacks a permission for the tags, the folder or the expiration, you only get the `403` when you complete the upload.\n\nIf the server loses its temporary files or switches to another storage, you have to start again.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -302,7 +302,7 @@
         ],
         "requestBody": {
           "required": true,
-          "description": "JSON request.",
+          "description": "The file's name, MIME type and size, plus any upload options.",
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/ChunkInitRequest" }
@@ -315,7 +315,7 @@
         "operationId": "getChunkPartUrlCompatibility",
         "summary": "Get a part upload URL (query form)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Not an upload-status or list-parts route. Refreshes activity. Both url and presignedUrl contain the same value. Local storage returns a local:// marker; use the authenticated PUT-part route. The token owner must currently have files.upload; role revocation applies on the next request. Once storage has joined the parts, returns 409. Retry completion with the original parts. Also returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Works like `GET /api/files/chunks/{uploadId}/part/{partNumber}`, but takes the `uploadId` and the part number from the query.\n\nScope `files:upload`, permission `files.upload`.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -341,7 +341,7 @@
             "name": "uploadId",
             "in": "query",
             "required": true,
-            "description": "Upload session ID.",
+            "description": "The `uploadId` from `POST /api/files/chunks`.",
             "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
           },
           {
@@ -358,7 +358,7 @@
         "operationId": "completeChunkUploadCompatibility",
         "summary": "Complete a chunk upload (wrapped response)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Same finalization as the dedicated completion route but requires uploadId in JSON and wraps output in data. Completion retries return the same file while the file and session exist. Deleting the published file closes the session and retries return 404. If storage cannot list unjoined parts, completion returns 500 and leaves them in place. Retry with the same parts after a temporary error. If storage has joined them already, Flare retries publication. A final refusal after the join closes the session, such as exceeding quota, a type that contradicts the file's first bytes, or a role that may not use the folder, tags or expiration. An expiration that passed before completion returns 400 and keeps the session. Complete again with a new one. Completing refreshes the inactivity timestamp. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Works like `POST /api/files/chunks/{uploadId}/complete`, but takes the `uploadId` from the JSON and returns the links in `data`. Look there for the options you can change and for what to do after an error.\n\nScope `files:upload`, permission `files.upload`.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -399,7 +399,7 @@
         },
         "requestBody": {
           "required": true,
-          "description": "JSON request.",
+          "description": "The `uploadId`, the parts you sent and any options you want to change.",
           "content": {
             "application/json": {
               "schema": {
@@ -426,7 +426,7 @@
         "operationId": "getChunkPartUrl",
         "summary": "Get a part upload URL",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. S3 URL expires after one hour. PUT bytes to it without the Flare bearer token and retain the ETag response header. Local storage returns a local:// marker; use PUT to this Flare route instead. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Once storage has joined the parts, returns 409. Retry completion with the original parts. Also returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Returns the URL you upload one part to.\n\nScope `files:upload`, permission `files.upload`.\n\nOn S3, `PUT` the bytes to that URL within an hour, without your Flare token, and save the `ETag` header of the response. On local storage you get a `local://` marker instead, and you `PUT` the part to this Flare route.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -449,9 +449,9 @@
       },
       "put": {
         "operationId": "uploadChunkPart",
-        "summary": "Upload raw part bytes through Flare",
+        "summary": "Upload a part through Flare",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Works with local and S3 storage. Streams up to 1 GiB per part on local storage or up to 64 MiB when proxying S3 parts through Flare (direct presigned S3 PUTs allow up to 1 GiB), and no more than declared total size. Parts for the same uploadId may upload concurrently. Sending a part number again replaces that part. Save lowercase data.etag as uppercase ETag in the completion body. Refreshes session activity. The token owner must currently have files.upload; role revocation applies on the next request. Once storage has joined the parts, returns 409. Retry completion with the original parts. Also returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Sends one part through Flare, to local storage or S3.\n\nScope `files:upload`, permission `files.upload`.\n\nA part can be up to 1 GiB on local storage and up to 64 MiB on S3 (1 GiB if you send it straight to S3 with a presigned URL). No part can be larger than the `size` you declared.\n\nYou can send several parts at the same time. If you send a part number again, the new part replaces the old one.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -479,7 +479,7 @@
               "schema": {
                 "type": "string",
                 "format": "binary",
-                "description": "Raw part bytes, not multipart form data."
+                "description": "The raw bytes of the part, not multipart form data."
               }
             }
           }
@@ -493,7 +493,7 @@
         "operationId": "completeChunkUpload",
         "summary": "Complete a chunk upload (unwrapped response)",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Returns upload links directly without a data/success wrapper. Unique parts are sorted by PartNumber. Actual size must equal declared size. If a listed part has not arrived or the listed parts add up to another size, returns 400 and keeps the session: send the missing parts and complete again. If storage cannot list unjoined parts, completion returns 500 and leaves them in place. Retry with the same parts after a temporary error. If storage has joined them already, Flare retries publication. A final refusal after the join closes the session, such as exceeding quota, a type that contradicts the file's first bytes, or a role that may not use the folder, tags or expiration. An expiration that passed before completion returns 400 and keeps the session. Complete again with a new one. Completing refreshes the inactivity timestamp. You can override permitted sharing options and clear the folder with folderId: null unless the token fixes upload settings. You cannot switch folders, profile or naming strategy. Repeated completion returns the existing file while metadata remains valid. Deleting the published file closes the session and retries return 404. Cancel an unfinished session with DELETE /api/files/chunks/{uploadId}. The token owner must currently have files.upload; role revocation applies on the next request. Without files.share, new uploads are private. Expiration requires files.delete for DELETE or files.share for SET_PRIVATE, including inherited defaults; missing action permission returns 403. Uploads applying tags/folders need tags.manage/folders.manage. Returns 409 if the actual storage target changed or upload metadata lacks provenance (including sessions started before the provenance upgrade). Initialize a new upload and resend its parts; do not reuse the old uploadId.",
+        "description": "Joins the parts, saves the file and returns its links.\n\nScope `files:upload`, permission `files.upload`.\n\nYou can change sharing options here, or take the file out of its folder with `folderId: null`, but you can't switch the folder, the profile or the naming any more. Options you leave out stay as they were when the upload started, and an `expiration` counts from then unless you send it again. A token with a profile or upload settings of its own can only set the password.\n\nIf completing fails:\n\n- After a `400` for a missing part, a wrong total size or an expiration that had already passed when you sent the request, the upload is still open. Send the missing parts or choose a new expiration, and complete it again.\n- After a `500`, Flare still has the parts, even if they're already joined. Wait a bit and send the same request again. On S3 it fails every time if any part but the last is under 5 MiB.\n- If Flare refuses the joined file, the upload is over. That happens, for example, when the file is over your quota, when its type contradicts its first bytes, when it expires while Flare is still saving it, or when the owner's role lacks a permission for the folder, the tags or the expiration.\n\nIf you aren't sure, check `GET /api/files/chunks/{uploadId}`. A `404` means the upload is over. Flare forgets finished uploads too, so look for the file with `GET /api/files` before you start again.\n\nCompleting a finished upload again returns the same file. Once the file is deleted or the upload has expired, you get `404`.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -526,7 +526,7 @@
         },
         "requestBody": {
           "required": true,
-          "description": "JSON request.",
+          "description": "The parts you sent, plus any options you want to change.",
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/ChunkCompleteRequest" }
@@ -540,9 +540,9 @@
       "parameters": [{ "$ref": "#/components/parameters/UploadId" }],
       "get": {
         "operationId": "getChunkUploadStatus",
-        "summary": "Inspect a resumable chunk upload",
+        "summary": "Check a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Returns session metadata, storage limits and uploaded parts. Flare checks for publication again after listing parts. A completed file takes precedence over an older listing. A joined upload awaiting publication still has completed=false. Retry completion with the original parts. Inspecting an unfinished session refreshes activity. A finished upload returns file links without extending the session.",
+        "description": "Returns the details of an upload and the parts that have arrived. Once the upload has finished, you get the file's links too.\n\nScope `files:upload`, permission `files.upload`.\n\nIf the parts are joined but the file isn't saved yet, `completed` is still `false`. Complete the upload again with the same parts then.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -557,7 +557,7 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/UploadSessionForbidden" },
           "404": {
-            "description": "Upload session missing, expired, aborted, owned by another account or closed after file deletion or refused publication.",
+            "description": "No upload with this ID in your account. It may have expired or been cancelled, Flare may have refused the file, or the file was deleted.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -565,7 +565,7 @@
             }
           },
           "409": {
-            "description": "Storage configuration changed during the upload or session metadata lacks provenance.",
+            "description": "Flare's storage was switched after the upload started, or the upload is from before Flare 3.0. If you had already completed it, look for the file with `GET /api/files`. Otherwise start a new one.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -581,7 +581,7 @@
         "operationId": "cancelChunkUpload",
         "summary": "Cancel a chunk upload",
         "tags": ["Files"],
-        "description": "Requires the files:upload scope. Ends an unfinished session immediately. If storage is unavailable, the hourly cleanup retries deleting the parts and any unpublished assembled file while the session metadata remains on disk. A published file stays in place and the request returns 409. Unfinished sessions expire after 24 hours of inactivity.",
+        "description": "Cancels an unfinished upload right away and deletes its parts. If storage can't be reached, Flare tries to delete them again later.\n\nScope `files:upload`, permission `files.upload`.",
         "x-flare-scope": "files:upload",
         "responses": {
           "200": {
@@ -609,7 +609,7 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/UploadSessionForbidden" },
           "404": {
-            "description": "Upload session missing, expired, owned by another account or closed after file deletion.",
+            "description": "No upload with this ID in your account. It may have expired or been cancelled, Flare may have refused the file, or the file was deleted.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -617,7 +617,7 @@
             }
           },
           "409": {
-            "description": "The upload already finished.",
+            "description": "The upload has already finished. Nothing was deleted.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/Error" }
@@ -635,14 +635,14 @@
         "operationId": "listShortLinks",
         "summary": "List your short links",
         "tags": ["Short links"],
-        "description": "Requires the urls:read scope. Newest first, without pagination. With id (up to 64 characters; an empty or longer one matches nothing), returns only that link when the token owner owns it, or an empty list. The token owner must currently have links.read; role revocation applies on the next request.",
+        "description": "Returns all your short links at once, newest first.\n\nScope `urls:read`, permission `links.read`.",
         "x-flare-scope": "urls:read",
         "parameters": [
           {
             "name": "id",
             "in": "query",
             "required": false,
-            "description": "One of your short links, by id.",
+            "description": "ID of one of your short links. You only get that link, or an empty list if it isn't yours.",
             "schema": { "type": "string", "maxLength": 64 }
           }
         ],
@@ -689,7 +689,7 @@
         "operationId": "createShortLink",
         "summary": "Create a short link",
         "tags": ["Short links"],
-        "description": "Requires the urls:write scope. Uses the chosen code, or generates a unique six-character code. Build the public link as instance origin + /u/ + shortCode. A code any link already uses, in any letter case, returns 409. No expiration or password parameter. Repeated creation can produce another link. Malformed JSON returns 400. The token owner must currently have links.create; role revocation applies on the next request.",
+        "description": "Creates a short link with the `code` you choose or with a random one.\n\nScope `urls:write`, permission `links.create`.\n\nWithout a `code`, sending the request again creates another link. Short links have no expiration and no password.",
         "x-flare-scope": "urls:write",
         "responses": {
           "200": {
@@ -729,7 +729,7 @@
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "403": { "$ref": "#/components/responses/PermissionMissing" },
           "409": {
-            "description": "The chosen code is already used by a link, in some letter case.",
+            "description": "A link already uses this code, maybe in another letter case.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" },
@@ -746,7 +746,7 @@
         },
         "requestBody": {
           "required": true,
-          "description": "JSON request.",
+          "description": "The destination and an optional `code`.",
           "content": {
             "application/json": {
               "schema": {
@@ -767,12 +767,12 @@
         "operationId": "updateShortLink",
         "summary": "Change where your short link leads",
         "tags": ["Short links"],
-        "description": "Requires urls:write. Use the link record ID, not its shortCode. Only the destination changes: the code, and so every copy already shared, stays, and the click count is kept. Any field other than url returns 400. The token owner must currently have both links.create and links.delete, because a new destination retires the old redirect; role revocation applies on the next request.",
+        "description": "Gives a short link a new destination. The code and the click count stay the same, and every copy you've shared leads to the new destination.\n\nScope `urls:write`, permissions `links.create` and `links.delete`.",
         "x-flare-scope": "urls:write",
         "parameters": [{ "$ref": "#/components/parameters/ShortLinkId" }],
         "requestBody": {
           "required": true,
-          "description": "JSON request.",
+          "description": "The new destination.",
           "content": {
             "application/json": {
               "schema": {
@@ -784,7 +784,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated link.",
+            "description": "The updated link.",
             "content": {
               "application/json": {
                 "schema": {
@@ -810,7 +810,7 @@
             }
           },
           "400": {
-            "description": "Invalid destination, a field other than url, or malformed JSON.",
+            "description": "Invalid destination, a field other than `url`, or malformed JSON.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" }
@@ -830,7 +830,7 @@
         "operationId": "deleteShortLink",
         "summary": "Delete your short link",
         "tags": ["Short links"],
-        "description": "Requires urls:write. Use the link record ID, not its shortCode. The token owner must currently have links.delete; role revocation applies on the next request.",
+        "description": "Deletes a short link.\n\nScope `urls:write`, permission `links.delete`.",
         "x-flare-scope": "urls:write",
         "parameters": [{ "$ref": "#/components/parameters/ShortLinkId" }],
         "responses": {
@@ -847,9 +847,9 @@
     "/api/files/timeline": {
       "get": {
         "operationId": "getFileTimeline",
-        "summary": "Count file timeline buckets across your account",
+        "summary": "Count your files by date",
         "tags": ["Files"],
-        "description": "Database-aggregated counts only; no file metadata. Uses the same account-scoped filters as GET /api/files. Returns a fresh upload-time snapshot ceiling and nonempty calendar buckets, ordered newest or oldest. A non-date sort returns one undated bucket when there are matches. Empty results have no buckets. Fetch each visible window through GET /api/files with the same filters, snapshot, and date range intersected with the bucket. page starts at 1 within that range. The snapshot does not freeze edits, deletions, or backdated inserts.",
+        "description": "Counts your files by month, week or year, without returning the files. Every period with files in it is a bucket, newest or oldest first.\n\nScope `files:read`, permission `files.read`.\n\nIt takes the same filters as `GET /api/files`. If you sort by anything but the date, you get one bucket without dates, or none if nothing matches.\n\nTo read a bucket's files, call `GET /api/files` with the same filters, the bucket's dates and the `snapshot` from this response. `page` starts at 1 in every bucket. If you filter by date yourself, only ask for the part of the bucket that's inside your range.\n\nThe `snapshot` is new in every response and leaves out files uploaded after it. Later edits, deletions and files added with an earlier date still change the results.",
         "x-flare-scope": "files:read",
         "x-flare-permissions": ["files.read"],
         "parameters": [
@@ -866,7 +866,7 @@
             "name": "groupBy",
             "in": "query",
             "required": false,
-            "description": "Weeks start Monday. For date sorts, none groups by month and keeps groupBy=none in the response. Other sorts return groupBy=none and one undated bucket if there are matches.",
+            "description": "Weeks start on Monday. With a date sort, `none` counts by month too, but the response still says `none`. With any other sort the response always says `none`.",
             "schema": {
               "type": "string",
               "enum": ["none", "month", "week", "year"],
@@ -877,7 +877,7 @@
             "name": "timezone",
             "in": "query",
             "required": false,
-            "description": "IANA time zone used for calendar boundaries, including daylight-saving transitions.",
+            "description": "The IANA time zone in which months, weeks and years start and end.",
             "schema": {
               "type": "string",
               "default": "UTC",
@@ -921,7 +921,7 @@
             }
           },
           "400": {
-            "description": "Invalid groupBy, timezone, date, visibility or selected-ID filter.",
+            "description": "`groupBy`, `timezone`, a date, `visibility` or `ids` is invalid.",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/ApiError" }
@@ -943,33 +943,33 @@
         "summary": "Receive a signed file.ready event",
         "tags": ["Webhooks"],
         "security": [],
-        "description": "Outbound request to your configured receiver, not an endpoint hosted by Flare. Validate HMAC-SHA256 over timestamp + dot + exact raw body using the full whsec_ secret. Deduplicate stable event IDs. Five total attempts; retry delays 1 minute, 5 minutes, 30 minutes, 2 hours. 2xx acknowledges; 408/429/5xx and connection failures retry. Other 3xx/4xx fail without retry. Queue capacity can skip events; file-access changes can cancel them. file.ready does not imply OCR completion.",
+        "description": "Flare sends this request to your server when a file has been uploaded. If it's an image, Flare may not have read its text yet.\n\nCheck the signature first. It's an HMAC-SHA256 over the timestamp, a dot and the exact raw body, made with the whole secret, `whsec_` included. The same event can arrive more than once, always with the same ID, and should only be handled once.\n\nIf you answer `408`, `429` or `5xx`, take longer than 10 seconds, send back more than 32 KiB or can't be reached, Flare makes up to five attempts, 1 minute, 5 minutes, 30 minutes and 2 hours apart.\n\nNew events are skipped while the webhook is paused or too many are waiting. A waiting one is cancelled if you pause the webhook, if its file is deleted or if the file's visibility or password protection changes.",
         "parameters": [
           {
             "name": "X-Flare-Event-Id",
             "in": "header",
             "required": true,
-            "description": "Stable event ID; must equal body.id.",
+            "description": "The event's ID. It has to match `id` in the body.",
             "schema": { "type": "string" }
           },
           {
             "name": "X-Flare-Timestamp",
             "in": "header",
             "required": true,
-            "description": "Unix seconds for this attempt. Reject stale/future requests outside your accepted clock window.",
+            "description": "When this attempt was sent, in Unix seconds. Refuse a request that's too old or too far in the future.",
             "schema": { "type": "string", "pattern": "^[0-9]+$" }
           },
           {
             "name": "X-Flare-Signature",
             "in": "header",
             "required": true,
-            "description": "v1= plus lowercase hex HMAC-SHA256. Compare in constant time against the original body bytes.",
+            "description": "`v1=` and the HMAC-SHA256 in lowercase hex. Compare it with your own in constant time.",
             "schema": { "type": "string", "pattern": "^v1=[0-9a-f]{64}$" }
           }
         ],
         "requestBody": {
           "required": true,
-          "description": "At most 64 KiB. Tests add test: true and use test: event IDs; they do not create a file.",
+          "description": "At most 64 KiB. A test event has `test: true` and an ID that starts with `test:`, and there's no file behind it.",
           "content": {
             "application/json": {
               "schema": { "$ref": "#/components/schemas/FileReadyEvent" }
@@ -977,14 +977,16 @@
           }
         },
         "responses": {
-          "408": { "description": "Timeout; retry eligible." },
-          "429": { "description": "Throttled; retry on Flare fixed schedule." },
-          "2XX": {
-            "description": "Event durably accepted (for example 204). Duplicate accepted events should also return 2xx."
+          "408": { "description": "Timeout. Flare tries again." },
+          "429": {
+            "description": "Too many requests. Flare tries again on its own schedule."
           },
-          "5XX": { "description": "Receiver failure; retry eligible." },
+          "2XX": {
+            "description": "Send any `2xx`, such as `204`, once the event is safely stored, and also for one you already have."
+          },
+          "5XX": { "description": "Your server failed. Flare tries again." },
           "default": {
-            "description": "Other 3xx/4xx permanently fail this automatic cycle. Redirects are not followed."
+            "description": "Any other `3xx` or `4xx`. Flare doesn't follow redirects and gives up on this delivery. You can retry it in **Profile → Integrations**."
           }
         }
       }
@@ -996,12 +998,12 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "flr_…",
-        "description": "Named API token from Profile → Integrations. Select files:read, files:upload, urls:read, urls:write as needed. Required scope is recorded in each operation description and x-flare-scope; HTTP bearer security arrays are empty because this is not OAuth. Missing scopes produce 401. Required owner permission is recorded in x-flare-permissions. Missing current role permission produces 403 after authentication succeeds. Administrator never expands token scopes."
+        "description": "Create a named API token in **Profile → Integrations** and choose the scopes you need from `files:read`, `files:upload`, `urls:read` and `urls:write`. An administrator's token needs them too.\n\nYou can also give the token a profile or upload settings of its own there. Everything it uploads then uses those, and the request can only add a password, or a folder if the settings don't name one."
       }
     },
     "responses": {
       "Unauthorized": {
-        "description": "Unauthorized: missing/invalid token, expired token, missing scope, or required email verification.",
+        "description": "The token is missing, invalid, expired or without the scope, or its owner still has to verify their email address.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },
@@ -1010,7 +1012,7 @@
         }
       },
       "PermissionMissing": {
-        "description": "Authenticated account lacks the required current role permission.",
+        "description": "The token is fine, but its owner's role lacks the permission.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },
@@ -1021,7 +1023,7 @@
         }
       },
       "OperationFailed": {
-        "description": "The operation could not be completed.",
+        "description": "Something failed on the server.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ApiError" }
@@ -1037,7 +1039,7 @@
         }
       },
       "UploadResourceNotFound": {
-        "description": "Owned resource or upload session not found. Deleting a published file closes its upload session.",
+        "description": "No such profile, folder or upload in your account. An upload is also gone once its finished file is deleted.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1045,7 +1047,7 @@
         }
       },
       "UploadTooLarge": {
-        "description": "File size, quota or part-size limit exceeded, or a JSON body over 1 MiB. Flare always sends error. A 413 without it comes from a proxy.",
+        "description": "The file is over the instance's size limit or your storage quota, the part is too large, or the JSON body is over 1 MiB. With `quotas.bypass` or Administrator there's no quota, only the size limit. A `413` without an `error` comes from a proxy, not from Flare.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1053,7 +1055,7 @@
         }
       },
       "UploadRateLimited": {
-        "description": "Upload-start rate limit: 30 requests per minute per client IP for unauthenticated floods, or the optional FLARE_UPLOAD_RATE_LIMIT per-account cap.",
+        "description": "Too many uploads were started in a minute. Flare allows 30 per IP address, but an upload no longer counts once its token is accepted. With a valid token you only get this if other requests from your address used up the 30, if you start more than 30 at the same moment, or if the server limits uploads per account (`FLARE_UPLOAD_RATE_LIMIT`).",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" },
@@ -1062,7 +1064,7 @@
         },
         "headers": {
           "Retry-After": {
-            "description": "Seconds to wait; currently 60.",
+            "description": "Seconds to wait, currently 60.",
             "schema": { "type": "string" },
             "example": "60"
           }
@@ -1077,14 +1079,14 @@
         },
         "headers": {
           "Retry-After": {
-            "description": "Seconds to wait; currently 5.",
+            "description": "Seconds to wait, currently 5.",
             "schema": { "type": "string" },
             "example": "5"
           }
         }
       },
       "UploadOperationFailed": {
-        "description": "The operation could not be completed.",
+        "description": "Flare or its storage failed. Before you send `POST /api/files` again, check that the file isn't there already. For a chunk upload you can send the same request again.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1092,7 +1094,7 @@
         }
       },
       "UploadForbidden": {
-        "description": "Required current role permission is missing. The token's upload settings (a bound profile or settings of its own) refuse a differing option, profile, folder, or expiresAt; or an ownership or final token validity check failed.",
+        "description": "You get this when:\n\n- the owner's role lacks a permission the upload needs\n- the token has a profile or upload settings of its own, and the request sends a different setting, profile or folder, or any `expiresAt`\n- the upload was started with another profile or other settings than the token has now\n- the request that completes the upload names another `profileId` than it started with\n- the token expired, was deleted or got another profile before the file was saved\n\nEvery upload needs `files.upload`. Tags also need `tags.manage`, a folder you choose needs `folders.manage`, an expiration that deletes the file (`DELETE`) needs `files.delete`, and one that makes it private (`SET_PRIVATE`) needs `files.share`. That's also true for tags and expirations from saved settings.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1100,7 +1102,7 @@
         }
       },
       "UploadConflict": {
-        "description": "Storage configuration changed, the parts have already been joined or the upload is complete.",
+        "description": "`error` says which of these it is:\n\n- The parts are already joined or the upload has finished. Complete it again with the same parts.\n- Flare's storage was switched after the upload started, or the upload is from before Flare 3.0. Start a new one.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1108,7 +1110,7 @@
         }
       },
       "UploadSessionForbidden": {
-        "description": "The current role lacks files.upload, or the session conflicts with the token’s bound profile or upload settings.",
+        "description": "The owner's role lacks `files.upload`, or the upload doesn't match the token's profile or upload settings.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/Error" }
@@ -1116,7 +1118,7 @@
         }
       },
       "ShortLinkForbidden": {
-        "description": "Missing role permissions return only error. A link owned by another account also returns success: false.",
+        "description": "The owner's role lacks a permission, or the link belongs to another account. In the second case the response also has `success: false`.",
         "content": {
           "application/json": {
             "schema": {
@@ -1132,7 +1134,7 @@
         }
       },
       "ShortLinkNotFound": {
-        "description": "Link does not exist.",
+        "description": "No link with this ID.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ApiError" },
@@ -1141,7 +1143,7 @@
         }
       },
       "ShortLinkBodyTooLarge": {
-        "description": "JSON request body exceeds 1 MiB.",
+        "description": "The JSON body is over 1 MiB.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ApiError" },
@@ -1153,7 +1155,7 @@
         }
       },
       "InternalServerError": {
-        "description": "Internal server error.",
+        "description": "Something failed on the server.",
         "content": {
           "application/json": {
             "schema": { "$ref": "#/components/schemas/ApiError" }
@@ -1166,7 +1168,7 @@
         "name": "ids",
         "in": "query",
         "required": false,
-        "description": "One comma-separated list of 1–100 distinct file IDs, each 1–128 characters without whitespace or ASCII control characters. Repeated ids parameters, duplicates, and empty members are invalid. Combined with ownership and every other filter; missing and unowned IDs are omitted. Normal sort and pagination still apply; use limit=100 to refresh a full selection.",
+        "description": "Only these files, as one comma-separated list. A second `ids` parameter gets `400`.\n\nIDs that don't exist or aren't yours are left out. The other filters, the sort order and the pages still apply, so you need `limit=100` to get a full list at once.",
         "style": "form",
         "explode": false,
         "schema": {
@@ -1187,14 +1189,14 @@
         "name": "search",
         "in": "query",
         "required": false,
-        "description": "Matches filenames and stored image text without regard to case. Percent signs, underscores and backslashes are literal. With visual search enabled, descriptive queries can also match up to 200 images and videos by what they show.",
+        "description": "Looks in file names and in the text Flare has read from images, in any letter case. With visual search on, a query that describes something can also find up to 200 images and videos by what they show.",
         "schema": { "type": "string" }
       },
       "FileSort": {
         "name": "sortBy",
         "in": "query",
         "required": false,
-        "description": "Sort order; unknown values fall back to newest.",
+        "description": "An unknown value counts as `newest`.",
         "schema": {
           "type": "string",
           "default": "newest",
@@ -1215,84 +1217,84 @@
         "name": "types",
         "in": "query",
         "required": false,
-        "description": "Comma-separated exact MIME types, for example image/png,image/jpeg.",
+        "description": "Exact MIME types, separated by commas, such as `image/png,image/jpeg`.",
         "schema": { "type": "string" }
       },
       "FileDateFrom": {
         "name": "dateFrom",
         "in": "query",
         "required": false,
-        "description": "Inclusive lower bound. A date alone starts at midnight UTC. Use an ISO 8601 timestamp with a timezone for an exact instant.",
+        "description": "Files uploaded at this time or later, as an ISO 8601 timestamp with a time zone. A date alone means midnight UTC.",
         "schema": { "type": "string" }
       },
       "FileDateTo": {
         "name": "dateTo",
         "in": "query",
         "required": false,
-        "description": "Inclusive upper bound. A date alone includes that day through 23:59:59.999 in the server’s timezone. An explicit timestamp with a timezone keeps its instant.",
+        "description": "Files uploaded at this time or earlier, as an ISO 8601 timestamp with a time zone. A date alone means the end of that day in the server's time zone.",
         "schema": { "type": "string" }
       },
       "FileVisibility": {
         "name": "visibility",
         "in": "query",
         "required": false,
-        "description": "Comma-separated public, private, hasPassword. A match for any value counts. Only hasPassword is case-sensitive.",
+        "description": "`public`, `private` and `hasPassword`, separated by commas. A file has to match one of them. Only `hasPassword` is case-sensitive.",
         "schema": { "type": "string" }
       },
       "FileFolder": {
         "name": "folder",
         "in": "query",
         "required": false,
-        "description": "Owned folder ID or unfiled. Matches direct members only. A reference to another account’s folder counts as unfiled and the file returns a null folderId.",
+        "description": "ID of one of your folders, or `unfiled`. Files in its subfolders aren't included.",
         "schema": { "type": "string" }
       },
       "FileTag": {
         "name": "tag",
         "in": "query",
         "required": false,
-        "description": "Owned tag ID or untagged. Only active tags owned by your account count and appear in the results.",
+        "description": "ID of one of your tags, or `untagged`.",
         "schema": { "type": "string" }
       },
       "UploadProfileHeader": {
         "name": "X-Upload-Profile",
         "in": "header",
         "required": false,
-        "description": "Owned profile ID; none bypasses default. Must agree with query/body selection.",
+        "description": "ID of one of your upload profiles, or `none` to skip the account's default. If the query or the body names a profile too, they have to match.",
         "schema": { "type": "string", "maxLength": 100 }
       },
       "UploadFolderHeader": {
         "name": "X-Upload-Folder",
         "in": "header",
         "required": false,
-        "description": "Owned folder ID or none for no folder. Must agree with any folderId query. A token with a fixed folder refuses a different choice, including none.",
+        "description": "ID of one of your folders, or `none` for no folder. If you leave it out, the file goes into the folder saved on the token or else in the profile, unless that folder is gone or the owner's role lacks `folders.manage`. If you send `folderId` in the query or the JSON body too, they have to match. A token with a fixed folder refuses any other choice, even `none`.",
         "schema": { "type": "string", "maxLength": 128 }
       },
       "UploadProfileQuery": {
         "name": "profileId",
         "in": "query",
         "required": false,
-        "description": "Owned profile ID or none. Must agree with header.",
+        "description": "The same as `X-Upload-Profile`. If you send both, they have to match.",
         "schema": { "type": "string", "maxLength": 100 }
       },
       "UploadFolderQuery": {
         "name": "folderId",
         "in": "query",
         "required": false,
-        "description": "Owned folder ID or none for no folder. The same restrictions apply as for X-Upload-Folder. The two must agree.",
+        "description": "The same as `X-Upload-Folder`. If you send both, they have to match.",
         "schema": { "type": "string", "maxLength": 128 }
       },
       "UploadId": {
         "name": "uploadId",
         "in": "path",
         "required": true,
-        "description": "Upload session ID. Expires after 24 hours of inactivity.",
+        "description": "The `uploadId` from `POST /api/files/chunks`. The upload expires 24 hours after you last sent a part through Flare, asked for a part URL, checked the unfinished upload or tried to complete it.",
         "schema": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" }
       },
       "ShortLinkId": {
         "name": "id",
         "in": "path",
         "required": true,
-        "description": "Short-link record ID.",
+        "description": "The link's `id`, not its `shortCode`.",
         "schema": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" }
       }
     },
@@ -1301,7 +1303,7 @@
         "type": "object",
         "properties": { "error": { "type": "string" } },
         "required": ["error"],
-        "description": "Upload/authentication failures use this shape; no success property is required."
+        "description": "What you get when authentication or an upload fails. There may be no `success` field."
       },
       "ApiError": {
         "type": "object",
@@ -1316,13 +1318,13 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "The file ID other file routes use."
+            "description": "The file's ID."
           },
           "url": { "type": "string", "format": "uri" },
           "pageUrl": {
             "type": "string",
             "format": "uri",
-            "description": "The share page. Uses the vanity ID when the account has one."
+            "description": "The share page, with the account's vanity ID if it has one."
           },
           "rawUrl": {
             "type": "string",
@@ -1332,7 +1334,7 @@
           "downloadUrl": {
             "type": "string",
             "format": "uri",
-            "description": "The file to save. Redirects to a signed address on S3."
+            "description": "Downloads the file. On S3 it redirects to a signed address."
           },
           "copyText": { "type": "string", "format": "uri" },
           "name": { "type": "string" },
@@ -1350,7 +1352,7 @@
           "size",
           "type"
         ],
-        "description": "URLs follow sharing access rules; they are not private-file access grants. url and copyText alias pageUrl. name is the display name; type is the MIME type.",
+        "description": "The links only open for people who may see the file. `url` and `copyText` are the same as `pageUrl`.",
         "example": {
           "id": "cm_example",
           "url": "https://files.example.com/abc123/screenshot.png",
@@ -1366,54 +1368,54 @@
       "UploadVisibility": {
         "type": "string",
         "enum": ["PUBLIC", "PRIVATE"],
-        "description": "Public by default. A profile or token can select private, and the file is private whenever the owner lacks files.share. Named REST tokens cannot download private content."
+        "description": "If you leave it out, the token's or the profile's setting applies, or `PUBLIC` if neither has one. `PUBLIC` publishes the file even if its profile says private. Only a token with a profile or upload settings of its own refuses that, with `403`. If the owner lacks `files.share`, the file is always private."
       },
       "UploadExpiration": {
         "type": "string",
         "enum": ["DISABLED", "HOUR", "DAY", "WEEK", "MONTH"],
-        "description": "Relative expiration; omission inherits. DISABLED explicitly disables it. MONTH increments the UTC calendar month."
+        "description": "How long until the file expires. `DISABLED` means never, and `MONTH` adds a calendar month in UTC. If you leave it out, the token's, the profile's or the account's setting applies."
       },
       "UploadExpiryAction": {
         "type": "string",
         "enum": ["DELETE", "SET_PRIVATE"],
-        "description": "Action when expiration is processed. Inherits the profile/account default."
+        "description": "What happens when the file expires. If you leave it out, the token's, the profile's or the account's setting applies."
       },
       "UploadRandomizeFileUrls": {
         "type": "boolean",
-        "description": "Select before bytes are written. Supported in chunk initialization; multipart uploads use the selected profile/account setting."
+        "description": "Whether the file's URL gets a random name. You can only choose this when you start the upload."
       },
       "UploadShareStyle": {
         "type": "string",
         "enum": ["minimal", "framed", "delivery"],
-        "description": "The layout of the share page. Omission inherits the profile's, then the instance's default."
+        "description": "The layout of the share page. If you leave it out, the token's, the profile's or the instance's setting applies."
       },
       "UploadTagIds": {
         "type": "array",
         "items": { "type": "string", "minLength": 1, "maxLength": 100 },
         "maxItems": 20,
-        "description": "Owned tag IDs, applied instead of the profile's. An empty array applies none. Omission inherits selected profile tags."
+        "description": "IDs of your own tags, which replace the profile's. With an empty array the file gets none of them, and if you leave this out it gets the token's or the profile's tags."
       },
       "UploadProfileId": {
         "type": ["string", "null"],
         "minLength": 1,
         "maxLength": 100,
-        "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default)."
+        "description": "ID of one of your upload profiles, or `null` to skip the account's default. If the token has a profile or upload settings of its own, leave this out."
       },
       "UploadFolderId": {
         "type": ["string", "null"],
         "minLength": 1,
         "maxLength": 128,
-        "description": "Owned destination folder ID. Omit it to use the folder saved on the token, then the active profile. A saved folder that no longer exists or that the role cannot use is ignored. Use null to clear the folder where the token allows it. Completion can clear the folder but cannot switch to another one."
+        "description": "ID of one of your folders, or `null` for no folder. The same rules apply as for `X-Upload-Folder`. When you complete an upload, you can only send `null` or the folder it already goes to."
       },
       "UploadPassword": {
         "type": ["string", "null"],
         "maxLength": 72,
-        "description": "Use at least 8 UTF-16 code units and at most 72 UTF-8 bytes. Other non-empty values return 400. Empty or null clears password protection. Not a saved profile option."
+        "description": "At least 8 characters and at most 72 bytes in UTF-8. An empty string or `null` means no password. A profile can't save a password, so send it with every upload."
       },
       "UploadExpiresAt": {
         "type": ["string", "null"],
         "pattern": "^((\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\\d|3[01])|(0[469]|11)-(0[1-9]|[12]\\d|30)|(02)-(0[1-9]|1\\d|2[0-8])))T([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d(\\.\\d+)?)?(Z|[+-]([01]\\d|2[0-3]):?[0-5]\\d)$",
-        "description": "A future ISO 8601 timestamp with Z or an offset such as +02:00 or +0200. Seconds are optional. Overrides relative expiration. null disables expiration. A token with upload settings cannot submit this field."
+        "description": "When the file expires, as a future ISO 8601 timestamp with `Z` or an offset such as `+02:00`. It overrides `expiration`, and `null` means never. A token with a profile or upload settings of its own can't send it."
       },
       "MultipartUploadRequest": {
         "type": "object",
@@ -1424,37 +1426,37 @@
           "randomizeFileUrls": {
             "type": "string",
             "enum": ["true", "false"],
-            "description": "May only repeat the already selected naming option; set naming in the profile/account before upload."
+            "description": "Whether the file's URL gets a random name. This field only accepts the setting that already applies (any other gets `400`). Change it on the token, in the profile or in the account's default upload settings."
           },
           "shareStyle": { "$ref": "#/components/schemas/UploadShareStyle" },
           "tagIds": {
             "type": "string",
-            "description": "JSON-encoded array of at most 20 owned tag IDs, for example [\"TAG_ID\"]. They replace the profile's tags."
+            "description": "IDs of at most 20 of your tags, as a JSON array such as `[\"TAG_ID\"]`. They replace the profile's tags."
           },
           "profileId": {
             "type": "string",
-            "description": "Owned profile ID, or null to bypass the account default. A token bound to a profile cannot name another, and a token with upload settings of its own can name only the account's default profile (or none when there is no default). Multipart uses an empty string or the literal string null for null. Select with X-Upload-Profile or the profileId query before sending bytes."
+            "description": "Use the `X-Upload-Profile` header or `profileId` in the query instead. This field only accepts the profile the upload already uses. Any other gets `403`."
           },
           "folderId": {
             "type": "string",
-            "description": "Select the folder with X-Upload-Folder or the folderId query before sending bytes; this field may only repeat it, or ask for no folder. An empty string or the literal string null means no folder: the file is unfiled even where saved settings or X-Upload-Folder named one, unless the token has upload settings, which answers 403. A different folder answers 400. Omitted, the folder already selected applies: the request's, else the one saved in the token's upload settings, then in the profile in use; a saved folder that was deleted, or that the role cannot use without folders.manage, is ignored."
+            "description": "Use the `X-Upload-Folder` header or `folderId` in the query instead. This field only accepts the folder the upload already goes to (another one gets `400`), or an empty string or the text `null` to take the file out of it. A token with a profile or upload settings of its own refuses that with `403`."
           },
           "password": {
             "type": "string",
-            "description": "Use at least 8 UTF-16 code units and at most 72 UTF-8 bytes. Other non-empty values return 400. Empty or null clears password protection. Not a saved profile option. Multipart uses an empty string or the literal string null for null."
+            "description": "At least 8 characters and at most 72 bytes in UTF-8. An empty string or the text `null` means no password. A profile can't save a password, so send it with every upload."
           },
           "expiresAt": {
             "type": "string",
-            "description": "Future ISO 8601 timestamp with timezone; null disables expiration. Overrides relative expiration. Forbidden for a token with upload settings. Multipart uses an empty string or the literal string null for null."
+            "description": "When the file expires, as a future ISO 8601 timestamp with a time zone. It overrides `expiration`. An empty string or the text `null` means never. A token with a profile or upload settings of its own can't send it."
           },
           "file": {
             "type": "string",
             "format": "binary",
-            "description": "One file. Let the HTTP client create the multipart boundary. Use application/octet-stream if you do not know its type. A type that contradicts the file's first bytes returns 400."
+            "description": "One file. Let your HTTP client create the multipart boundary. If you don't know the file's type, send it as `application/octet-stream`. A type that contradicts the file's first bytes gets `400`."
           }
         },
         "required": ["file"],
-        "description": "One multipart file with optional string fields. Profile/folder/naming must be selected before streaming starts. Unknown fields are ignored."
+        "description": "Flare ignores fields it doesn't know."
       },
       "ChunkInitRequest": {
         "type": "object",
@@ -1475,25 +1477,25 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "description": "Flare keeps the final path component and strips control characters. An empty result, . or .. returns 400."
+            "description": "Flare only uses the last part of a path and removes control characters. If that leaves nothing, `.` or `..`, you get `400`."
           },
           "mimeType": {
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "description": "Use application/octet-stream if you do not know the type. A type that contradicts the file's first bytes returns 400 at completion and closes the session."
+            "description": "The file's MIME type, or `application/octet-stream` if you don't know it. If it contradicts the file's first bytes, you get `400` when you complete the upload, and the upload is over."
           },
           "size": {
             "type": "integer",
             "minimum": 1,
             "maximum": 10737418240000,
-            "description": "Total file size in bytes, verified after assembly. Instance, quota and storage provider limits may be lower."
+            "description": "Size of the whole file in bytes. The parts have to add up to exactly this."
           },
           "partSize": {
             "type": "integer",
             "minimum": 1,
             "maximum": 1073741824,
-            "description": "Part size in bytes for resume and local storage placement. Make every part except the last this size. The file must fit in at most 10,000 parts of this size. For S3 parts sent through Flare, use at most the returned maxPartSize. S3 needs at least 5 MiB for every part except the last. Flare accepts smaller ones, but completion then returns 500 every time."
+            "description": "The size of your parts in bytes. Every part except the last should be this size, and the file has to fit into 10,000 of them. You get it back when you check an upload to resume it.\n\nBetween 5 and 64 MiB works on local storage and on S3. If any part but the last is smaller than 5 MiB, completing the upload on S3 fails with `500` every time."
           }
         },
         "required": ["filename", "mimeType", "size"],
@@ -1508,21 +1510,21 @@
               "uploadId": { "type": "string", "pattern": "^[a-z0-9]{1,100}$" },
               "fileKey": {
                 "type": "string",
-                "description": "Opaque internal storage key, not a public URL."
+                "description": "Flare's internal storage key, not a public URL."
               },
               "storageProvider": { "type": "string", "enum": ["local", "s3"] },
               "maxPartSize": {
                 "type": "integer",
-                "description": "Maximum part size in bytes accepted by Flare's authenticated part route."
+                "description": "The largest part, in bytes, that you can send through Flare."
               },
               "directMaxPartSize": {
                 "type": "integer",
-                "description": "Maximum part size in bytes when uploading directly to S3 presigned part URLs."
+                "description": "The largest part, in bytes, that you can send straight to S3."
               },
               "expiresAt": {
                 "type": "string",
                 "format": "date-time",
-                "description": "Inactivity expiry timestamp for this chunk session."
+                "description": "When the upload expires if nothing happens before then."
               }
             },
             "required": [
@@ -1552,12 +1554,12 @@
               "expiresAt": {
                 "type": "string",
                 "format": "date-time",
-                "description": "Inactivity expiry timestamp for this chunk session, not the file's expiration."
+                "description": "When the upload expires if nothing happens before then. The file's own expiration is in `effectiveOptions`."
               },
               "completed": { "type": "boolean" },
               "parts": {
                 "type": "array",
-                "description": "Flare lists the parts from storage while the upload is open. If listing fails, all parts Flare recorded appear. After assembly, only recorded parts that Flare can match to the joined file appear. Parts sent directly to S3 can be absent in both cases.",
+                "description": "The parts that have arrived. If storage can't list them or they're already joined, parts you sent straight to S3 can be missing.",
                 "items": {
                   "type": "object",
                   "properties": {
@@ -1570,7 +1572,7 @@
                     "size": { "type": "integer", "minimum": 0 },
                     "sha256": {
                       "type": "string",
-                      "description": "Lowercase hex SHA-256 when Flare has a verified digest. Overlapping local writes or a failed record update can leave it absent. A local ETag alone cannot verify the bytes.",
+                      "description": "The part's SHA-256, if Flare has a verified one. Parts you sent straight to S3 don't have one. An `ETag` from local storage doesn't prove that the bytes are right.",
                       "pattern": "^[0-9a-f]{64}$"
                     }
                   },
@@ -1580,7 +1582,7 @@
               "file": { "$ref": "#/components/schemas/UploadLinks" },
               "effectiveOptions": {
                 "type": "object",
-                "description": "Non-secret resolved upload options snapshotted when the session started.",
+                "description": "The upload options as they were settled when the upload started.",
                 "properties": {
                   "visibility": {
                     "type": "string",
@@ -1592,7 +1594,7 @@
                   },
                   "expiresAt": {
                     "$ref": "#/components/schemas/UploadExpiresAt",
-                    "description": "The absolute expiration saved at initialization, or null when disabled."
+                    "description": "When the file will expire, or `null` for never."
                   },
                   "expiryAction": {
                     "type": "string",
@@ -1647,7 +1649,7 @@
           "expiresAt": { "$ref": "#/components/schemas/UploadExpiresAt" },
           "uploadId": {
             "type": "string",
-            "description": "Required for PUT /api/files/chunks; ignored in favor of path ID on the dedicated completion route."
+            "description": "Only `PUT /api/files/chunks` uses it."
           },
           "parts": {
             "type": "array",
@@ -1658,7 +1660,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 512,
-                  "description": "Exact ETag returned by the provider, including any quote characters."
+                  "description": "The part's ETag exactly as you got it, with any quotes."
                 },
                 "PartNumber": {
                   "type": "integer",
@@ -1671,7 +1673,7 @@
             },
             "minItems": 1,
             "maxItems": 10000,
-            "description": "Supply each PartNumber once. Flare sorts the list by PartNumber before assembly. The whole JSON body must fit in 1 MiB."
+            "description": "Every `PartNumber` once, in any order. The whole JSON body has to fit into 1 MiB."
           }
         },
         "required": ["parts"],
@@ -1693,7 +1695,7 @@
             "properties": {
               "url": {
                 "type": "string",
-                "description": "S3 presigned HTTPS upload URL (one-hour expiry), or local:// marker for local storage."
+                "description": "A presigned S3 URL, or a `local://` marker on local storage."
               }
             },
             "required": ["url"]
@@ -1710,7 +1712,7 @@
               "url": { "type": "string" },
               "presignedUrl": {
                 "type": "string",
-                "description": "Alias of url."
+                "description": "The same as `url`."
               }
             },
             "required": ["url", "presignedUrl"]
@@ -1726,7 +1728,7 @@
             "properties": {
               "etag": {
                 "type": "string",
-                "description": "Supply this exact value as ETag at completion."
+                "description": "Send exactly this value when you complete the upload, as `ETag` with a capital E and T."
               }
             },
             "required": ["etag"]
@@ -1741,20 +1743,20 @@
           "name": { "type": "string" },
           "urlPath": {
             "type": "string",
-            "description": "Relative URL path based on the account URL ID. Append it to the instance's address for the share page, or to /api/files there for the file. Percent-encode the name in it, because names from old versions can contain spaces or #."
+            "description": "The file's path on your instance. Put the instance's address in front of it for the share page, or the address and `/api/files` for the file itself. Percent-encode the name first, since names from old versions can contain spaces or `#`."
           },
           "mimeType": { "type": "string" },
           "size": {
             "type": "number",
             "minimum": 0,
-            "description": "Size in MiB (bytes divided by 1,048,576). UploadLinks.size uses bytes."
+            "description": "Size in MiB (bytes divided by 1,048,576)."
           },
           "uploadedAt": { "type": "string", "format": "date-time" },
           "visibility": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
           "views": {
             "type": "integer",
             "minimum": 0,
-            "description": "Counts share pages that show the file and successful GET requests to /{userUrlId}/{filename}/raw, including each 206 range response and 304 revalidation. Raw HEAD requests, access denials, missing files and failures opening storage do not count. Includes bots and repeat requests. The total can lag while a write is pending."
+            "description": "How often the share page or `/{userUrlId}/{filename}/raw` was opened. Bots and repeat visits count, and so does every `206` and `304`, so one video can add many views. `HEAD` requests to `/raw` and visits that fail or are refused don't count. New views can take a moment to show up."
           },
           "downloads": { "type": "integer", "minimum": 0 },
           "folderId": { "type": ["string", "null"] },
@@ -1778,12 +1780,12 @@
           "expiresAt": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "When the earliest pending expiration runs; null when none is pending."
+            "description": "When the file expires, or `null` if it doesn't."
           },
           "expiryAction": {
             "type": ["string", "null"],
             "enum": ["DELETE", "SET_PRIVATE", null],
-            "description": "What the pending expiration at expiresAt does: deletes the file or makes it private. Null when none is pending."
+            "description": "What happens at `expiresAt`, or `null` if the file doesn't expire."
           }
         },
         "required": [
@@ -1803,7 +1805,7 @@
           "expiresAt",
           "expiryAction"
         ],
-        "description": "Owner-scoped metadata, including private files. Password hashes, content, and OCR text are not returned.",
+        "description": "One of your files, private ones included.",
         "example": {
           "id": "cm_example",
           "name": "screenshot.png",
@@ -1832,7 +1834,7 @@
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Present for gallery-anchor navigation."
+            "description": "Only there when you send `galleryAnchor`."
           }
         },
         "required": ["total", "pageCount", "page", "limit"]
@@ -1871,13 +1873,13 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64,
-            "description": "The public link is instance-origin + /u/ + shortCode."
+            "description": "The public link is `/u/` and this code on your instance, for example `https://files.example.com/u/launch`."
           },
           "targetUrl": { "type": "string", "format": "uri" },
           "clicks": {
             "type": "integer",
             "minimum": 0,
-            "description": "Redirect requests, including bots and repeat visits. The total can lag while a write is pending."
+            "description": "How often the link was opened, bots and repeat visits included. New clicks can take a moment to show up."
           },
           "createdAt": { "type": "string", "format": "date-time" },
           "userId": { "type": "string" }
@@ -1906,12 +1908,12 @@
             "type": "string",
             "format": "uri",
             "pattern": "^https?://",
-            "description": "Absolute HTTP or HTTPS destination."
+            "description": "Where the link leads."
           },
           "code": {
             "type": ["string", "null"],
             "pattern": "^\\s*[A-Za-z0-9_-]{0,64}\\s*$",
-            "description": "Optional ending after /u/: 1 to 64 letters, digits, - and _, trimmed. Omitted, null or empty: a random six-character code. Case-sensitive, but refused with 409 while any link uses it in another letter case."
+            "description": "The ending after `/u/`, with up to 64 letters, digits, `-` and `_`. Leave it out for a random one of six characters. It's case-sensitive, but you get `409` if any link uses it in another letter case."
           }
         },
         "required": ["url"]
@@ -1924,7 +1926,7 @@
             "type": "string",
             "format": "uri",
             "pattern": "^https?://",
-            "description": "Absolute HTTP or HTTPS destination."
+            "description": "The new destination."
           }
         },
         "required": ["url"]
@@ -1986,23 +1988,23 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "Bucket start ISO instant, or all for a non-date sort."
+            "description": "When the bucket starts, as an ISO 8601 timestamp, or `all` if you don't sort by date."
           },
           "from": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "Inclusive calendar start in UTC; null for an undated bucket."
+            "description": "Start of the bucket in UTC, inclusive. `null` if the bucket has no dates."
           },
           "to": {
             "type": ["string", "null"],
             "format": "date-time",
-            "description": "Exclusive calendar end in UTC; subtract 1 ms for the inclusive GET /api/files dateTo parameter. Null for an undated bucket."
+            "description": "End of the bucket in UTC, exclusive. Subtract 1 ms for `dateTo` in `GET /api/files`, which is inclusive. `null` if the bucket has no dates."
           },
           "count": { "type": "integer", "minimum": 1 },
           "offset": {
             "type": "integer",
             "minimum": 0,
-            "description": "Number of matching files preceding this bucket in the requested order."
+            "description": "How many matching files come before this bucket in the order you asked for."
           }
         }
       },
@@ -2019,7 +2021,7 @@
               "snapshot": {
                 "type": "string",
                 "format": "date-time",
-                "description": "Inclusive upload-time ceiling for subsequent file windows; not a durable database snapshot."
+                "description": "Send it with `GET /api/files` to leave out files uploaded after it."
               },
               "groupBy": {
                 "type": "string",

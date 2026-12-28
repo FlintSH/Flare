@@ -5,13 +5,15 @@ description: How to fix a page of the handbook, check it, and publish a release 
 
 # Contribute to the docs
 
-The handbook is in the Flare repository under `docs/site/`, and the rules for changing it are in [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md).
+The handbook lives in the Flare repository, under `docs/site/`. The rules for changing it are in [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md).
 
 ## Fix a page
 
-To fix `/guide/uploading.html`, edit `docs/site/guide/uploading.md` and open a pull request.
+To fix `/guide/uploading.html`, edit `docs/site/guide/uploading.md` and open a pull request ([how that works](https://github.com/FlintSH/Flare/blob/main/CONTRIBUTING.md)). Once it's merged, your fix is in the [rolling docs](https://flintsh.github.io/Flare/rolling/) first, and in the default handbook after the next release.
 
-If you changed Flare itself, these files in `docs/site/` describe it:
+The homepage, the top navigation, the changelog and the [versions page](./versions) don't wait for the release, so don't link to a new page there yet. The versions page is in every older handbook too, and its links have to work in all of them.
+
+If you changed Flare itself, update the file in `docs/site/` that describes it:
 
 | You changed                      | Edit                                                              |
 | -------------------------------- | ----------------------------------------------------------------- |
@@ -20,22 +22,20 @@ If you changed Flare itself, these files in `docs/site/` describe it:
 | A token scope                    | `api/index.md`                                                    |
 | An environment variable          | `hosting/configuration.md`                                        |
 | The MCP server                   | `api/mcp.md` and `guide/agents.md`                                |
-| What people have to do to update | `hosting/maintenance.md`, under **From your version**             |
+| What people have to do to update | `hosting/maintenance.md`, under **What your version needs**       |
 
-When you remove a page, add its old address to `docs/site/scripts/redirects.mjs` with the page or heading that replaces it. The build fails if that doesn't exist.
-
-A merged fix is in the [rolling docs](https://flintsh.github.io/Flare/rolling/) first and in the default handbook after the next release. The homepage, the top navigation, the changelog and the [versions page](./versions) come straight from `main` instead. Link only to released pages there, and on the versions page to ones that every release has.
+When you remove a page, add its old address to `docs/site/scripts/redirects.mjs`, with the page or heading that replaces it.
 
 ## Preview and check
 
-You need Node.js 24 or newer. From the repository root, this starts a preview and prints its address:
+You need Node.js 24 or newer. Run this from the repository root and open the address it prints:
 
 ```sh
 npm ci --prefix docs/site
 npm run dev --prefix docs/site
 ```
 
-CI runs these checks on your pull request, so run them first:
+Run these checks before you open the pull request. CI runs them too:
 
 ```sh
 cd docs/site
@@ -46,15 +46,15 @@ npx playwright install chromium
 npm test
 ```
 
-Build again after every edit, because `npm test` looks at the last build. `check:coverage` notices a token route, permission, scope or `FLARE_` option that isn't mentioned, but not a wrong sentence about it.
+`npm test` tests the last build, so build again if you've changed anything since. `check:coverage` looks for token routes, permissions, scopes and `FLARE_` options that the handbook never mentions.
 
-Links and pictures in a Vue component need `withBase()`, because the public site is under `/Flare/`. To test that, put `DOCS_BASE=/Flare/` in front of `npm run build` and `npm test`.
+In a Vue component, links and pictures need `withBase()`, because the public site is under `/Flare/`. To test that, put `DOCS_BASE=/Flare/` in front of `npm run build` and `npm test`.
 
 ## Screenshots and recordings
 
-Take screenshots in the real app, with demonstration data and no real secret, file, account or working token in them. The [verify skill](https://github.com/FlintSH/Flare/blob/main/.agents/skills/verify/SKILL.md) starts it with a database you can throw away.
+Take screenshots in the real app, with made-up files and accounts. The commands to start Flare with a throwaway database are in [SKILL.md](https://github.com/FlintSH/Flare/blob/main/.agents/skills/verify/SKILL.md). Check that there's no real secret or working token in the picture.
 
-Put them in `docs/images/` without a subfolder. This shows `docs/images/library.webp`, and the path has to be written out, because the build searches for it:
+Put the picture straight into `docs/images/`. On the page, that folder is called `/screenshots/`:
 
 ```vue
 <Screenshot
@@ -63,21 +63,21 @@ Put them in `docs/images/` without a subfolder. This shows `docs/images/library.
 />
 ```
 
-Restart `dev` after adding one, because `prepare-assets.mjs` only makes its WebP copy at the start.
+If a new picture doesn't show up, restart `npm run dev`.
 
-The site's only recordings are the homepage's, in `.github/assets/landing/`. The README has its own in `.github/assets/readme/`, so record both when the steps change. The tool logos in `landing/tools/` aren't under Flare's license. If you add or change one, update `CREDITS.txt` and the license texts beside it.
+Only the homepage and the README have recordings, in `.github/assets/landing/` and `.github/assets/readme/`. If the steps they show change, record both again.
+
+When you add or change a tool logo in `.github/assets/landing/tools/`, update `CREDITS.txt` and the license texts next to it. The logos aren't under Flare's license.
 
 ## Project credits and the author button
 
-Every page ends with the credit to FlintSH and its link to `https://fl1nt.dev`, the MIT license and xNefas's icon credit. All of it is required and comes from `docs/site/.vitepress/theme/components/ProjectCredit.vue`.
+The credits under every page are in `docs/site/.vitepress/theme/components/ProjectCredit.vue`. Leave all of them in: FlintSH with the link to `https://fl1nt.dev`, the 88×31 button, the MIT license and xNefas for the icon.
 
-The 88×31 button is loaded from `https://fl1nt.dev/images/mybutton.gif`. Don't copy, stretch, recolor or redraw it.
-
-The version and commit on every page and in `build-info.json` come from the build. Never type them in.
+The button is loaded from `https://fl1nt.dev/images/mybutton.gif`. Don't copy, stretch, recolor or redraw it.
 
 ## Publish an application release
 
-The **Release** workflow starts when the commit that raises `version` in the root `package.json` lands on `main`, and nobody gets asked again. The rules for the changelog and the video are in [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md#releases).
+To release a new version of Flare, raise `version` in the root `package.json`. The **Release** workflow starts as soon as that commit lands on `main`. Nobody gets asked again, so finish this list before you merge. The rules for the changelog and the video are in [AGENTS.md](https://github.com/FlintSH/Flare/blob/main/AGENTS.md#releases).
 
 1. In the same commit, add a section at the top of `docs/site/changelog.md`:
 
@@ -94,31 +94,31 @@ The **Release** workflow starts when the commit that raises `version` in the roo
    - Finishing a 500 MB upload on local storage: 0.1 seconds (was 3.7).
    ```
 
-   Links need their full address, with the version in it for handbook pages, because the changelog is online before the release's handbook. The notes on GitHub repeat a `[!WARNING]` or `[!IMPORTANT]` box, but not a `[!NOTE]`.
+   Links need their full address, with the version in it if they go to a handbook page. The notes on GitHub repeat every box except a `[!NOTE]`.
 
-2. If updating takes more than pulling the image, write the steps under [From your version](./hosting/maintenance#from-your-version) and link them as **Updating from**. Then shorten the steps of the release before to one row of the table there, with a link to its own handbook.
+2. If people have to do more than pull the image, write the steps under [What your version needs](./hosting/maintenance#from-your-version) and link them as **Updating from**. Then shorten the previous release's steps to one row of the table there, with a link to its handbook.
 
-3. Link the video in the date line and attach a copy to the pull request, because the notes only play GitHub's own attachments. Drop it into a comment or run `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer). An H.264 MP4 of up to 10 MB works. Put its address behind `plays on GitHub`.
+3. Link the video in the date line. The notes on GitHub need a copy that was uploaded there: drop it into a comment on the pull request or run `gh pr comment NUMBER --attach film.mp4` (GitHub CLI 2.99 or newer). An H.264 MP4 of up to 10 MB works. Put the address of that copy behind `plays on GitHub`.
 
-4. Print the notes. If the changelog isn't ready, this says why:
+4. Print the notes, or the reasons why the changelog isn't ready:
 
    ```sh
    node scripts/releases/notes.mjs 3.3.0
    ```
 
-5. Run the [documentation checks](#preview-and-check), because the release doesn't wait for the build and `npm test`, and one broken link stops every later build of the site. Run `bun audit` and `npm audit --prefix docs/site` too, because no workflow does.
+5. Run the [documentation checks](#preview-and-check). The release doesn't wait for the site's build or `npm test`, and a broken link in a released handbook stops every later build of the site. Also run `bun audit` and `npm audit --prefix docs/site`.
 
-Never create the `vX.Y.Z` tag yourself. If it exists, nothing is released and the run is green anyway.
+Never create the `vX.Y.Z` tag yourself. The workflow would think the version is out, release nothing and be green anyway.
 
 If a check fails by chance, re-run the failed jobs. If it needs a fix, push that to `main` and run `gh workflow run release.yml`.
 
 ## Publish the site
 
-The **Documentation** workflow publishes the site after each release and rolling build, and when the handbook changes on `main`. Set **Settings → Pages** to **GitHub Actions** and the Actions variable `DOCS_PAGES_ENABLED` to `true`, otherwise the site is built but never published. `DOCS_BASE` is `/<repository>/` unless you set that variable too.
+The **Documentation** workflow publishes the site after each release and rolling build, and when the handbook changes on `main`. If a run fails, the old site stays up.
 
-If a run fails, the old site is still up. Fix the cause and run the workflow on `main` again.
+To switch publishing on, choose **GitHub Actions** under **Settings → Pages** and set the Actions variable `DOCS_PAGES_ENABLED` to `true`. If the site isn't under `/<repository>/`, also set `DOCS_BASE` to its path.
 
-From the repository root, this builds and tests the site with all its releases. It uses your `gh` login:
+Run this from the repository root to build and test the site with all its releases. It uses your `gh` login:
 
 ```sh
 git fetch origin main 'refs/tags/v*:refs/tags/v*'
@@ -127,4 +127,4 @@ DOCS_BASE=/Flare/ npm run build:releases --prefix docs/site
 DOCS_BASE=/Flare/ npm run test:releases --prefix docs/site
 ```
 
-Set `DOCS_BUILD_CONCURRENCY=1` if you run out of memory.
+If you run out of memory, set `DOCS_BUILD_CONCURRENCY=1`.

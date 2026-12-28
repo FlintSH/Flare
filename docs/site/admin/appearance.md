@@ -5,31 +5,31 @@ description: Publish a new look, undo it, and get back in when custom code break
 
 # Appearance studio
 
-The studio is under **Settings → Appearance**. Your role needs [**View settings** and **Instance appearance**](./roles#permission-reference) for it, and **Administrator** for **Custom CSS and HTML** at the bottom of that screen.
+You'll find the studio under **Settings → Appearance** if your role has [**View settings** and **Instance appearance**](./roles#permission-reference). **Custom CSS and HTML**, further down on that screen, needs an **Administrator**.
 
-## Publish and go back
+Anything you choose under **Theme** (colors, **Default mode**, **Background**, **Corner radius**, **Typeface**) only works while **Use studio theme** is on. With it off, Flare uses the classic colors and normally opens dark. **Typeface** only changes the instance name. For all other text, [use CSS](#custom-css).
 
-**Publish appearance** changes every page at once, including the ones behind links people already have. What you hide under **Sharing** disappears there too. A new **Share style** is the exception and only [counts for later uploads](../guide/sharing#what-the-other-side-sees). Emails don't change, because their name and logo are set in **Settings → Email**.
+## Publish a look or undo it {#publish-and-go-back}
 
-**Default mode**, **Background** and **Corner radius** do nothing until you turn on **Use studio theme**. Without it, Flare uses the classic colors and normally opens dark. **Background** offers three patterns, not a picture of your own. **Typeface** only changes the instance name, so [set the font with CSS](#custom-css).
+**Publish appearance** changes every page at once, even the ones behind links people already have. A new **Share style** is different: it [only counts for later uploads](../guide/sharing#what-the-other-side-sees). Emails have their own name and logo under **Settings → Email**.
 
 ::: warning Restore previous deletes your draft
-**Restore previous** swaps the live appearance with the one before it, and deletes your saved draft and unsaved edits without asking. Flare only remembers one earlier appearance, so export a pack before a big change.
+**Restore previous** swaps the live appearance with the one before it. It doesn't ask first, and your saved draft and unsaved edits are gone. You can only go back one step, so export a pack before a big change.
 :::
 
-**Save settings** puts the favicon, the classic colors and your custom code live without a draft, and their earlier version is gone. Keep a copy of your code.
+The favicon, the classic colors and your custom code have no draft. **Save settings** puts them live and replaces what was there, so keep a copy of your code.
 
-The line that credits Flare has its own switch, **Show credits footer** under **Settings → General**. **Share-page footer** in the studio only changes it on share pages.
+To hide the line that credits Flare, turn off **Show credits footer** under **Settings → General**.
 
 ## Appearance packs
 
-An imported pack replaces your saved draft, name and logos included. A pack isn't a backup of the whole look, because it leaves out the favicon, the classic colors and your custom code.
+A pack has everything from the studio in one file, but not the favicon, the classic colors or your custom code. Importing one replaces your saved draft, even the name and logos.
 
 ## Custom CSS
 
-After you save custom CSS or head HTML, open the sign-in page in a private window before you sign out. Your code runs there too, and if it hides the form, you need [the developer tools or the database](#recover-an-unusable-appearance) to get back in.
+Your CSS and head HTML also run on the sign-in page. Open that page in a private window after you save, and don't sign out before you've seen the form. If your code hides it and you're signed out, only [the developer tools or the database](#recover-an-unusable-appearance) get you back in.
 
-A plain selector is enough, because Flare adds `!important` to every declaration in your rules. For colors and corners, you can rely on these variables:
+Plain selectors are enough: Flare adds `!important` to every declaration in your rules. For colors and corners, you can rely on these variables:
 
 ```text
 --background --foreground --card --card-foreground --popover --popover-foreground
@@ -38,7 +38,7 @@ A plain selector is enough, because Flare adds `!important` to every declaration
 --destructive --destructive-foreground --border --input --ring --radius
 ```
 
-Colors are HSL numbers without `hsl()`, and hex values don't work. Set a variable on `:root` for both modes, and below that on `.light` or `.dark` for one of them.
+Colors are HSL numbers without `hsl()` (hex values don't work). What you set on `:root` applies in light and dark mode. To change only one of them, add a `.light` or `.dark` rule below it:
 
 ```css
 :root {
@@ -51,33 +51,33 @@ Colors are HSL numbers without `hsl()`, and hex values don't work. Set a variabl
 }
 ```
 
-To change the font, set `font-family` on `body, .flare-text`. With `body` alone, the instance name doesn't change. Other class names and `data-` attributes can change in any release, so look at your pages after an update.
+To change the font, set `font-family` on `body, .flare-text` (the instance name doesn't follow `body`). Other class names and `data-` attributes can change with any release.
 
 ## Head HTML
 
 ::: warning A script here acts as whoever opens the page
-Head HTML runs for everyone who opens a shared file or folder, the sign-in page or the dashboard. A script in it can use that person's session, even an administrator's, and read the passwords they type. Only add code you understand.
+Head HTML runs for everyone who opens a shared file or folder, the sign-in page or the dashboard. A script in it can use that person's session, even an administrator's, and read the passwords they type.
 :::
 
-If you add analytics, have it leave out query strings. Once somebody enters a file's password, [the page's address contains it](../guide/sharing#passwords) (`?password=…`).
+If you add analytics, make sure they don't record query strings. Once somebody has typed a file's password, [it's in the page's address](../guide/sharing#passwords) (`?password=…`).
 
-Leave out `<title>`, because on share pages it replaces the file's name in the tab. Flare drops anything that doesn't belong in a page's head, such as a `div`. `og:` tags don't reach most chat apps. Set [what a pasted link shows](../guide/sharing#what-a-pasted-link-shows) under **Embeds** instead.
+To change [what a pasted link shows](../guide/sharing#what-a-pasted-link-shows), use **Embeds** in the studio. When the link goes to a file, most chat apps never see `og:` tags from here. Leave out `<title>`: on share pages it replaces the file's name in the tab.
 
-Reload the page to see a change. Moving around in the dashboard only updates the CSS.
+Reload the page to see a change to your head HTML.
 
-## Recover an unusable appearance
+## Get back in when your changes break Flare {#recover-an-unusable-appearance}
 
-Open this address on your own hostname:
+Open this address with your own hostname:
 
 ```text
 https://files.example.com/dashboard/settings?section=appearance&recovery=1#advanced-styles
 ```
 
-It opens Settings without your theme and custom code. If you have to sign in first, open the address again afterwards, because signing in takes you to the broken dashboard.
+You get Settings without your theme and custom code. If you have to sign in first, you land on the broken dashboard. Open the address once more from there.
 
-If your CSS breaks the sign-in page too, delete `<style id="custom-css">` in the browser's developer tools, sign in, and then open the address.
+If your CSS breaks the sign-in page too, delete `<style id="custom-css">` in your browser's developer tools. Then sign in and open the address.
 
-If that doesn't get you in, clear the custom code in the database. Run this in the folder with your Compose file. If that isn't the one from this handbook, [use its names](../hosting/maintenance).
+If that doesn't get you in, clear the custom code in the database. Run this in the folder with your Compose file. It saves a copy in `custom-code.txt` first. If your Compose file isn't the one from this handbook, change `db` and `flare` in the first line to [its names](../hosting/maintenance).
 
 ```sh
 docker compose exec -T db psql -U flare -d flare -At <<'SQL' | tee -a custom-code.txt
@@ -89,4 +89,4 @@ WHERE key = 'flare_config';
 SQL
 ```
 
-It saves your CSS and head HTML in `custom-code.txt` and ends with `UPDATE 1`. Then reload the sign-in page.
+When the last line says `UPDATE 1`, reload the sign-in page.

@@ -5,11 +5,13 @@ description: Put Caddy, nginx or Cloudflare in front of Flare, and move Flare to
 
 # HTTPS and reverse proxies
 
-Give Flare a hostname of its own, because it can't run under a path, and on `example.com` itself it makes browsers insist on HTTPS for all your other subdomains too, for two years. Set [`NEXTAUTH_URL`](./configuration#required) to exactly the address people open, such as `https://files.example.com`, or nobody can save or upload anything in the browser.
+Give Flare a hostname of its own, like `files.example.com`. Set [`NEXTAUTH_URL`](./configuration#required) to exactly the address people open (`https://files.example.com`) and run `docker compose up -d`.
+
+Flare can't run under a path like `example.com/flare`. It can run on `example.com` itself, but then browsers insist on HTTPS for all your subdomains, for two years.
 
 ## Caddy
 
-Add this to your Caddyfile. If Caddy runs in a container on Flare's Compose network, write `flare:3000` instead of `127.0.0.1:3000`, or you only get a `502`.
+Caddy gets the HTTPS certificate for you. Add this to your Caddyfile:
 
 ```text
 files.example.com {
@@ -19,11 +21,13 @@ files.example.com {
 }
 ```
 
-Without the `X-Real-IP` line, visitors can send a false IP address and get around limits on password attempts.
+Keep the `X-Real-IP` line, here and in nginx. Without it, visitors can fake their IP address to get more password attempts. Behind nginx, one person's wrong passwords can also lock out everyone else. The line only helps if [port 3000 isn't open to the internet](./docker#_3-put-it-on-your-domain).
+
+If Caddy runs in a container on Flare's Compose network, write `flare:3000` instead of `127.0.0.1:3000`, which only gets you a `502` there.
 
 ## nginx
 
-The certificate paths are Certbot's.
+You need a certificate first. This block expects it where Certbot puts it:
 
 ```nginx
 server {
@@ -54,13 +58,13 @@ server {
 }
 ```
 
-Without the `X-Real-IP` line, everybody has the same IP address for Flare. One person's wrong passwords can then lock out all the others, and whoever sends a false address gets around the limit.
-
 ## Behind Cloudflare or another CDN
 
-Behind Cloudflare, Flare sees Cloudflare's IP address instead of the visitor's, also in the [audit log](../admin/audit#what-an-address-means). Strangers can lock your users out, because everyone who comes through the same Cloudflare server shares 100 password attempts every 15 minutes, and ten wrong ones for each [protected file](../guide/sharing#passwords).
+Behind Cloudflare, Flare sees Cloudflare's IP address instead of the visitor's (check the [audit log](../admin/audit#what-an-address-means)). Everyone who comes through the same Cloudflare server then shares 100 password attempts every 15 minutes, so a stranger can lock your users out.
 
-First make sure that nobody can reach your server past the CDN, otherwise visitors can put any address in its header. With Cloudflare, use a [Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) to `http://127.0.0.1:3000`, which replaces Caddy or nginx, and close ports 80 and 443. A firewall that only lets in [Cloudflare's addresses](https://www.cloudflare.com/ips/) is weaker, because its other customers use them too, and ufw doesn't cover ports that Docker opens.
+To fix that, Flare can read the visitor's address from a header Cloudflare sends. First make sure nobody can reach your server directly, or they can fake that header.
+
+The best way is a [Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) to `http://127.0.0.1:3000`. It replaces Caddy or nginx, so close ports 80 and 443. A firewall that only lets in [Cloudflare's addresses](https://www.cloudflare.com/ips/) is weaker: Cloudflare's other customers can come in from the same addresses, and ufw doesn't cover ports that Docker opens.
 
 Then add this under `environment:` of the `flare` service and run `docker compose up -d`:
 
@@ -68,55 +72,71 @@ Then add this under `environment:` of the `flare` service and run `docker compos
 FLARE_CLIENT_IP_HEADER: CF-Connecting-IP
 ```
 
-On Fly.io the header is `Fly-Client-IP`, and some CDNs call it `True-Client-IP`. Flare silently ignores names with underscores.
+On Fly.io the header is `Fly-Client-IP`, and some CDNs use `True-Client-IP`.
 
-A CDN can have a public video or thumbnail for up to a year, and browsers can have the thumbnail that long too. After a public file is deleted, expires, becomes private or gets a password, purge everything under `/api/files/` on the CDN. Never let a rule there cache everything or override Flare's `Cache-Control` header, or it may hand out private files.
+Deleting a file doesn't take it off the CDN, where public videos and thumbnails can stay for up to a year. Whenever a public file is deleted, expires, becomes private or gets a password, purge everything under `/api/files/` there.
+
+Never add a rule that caches everything or overrides Flare's `Cache-Control` header, or the CDN may hand out private files.
 
 ## Upload size and time limits
 
-nginx refuses requests over 1 MB with a `413` unless you raise `client_max_body_size`. For uploads in the browser 6 MB is enough, because Flare sends parts of 5 MB when more is refused. ShareX, agents and most scripts send a file whole, which means the limit has to be above the largest one. The `110m` above fits Flare's [default limit of 100 MB](./storage#limits-and-quotas). If you need more, raise both.
+Caddy has no size or time limit unless you set one. Cloudflare stops at 100 MB on the Free and Pro plans.
 
-Cloudflare's limit is 100 MB on the Free and Pro plans. Larger files still go through in the browser, but not from ShareX, and scripts have to [send them in parts](../api/files#upload-a-large-file-in-parts).
+| You upload with                 | Size limit you need                                                                                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| The browser                     | 6 MB. Flare sends large files in parts, down to 5 MB if the proxy refuses more.                                                             |
+| ShareX, agents and most scripts | More than your largest file, which they send in one piece. A script can also [send it in parts](../api/files#upload-a-large-file-in-parts). |
 
-nginx also hangs up after 60 seconds without an answer, but making or unpacking an archive can take 120. Hanging up cancels it with a `504`, which is why the block above says 300. Caddy has none of these limits unless you set them.
+If nginx answers with a `413`, raise `client_max_body_size` (1 MB if you leave it out). The `110m` above fits Flare's [default limit of 100 MB](./storage#limits-and-quotas). For larger files, raise both.
+
+Making or unpacking an archive can take two minutes. nginx normally hangs up after 60 seconds without an answer, which cancels the archive and gets you a `504`. That's what `proxy_read_timeout 300s` is for.
 
 ## What the proxy must leave alone
 
-The blocks above already do all this. With another proxy or rules of your own, pass everything that starts with `/.well-known/oauth-` to Flare, even if your proxy answers `/.well-known/` itself for certificates. Otherwise AI agents say there's no sign-in. With the [MCP server](../guide/agents#switch-it-on-for-your-instance) on, `https://files.example.com/.well-known/oauth-authorization-server` has to show your address as `issuer`.
+If you only use Caddy or nginx as above, skip to the warning about logs. Other proxies have to pass on `Host` and overwrite `X-Real-IP`, or the header you set above, with the visitor's address.
 
-The proxy also shouldn't:
+If you use the [MCP server](../guide/agents#switch-it-on-for-your-instance), let every address that starts with `/.well-known/oauth-` through to Flare, even if your proxy answers `/.well-known/` itself for certificates. To check, open `https://files.example.com/.well-known/oauth-authorization-server`. It should show your address as `issuer`.
 
-- add trailing slashes, because Flare redirects to the address without one and the browser goes in circles
-- set a `Content-Security-Policy`, because it can break the theme and your [head HTML](../admin/appearance#head-html), and replacing Flare's own lets uploaded HTML and SVG files run scripts as your site
-- add `Access-Control-Allow-Origin`, because Flare sends it to the [web apps you allow](../api/#call-flare-from-a-web-app) and browsers refuse an answer with two
-- serve the uploads folder itself, because only Flare checks who may open a file
-- compress downloads, or browsers can't show their size or progress
-- block or challenge bots, or chat apps can't show previews
+| The proxy shouldn't               | If it does                                                                                                                                                                  |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Serve the uploads folder itself   | Anyone can open private files.                                                                                                                                              |
+| Set a `Content-Security-Policy`   | If it replaces Flare's own, uploaded HTML and SVG files can run scripts as your site. An extra one can break the theme and your [head HTML](../admin/appearance#head-html). |
+| Add trailing slashes              | You get a redirect loop.                                                                                                                                                    |
+| Add `Access-Control-Allow-Origin` | Browsers get it twice and block the [web apps you allow](../api/#call-flare-from-a-web-app).                                                                                |
+| Block or challenge bots           | Chat apps can't show previews.                                                                                                                                              |
 
 ::: warning Access logs contain working secrets
-The password of a file is in the address as `?password=…` once somebody has entered it. Invites and password resets have their secret there too, and agents' links under `/api/mcp/transfer/` open a file or a whole account's export for 10 to 15 minutes without signing in. The nginx block turns the log off, and Caddy writes none unless you add `log`. If you need one, leave out those links, everything after a `?` and the `Referer` header. Both still log requests that fail, for example while Flare is stopped, so go through the error log before you post it.
+An address can contain a file's password (`?password=…`, once somebody has typed it) or the secret of an invite or a password reset. Agents get links under `/api/mcp/transfer/` that open a file or a whole account's export for 10 to 15 minutes, without signing in.
+
+The nginx block turns the access log off, and Caddy doesn't write one unless you add `log`. If you need one, keep the `/api/mcp/transfer/` links, everything after a `?` and the `Referer` header out of it.
+
+nginx and Caddy still log requests that fail, for example while Flare is stopped. Go through that log before you post it.
 :::
 
 ## Move to a new domain or hostname
 
 ::: warning Passkeys stop working at the new address
-Everybody who has turned on **Require passkey to sign in** is locked out unless they have their [passkey recovery codes](../guide/account#you-lost-every-passkey) or choose **Allow other sign-in methods** before you move. Afterwards, only [the database](../admin/roles#get-back-in-through-the-database) lets them in.
+That locks out anyone who has turned on **Require passkey to sign in**. Before you move, make sure they have their [passkey recovery codes](../guide/account#you-lost-every-passkey) or choose **Allow other sign-in methods**. If they're already locked out, go back to the old address or let them in through [the database](../admin/roles#get-back-in-through-the-database).
 :::
 
-Give your proxy the new hostname, change `NEXTAUTH_URL` and run `docker compose up -d`. Then:
+Give your proxy the new hostname, change `NEXTAUTH_URL` and run `docker compose up -d`.
 
-- Redirect the old hostname, because shared links still use it. It needs its certificate for that. In Caddy, write this, and in nginx `return 308 https://files.example.com$request_uri;` in the `server` block of the old one.
+Shared links still use the old hostname, so keep its certificate and redirect it. In Caddy:
 
-  ```text
-  old.example.com {
-      redir https://files.example.com{uri} 308
-  }
-  ```
+```text
+old.example.com {
+    redir https://files.example.com{uri} 308
+}
+```
 
-- Add the new [redirect URI](../admin/sso#connect-a-provider) at your single sign-on provider.
-- Add the new address to your bucket's [CORS rule](./storage#let-browsers-upload-straight-to-the-bucket).
-- Change **Public Flare URL** in the email settings, which still has the old address if you've ever saved them, or `FLARE_EMAIL_PUBLIC_URL`.
+In nginx, put `return 308 https://files.example.com$request_uri;` into the `server` block of the old hostname.
 
-Tell everybody to sign in again, add new passkeys, change the address in their scripts, use [**Download again**](../guide/screenshot-tools) for ShareX and other tools, and [connect their agents again](../guide/agents#connect-your-agent).
+Then change the old address in these places:
+
+- the [redirect URI](../admin/sso#connect-a-provider) at your single sign-on provider
+- the [CORS rule](./storage#let-browsers-upload-straight-to-the-bucket) of your bucket
+- **Public Flare URL** in the email settings if you've ever saved them, or `FLARE_EMAIL_PUBLIC_URL`
+
+Tell your users too. They have to sign in again and add new passkeys. Scripts need the new address. ShareX and the other tools need a new file ([**Download again**](../guide/screenshot-tools)), and agents have to be [connected again](../guide/agents#connect-your-agent).
 
 To check, sign in, save a setting, upload a large file and open a share link in a private window.

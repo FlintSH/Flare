@@ -1,89 +1,89 @@
 ---
 title: Your account
-description: Get back in after losing your phone or passkeys, see what a change signs out, and export or delete your account.
+description: Get back in after losing your phone or passkeys, see what signs you out, and export or delete your account.
 ---
 
 # Your account
 
-You'll find **Profile** in the avatar menu. The theme you choose there changes only your dashboard, not your share pages.
+You'll find **Profile** in the avatar menu.
 
 ## You lost your phone
 
-If you have a passkey on another device, sign in with that and turn the authenticator off as in step 2. You won't need a code.
+If a computer is still signed in, don't sign out there. Start at step 2, and Flare will ask for your password and a recovery code.
 
-Otherwise you need one of the ten recovery codes you saved when you set up two-factor. Don't sign out on a computer that's still signed in, because step 2 works there with your password and one of those codes.
-
-1. Sign in with your email address and password, then choose **Use a recovery code**. **Use a passkey recovery code** is for [other codes](#you-lost-every-passkey) and doesn't take these.
-2. You have five minutes to choose **Turn off** under **Profile → Security → Authenticator app** before Flare asks for another code.
-3. That signs you out everywhere, and the old codes stop working. Sign in with your password, choose **Set up authenticator** for your new phone and save the ten new codes.
+1. Sign in with a passkey on another device. If you don't have one, enter your email address and password, choose **Use a recovery code** and enter one of the ten you saved when you set up two-factor.
+2. Go to **Profile → Security → Authenticator app** and choose **Turn off**. Do that within five minutes of signing in, or Flare asks for your password and another code.
+3. This signs you out everywhere, and the old codes stop working. Sign in with your password, choose **Set up authenticator** for your new phone and save the ten new codes.
 
 ::: warning If that was your last code
-Without a passkey, nothing turns two-factor off after those five minutes. Once you're signed out, only [whoever runs the server](#you-forgot-your-password-or-lost-your-codes) can let you back in.
+If you don't have a passkey either, turn two-factor off within those five minutes. After that Flare wants another code, and once you're signed out, only [the person who runs the server](#you-forgot-your-password-or-lost-your-codes) can let you back in.
 :::
+
+If the phone was stolen, hurry: a thief who gets into Flare on it can delete your account without your password. Once you're in, [there's more to do](#a-stolen-device-or-a-sign-in-you-don-t-know).
 
 When your phone works but its codes don't, set its clock to automatic. A clock that's a minute off makes every code wrong.
 
 ## You lost every passkey
 
-That locks you out only if you turned on **Require passkey to sign in**. Then choose **Use a passkey recovery code** on the sign-in page and enter one with your account's current email address. Within five minutes, add a new passkey, otherwise you'll need another code next time.
+You're only locked out if you turned on **Require passkey to sign in**. In that case, choose **Use a passkey recovery code** on the sign-in page and enter your email address and one of the ten codes you got when you turned it on. You have five minutes to add a new passkey under **Profile → Security** before Flare wants another code.
 
-If you'd rather sign in without passkeys from now on, choose **Allow other sign-in methods** instead. These codes then stop working, so be sure that you know your password and, with two-factor on, still have your authenticator or its own codes.
+If you'd rather sign in without passkeys, choose **Allow other sign-in methods** there instead. The passkey recovery codes stop working then, so check first that you know your password. With two-factor on, you'll also need your authenticator or a two-factor recovery code.
 
 If Flare sends you straight to SSO, open `/auth/login?local=1` for the normal sign-in page.
 
 ## You forgot your password or lost your codes
 
-| You lost                                               | What gets you back in                                                                                                                                                    |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Your password                                          | **Forgot your password?** on the sign-in page, which only writes to a verified address. If it isn't there or no email comes, an administrator has to set a new password. |
-| Your authenticator and all its codes                   | A passkey, otherwise only whoever runs the server.                                                                                                                       |
-| Every passkey, when one is required, and all its codes | Only whoever runs the server.                                                                                                                                            |
-| Your SSO provider                                      | A passkey, or a password an administrator sets for you, at `/auth/login?local=1`.                                                                                        |
-| The inbox you have to verify                           | **Change email address** on the page that asks you to confirm it. If it isn't there, an administrator corrects your address or exempts you.                              |
+| You lost                                                                                 | What gets you back in                                                                                                              |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Your password                                                                            | **Forgot your password?** on the sign-in page. If you don't see it, or no email comes, an administrator has to set a new password. |
+| Your authenticator and all its recovery codes                                            | A passkey, or the person who runs the server.                                                                                      |
+| Every passkey and passkey recovery code, if you turned on **Require passkey to sign in** | Only the person who runs the server.                                                                                               |
+| Your SSO provider                                                                        | A passkey, or a password that an administrator sets for you. Both work at `/auth/login?local=1`.                                   |
+| Access to the email address you have to verify                                           | **Change email address** on the verification page, or an administrator, who can also exempt you.                                   |
 
-Before you ask whoever runs the server, try a passkey on every device you've used. Then look for a browser that's still signed in and export your files there. It's signed out 30 days after you signed in, or at once when your password is reset.
+Before you ask for help, try a passkey on every device you've used. If a browser is still signed in, export your files there soon. It's signed out 30 days after you signed in, or right away if your password is reset.
 
-No administrator can remove a lost authenticator or a passkey requirement in Flare, and a password reset doesn't either. It takes [a command on the server](../admin/roles#get-back-in-through-the-database), which leaves your files alone.
+An administrator can't remove a lost authenticator or a passkey requirement in Flare, not even by resetting your password. It takes [a command on the server](../admin/roles#get-back-in-through-the-database), which leaves your files alone.
 
 ## A stolen device, or a sign-in you don't know
 
-1. Change your password under **Profile → Security**. That signs out every browser and disconnects your agents. **Sign out everywhere else** would leave the agents connected.
-2. Sign in again and remove the device's passkey there, and any you didn't add.
-3. Under **Profile → Integrations**, delete or replace the screenshot tools and tokens that were on the device, because they go on working. That includes the [old upload token](./screenshot-tools) under **Older setups**.
+1. Change your password under **Profile → Security**. This signs out every browser and disconnects the [AI agents](./agents) you signed in. **Sign out everywhere else** isn't enough: it leaves them connected.
+2. Sign in again. On the same page, remove the device's passkey and any you didn't add.
+3. Your new password doesn't stop screenshot tools, tokens or webhooks. Under **Profile → Integrations**, delete every one you didn't add, and delete or replace any that were on the stolen device.
+4. Choose **Replace token** under **Older setups** too. Every account has that [old upload token](./screenshot-tools), and anyone who was signed in could copy it.
 
-If you only use SSO, secure your account at the provider first. Then choose **Sign out everywhere else** and disconnect your agents under **Profile → Integrations**.
+If you only use SSO, do this instead of step 1: secure your account at the provider, choose **Sign out everywhere else** and disconnect your agents under **Profile → Integrations**.
 
 ## Before you turn on two-factor or require a passkey
 
-Verify your email address first, otherwise a password reset can't reach you.
+Verify your email address first. Password resets only go to a verified one.
 
-Once two-factor sign-in (2FA) is on, you can't sign in through SSO anymore. You need your password and a code, or a passkey.
+With two-factor sign-in (2FA) on, you can't use SSO anymore.
 
-**Require passkey to sign in** blocks your password, your authenticator and SSO until you lift it, and no administrator can do that for you. Add passkeys on two devices first, and guard the ten recovery codes you get like passwords, because one of them and your email address are enough to sign in. All your passkeys stop working when your Flare [moves to another hostname](../hosting/reverse-proxy#move-to-a-new-domain-or-hostname).
+**Require passkey to sign in** blocks your password, your authenticator and SSO, and no administrator can turn it off for you. Add passkeys on two devices first. If your Flare [moves to another hostname](../hosting/reverse-proxy#move-to-a-new-domain-or-hostname), all your passkeys stop working and you'll need one of the ten passkey recovery codes.
 
-## What a change signs out or breaks
+Flare shows recovery codes only once, so save them somewhere other than your phone. If you lose them, choose **Replace recovery codes** or **Replace passkey recovery codes** under **Profile → Security** while you can still sign in. A passkey recovery code and your email address are all anyone needs to sign in as you.
 
-| Change                                                                                               | Browsers                         | Agents you signed in     | Upload tools, API tokens and agents with a token |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------ | ------------------------------------------------ |
-| New password, also by reset email, or new email address                                              | Signed out                       | Disconnected             | Still work                                       |
-| Two-factor or the passkey requirement turned on or off, passkey added or removed, new recovery codes | Signed out                       | Disconnected             | Still work                                       |
-| **Revoke sessions** by an administrator                                                              | Signed out                       | Disconnected             | Still work                                       |
-| **Sign out everywhere else**                                                                         | Only the others signed out       | Still connected          | Still work                                       |
-| Another role                                                                                         | Still signed in                  | Limited to the new role  | Limited to the new role                          |
-| [Email verification](../admin/email#who-must-verify) required but missing                            | Only the verification page opens | Stopped until you verify | Stopped until you verify                         |
+## What signs you out {#what-a-change-signs-out-or-breaks}
 
-The link that confirms a new email address works for 24 hours. Changing or clearing your [vanity URL](./uploading#what-the-link-is-called) breaks the links that use the old one.
+| Change                                                                                               | Browsers                   | Agents you signed in | Upload tools, API tokens and agents with a token                                        |
+| ---------------------------------------------------------------------------------------------------- | -------------------------- | -------------------- | --------------------------------------------------------------------------------------- |
+| New password (also by reset email), new email address, **Revoke sessions** by an administrator       | Signed out                 | Disconnected         | Still work, but a reset by email can replace the [old upload token](./screenshot-tools) |
+| Two-factor or the passkey requirement turned on or off, passkey added or removed, new recovery codes | Signed out                 | Disconnected         | Still work                                                                              |
+| **Sign out everywhere else**                                                                         | Only the others signed out | Still connected      | Still work                                                                              |
+
+You have 24 hours to click the link that confirms a new email address.
 
 ## Take your files with you
 
-**Export all data** under **Profile → Your data** makes a ZIP of every file you have at that moment, in folders by upload date. The folder and tags each file has in Flare are in `user-data.json`, with the text read from images and your short links. File passwords, expiry dates, view counts, your avatar, upload profiles, tokens and webhooks aren't in the ZIP, and Flare can't import it.
+**Export all data** under **Profile → Your data** packs all your files into a ZIP, in folders by upload date. The `user-data.json` in it has their folders and tags in Flare, the text read from images and your short links. File passwords, expiry dates and upload profiles aren't included, and Flare can't import the ZIP.
 
-Open it before you delete anything. An export is marked ready even if files were missing from storage, and the **Export** card says how many. Flare deletes the ZIP after three days, or after the time your administrator chose, between an hour and 30 days.
+Look inside before you delete anything. The ZIP doesn't have what you've uploaded since you started the export, and the **Export** card tells you if files were missing from storage. You have three days to download it, unless your administrator changed that.
 
-Even private and password-protected files are in the ZIP without protection, so don't pass it on. With S3 storage, its download link works for anyone for up to six hours.
+Don't pass the ZIP on. Your private and password-protected files are in there without any protection. On S3 storage, the download link works for anyone who has it, for up to six hours.
 
 ## Delete your account
 
-Two clicks delete your account without asking for your password, and Flare can't undo it. Don't stay signed in on a computer other people use. If you use SSO, sign out at your provider too, because signing out of Flare doesn't do that.
+Download your export first. It's deleted with your account, files, links and invites, and you can't undo that. Your name and file names stay in the audit log, and your files in older backups.
 
-Your files, links, tokens, agents and invites go with it. A finished export goes too, so download that first. The audit log still has your name and your file names, and earlier backups still have your files.
+It only takes two clicks and no password, so don't stay signed in on a computer other people use. If you use SSO, sign out at your provider too.

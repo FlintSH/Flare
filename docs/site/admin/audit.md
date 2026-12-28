@@ -1,64 +1,67 @@
 ---
 title: Audit log
-description: Which event tells you who deleted, opened or changed something, what the log can't tell you, and how long it's kept.
+description: Find out who deleted, opened or changed something, what the log can't tell you, and how long it's kept.
 ---
 
 # Audit log
 
-**Admin → Audit log** shows what people, agents and Flare itself did on the whole server, newest first.
+When a file is gone or a setting isn't what it was, look under **Admin → Audit log**. It lists what people, agents and Flare itself did, newest first.
 
-## Which event answers your question
+## What to look for {#which-event-answers-your-question}
 
-**Sign-ins** and **Account changes** are buttons above the list. Category, action and outcome are under **Filters**, which only offers categories and actions that are already in the log.
+Type a name into the search field, or start with a button above it, like **Sign-ins**, **Account changes** or **Failed activity**. Category, action and outcome are under **Filters**. If a category or action is missing there, it isn't in the log yet.
 
-| You want to know                      | Look for                                                                                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Who deleted a file                    | Its name, action **File delete**. **System** means the file expired.                                                                    |
-| Who opened or downloaded it           | Its name, then **File view**, **File read** or **File download**. **File embed** is usually a chat app fetching the preview.            |
-| When a short link was opened          | The code after `/u/` in its address. Everybody is **Anonymous** here, members too.                                                      |
-| Where a member signed in from         | **Sign-ins** and their name. `ipAddress` is in **Details**.                                                                             |
-| Whether someone is guessing passwords | **Sign-ins**, outcome **Failure**                                                                                                       |
-| Who changed a setting                 | Category `settings`. `settingsKeys` in **Details** names it.                                                                            |
-| Who changed someone's roles           | **Account changes**, action **User update** with `roles` under `changedFields` in **Details**. `before` and `after` have the `roleIds`. |
-| Who joined with an invite             | Category `invites`, action **Invite redeem**. The list says **Anonymous**, but `accountName` in **Details** has the name.               |
-| What an agent did                     | Category `mcp`                                                                                                                          |
-| What Flare refused                    | Outcome **Denied**. **Failed activity** leaves these out.                                                                               |
+| You want to know                                | Look for                                                                                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who deleted a file                              | Its name, action **File delete**. If **System** did it, the file expired.                                                                             |
+| Who opened or downloaded it                     | Its name, then **File view**, **File read** or **File download**. **File embed** is usually a chat app fetching the preview.                          |
+| Whether a file was public or private before     | Its name, action **File update**. The old `visibility` is in **Details**, under `before`.                                                             |
+| When a short link was opened                    | The code after `/u/` in its address. Everyone is **Anonymous** here, even members.                                                                    |
+| Where a member signed in from                   | **Sign-ins** and their name. **Details** has the `ipAddress`.                                                                                         |
+| Whether someone is guessing a member's password | **Sign-ins** and the member's name, outcome **Failure**                                                                                               |
+| Who changed a setting                           | Category `settings`. The setting is in **Details**, under `settingsKeys`.                                                                             |
+| Who changed someone's roles                     | **Account changes**, action **User update**. If `changedFields` in **Details** has `roles`, the old and new `roleIds` are under `before` and `after`. |
+| Who joined with an invite                       | Category `invites`, action **Invite redeem**. The list says **Anonymous**, but **Details** has the name under `accountName`.                          |
+| What an agent did                               | Category `mcp`                                                                                                                                        |
+| What Flare refused                              | Outcome **Denied**. **Failed activity** leaves these out.                                                                                             |
 
-The search field knows actions by their internal names, so `file.delete` finds deletions and "File delete" doesn't.
+You can also search for an action, but only by its internal name: `file.delete` finds deletions, "File delete" doesn't.
 
-Failed sign-ins don't show up under **Person** or **View activity**, because Flare records them as **Anonymous**. To find attempts on one account, choose **Sign-ins** and search for the member's name. After 30 tries on one account or 100 from one address in 15 minutes, Flare refuses more and doesn't list them there, so an attack can be bigger than it looks.
+Failed sign-ins are all **Anonymous**, so you won't find them with the **Person** filter or **View activity** under **Users**.
 
 ## What it can't tell you
 
-Visitors who aren't signed in are all **Anonymous**. You don't get their address either, because Flare records that only for sign-ins.
+If somebody opened a file without signing in, the log only says **Anonymous**. There's no IP address either, because Flare only records those for sign-ins.
 
-On S3, downloads, video and audio go through a [link that works for up to six hours](../hosting/storage#links-and-deleted-files). The log shows who got it, not whether they used it.
+On S3, people download files through a [temporary link](../hosting/storage#links-and-deleted-files). The log says who got one, not whether they used it.
 
-Previews, such as the pictures in a file list, aren't logged, and neither is a public video that a CDN plays without asking Flare.
+The pictures in a file list aren't logged. Neither are public videos from your CDN's cache, or who has looked at the log in the browser.
 
-For a changed setting you see which one, never the old or the new value, so you can't undo a change from the log. The same goes for email addresses and passwords.
+**Sign-ins** leaves out the guesses at a password that Flare turns away after 30 tries on one account or 100 from one IP address in 15 minutes.
 
-An empty result isn't proof that nothing happened, because Flare answers requests even when it can't write to the log.
+You can see that a setting, an email address or a password changed, but not the old or new value.
 
-## What an address means
+If you find nothing, the entry may be missing: Flare goes on working when it can't write to the log.
 
-With a reverse proxy, `ipAddress` is what the proxy told Flare. If every sign-in has the same one, the proxy or CDN [doesn't pass on the real address](../hosting/reverse-proxy#behind-cloudflare-or-another-cdn). If Flare's port can be reached without the proxy, visitors can claim any address they like.
+## What the IP address means {#what-an-address-means}
+
+Behind a reverse proxy, `ipAddress` is whatever the proxy says. If every sign-in has the same address, your proxy or CDN [doesn't pass on the real one](../hosting/reverse-proxy#behind-cloudflare-or-another-cdn). If people can reach Flare's port without the proxy, they can claim any address they like.
 
 ## Who can read it
 
-Administrators can, and so can roles with **View audit log**. They see the names of all files, private and deleted ones too, and the addresses members signed in from. Reading the log in the browser isn't recorded.
+Administrators can, and so can anyone whose role has **View audit log**. They see the names of all files, even private and deleted ones, and the IP addresses members signed in from.
 
-When [administration through MCP](../guide/agents#switch-it-on-for-your-instance) is on, an agent with **View administration** can read the whole log through the MCP server too, if its owner may. So can an API token that also has **Agent access**.
+If you've switched on [administration through MCP](../guide/agents#administration), an agent with **View administration** can read the whole log too, as long as its owner may.
 
 ## How long it's kept
 
-The log grows forever, unless whoever runs the server sets [`FLARE_AUDIT_RETENTION_DAYS`](../hosting/configuration#optional). Flare then deletes events older than that many days for good.
+Flare keeps everything, even the sign-ins that disappear from a member's login history after 90 days. To delete events after a year, set [`FLARE_AUDIT_RETENTION_DAYS`](../hosting/configuration#optional) to `365` on the server.
 
-Deleting an account leaves its name, filenames and sign-in addresses in the log, which matters when a member asks to be erased. You can't delete single entries. Flare deletes a member's login history after 90 days, but not the same sign-ins in this log.
+If a member asks you to erase their data, deleting the account isn't enough. Their name, filenames and the IP addresses they signed in from stay in the log and in older [backups](../hosting/maintenance#make-a-backup), and you can't delete single entries.
 
 ## Get a copy
 
-There's no export button. All events are in the database table `AuditEvent`, and this writes them to `audit.csv`:
+There's no export button, but this writes the whole log to `audit.csv`:
 
 ```sh
 docker compose exec -T db psql -U flare -d flare \
@@ -66,4 +69,4 @@ docker compose exec -T db psql -U flare -d flare \
   > audit.csv
 ```
 
-The file has private filenames and people's addresses in it. If your Compose file isn't the one from this handbook, [use its names](../hosting/maintenance).
+If your Compose file isn't the one from this handbook, [change the names in the first line](../hosting/maintenance).
