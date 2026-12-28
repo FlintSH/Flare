@@ -1,9 +1,22 @@
+import type { Transporter } from 'nodemailer'
 import type SMTPTransport from 'nodemailer/lib/smtp-transport'
 
 import type { EmailConfig } from './schema'
 import type { RenderedEmail } from './templates'
 
 const SMTP_TIMEOUT_MS = 15_000
+const CONNECTION_CODES = new Set([
+  'ECONNECTION',
+  'ESOCKET',
+  'ECONNREFUSED',
+  'EDNS',
+])
+
+const mailFailure = (error: unknown) =>
+  (error ?? {}) as { code?: string; responseCode?: number }
+
+const inRange = (code: number | undefined, min: number, max: number) =>
+  typeof code === 'number' && code >= min && code <= max
 
 interface OutgoingEmail extends RenderedEmail {
   recipient: string
@@ -21,45 +34,30 @@ export class MailDeliveryError extends Error {
 /** Provider responses may echo credentials or message contents; expose categories only. */
 export function describeMailError(error: unknown): string {
   if (error instanceof MailDeliveryError) return error.message
-  const failure = error as { code?: string; responseCode?: number }
-  if (failure?.code === 'EAUTH')
+  const { code, responseCode } = mailFailure(error)
+  if (code === 'EAUTH')
     return 'SMTP authentication failed. Check the username and password.'
-  if (failure?.code === 'ETIMEDOUT') return 'The SMTP server timed out.'
-  if (
-    failure?.code === 'ECONNECTION' ||
-    failure?.code === 'ESOCKET' ||
-    failure?.code === 'ECONNREFUSED' ||
-    failure?.code === 'EDNS'
-  )
+  if (code === 'ETIMEDOUT') return 'The SMTP server timed out.'
+  if (code && CONNECTION_CODES.has(code))
     return 'Could not connect securely to the SMTP server. Check the host, port, and connection security.'
-  if (failure?.code === 'ETLS' || failure?.code?.includes('CERT'))
+  if (code === 'ETLS' || code?.includes('CERT'))
     return 'The SMTP TLS handshake failed. Check connection security and the trusted certificate.'
-  if (
-    typeof failure?.responseCode === 'number' &&
-    failure.responseCode >= 500 &&
-    failure.responseCode <= 599
-  )
-    return `The SMTP server rejected the message (${failure.responseCode}). Check sender and recipient settings.`
-  if (
-    typeof failure?.responseCode === 'number' &&
-    failure.responseCode >= 400 &&
-    failure.responseCode <= 499
-  )
-    return `The SMTP server temporarily refused the message (${failure.responseCode}).`
+  if (inRange(responseCode, 500, 599))
+    return `The SMTP server rejected the message (${responseCode}). Check sender and recipient settings.`
+  if (inRange(responseCode, 400, 499))
+    return `The SMTP server temporarily refused the message (${responseCode}).`
   return 'Email delivery failed. Check the SMTP settings and encryption key.'
 }
 
 export function isPermanentMailError(error: unknown): boolean {
-  const failure = error as { code?: string; responseCode?: number }
-  return (
-    failure?.code === 'EAUTH' ||
-    (typeof failure?.responseCode === 'number' &&
-      failure.responseCode >= 500 &&
-      failure.responseCode <= 599)
-  )
+  const { code, responseCode } = mailFailure(error)
+  return code === 'EAUTH' || inRange(responseCode, 500, 599)
 }
 
-async function createSmtpTransport({ smtp }: EmailConfig) {
+async function withSmtpTransport<T>(
+  { smtp }: EmailConfig,
+  run: (transport: Transporter<SMTPTransport.SentMessageInfo>) => Promise<T>
+): Promise<T> {
   const { default: nodemailer } = await import('nodemailer')
   const options: SMTPTransport.Options = {
     host: smtp.host,
@@ -82,16 +80,16 @@ async function createSmtpTransport({ smtp }: EmailConfig) {
     disableFileAccess: true,
     disableUrlAccess: true,
   }
-  return nodemailer.createTransport(options)
-}
-
-export async function verifySmtp(config: EmailConfig): Promise<void> {
-  const transport = await createSmtpTransport(config)
+  const transport = nodemailer.createTransport(options)
   try {
-    await transport.verify()
+    return await run(transport)
   } finally {
     transport.close()
   }
+}
+
+export async function verifySmtp(config: EmailConfig): Promise<void> {
+  await withSmtpTransport(config, (transport) => transport.verify())
 }
 
 export async function sendMail(
@@ -99,8 +97,7 @@ export async function sendMail(
   message: OutgoingEmail
 ): Promise<void> {
   if (!config.enabled) throw new Error('Email delivery is disabled.')
-  const transport = await createSmtpTransport(config)
-  try {
+  await withSmtpTransport(config, async (transport) => {
     const result = await transport.sendMail({
       from: {
         name: config.fromName || config.branding.instanceName || 'Flare',
@@ -122,7 +119,5 @@ export async function sendMail(
         responseCode: 550,
       })
     }
-  } finally {
-    transport.close()
-  }
+  })
 }

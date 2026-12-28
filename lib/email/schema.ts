@@ -26,6 +26,13 @@ const webUrl = z.union([
     }, 'Use an HTTP(S) URL without credentials, query, or fragment'),
 ])
 const date = z.string().datetime().nullable()
+const verificationMode = z
+  .enum(['off', 'optional', 'new_users', 'all_users'])
+  .default('off')
+const requiredSubject = line.refine(
+  (value) => value.length > 0,
+  'Subject is required'
+)
 
 // Browser-safe schema.
 export const emailConfigSchema = z.object({
@@ -53,12 +60,8 @@ export const emailConfigSchema = z.object({
     .prefault({}),
   verification: z
     .object({
-      mode: z
-        .enum(['off', 'optional', 'new_users', 'all_users'])
-        .default('off'),
-      appliedMode: z
-        .enum(['off', 'optional', 'new_users', 'all_users'])
-        .default('off'),
+      mode: verificationMode,
+      appliedMode: verificationMode,
       requiredSince: date.default(null),
       graceDays: z.number().int().min(0).max(90).default(7),
       graceEndsAt: date.default(null),
@@ -88,15 +91,9 @@ export const emailConfigSchema = z.object({
       footer: z.string().max(2000).default(''),
       supportAddress: address.default(''),
       subjectPrefix: line.default(''),
-      verificationSubject: line
-        .refine((value) => value.length > 0, 'Subject is required')
-        .default('Verify your email address'),
-      resetSubject: line
-        .refine((value) => value.length > 0, 'Subject is required')
-        .default('Reset your password'),
-      changeSubject: line
-        .refine((value) => value.length > 0, 'Subject is required')
-        .default('Confirm your new email address'),
+      verificationSubject: requiredSubject.default('Verify your email address'),
+      resetSubject: requiredSubject.default('Reset your password'),
+      changeSubject: requiredSubject.default('Confirm your new email address'),
       introText: z.string().max(2000).default(''),
     })
     .prefault({}),

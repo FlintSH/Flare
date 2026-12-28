@@ -1,9 +1,13 @@
-import { prisma } from '@/lib/database/prisma'
 import { createLogger } from '@/lib/logger'
 import { startIntervalWorker } from '@/lib/runtime/interval-worker'
 
 import { getEmailConfig } from './config'
-import { claimMail, cleanupMail, deliverClaimedMail } from './outbox'
+import {
+  cancelOutbox,
+  claimMail,
+  cleanupMail,
+  deliverClaimedMail,
+} from './outbox'
 
 const logger = createLogger('email')
 
@@ -25,21 +29,15 @@ export function startMailWorker() {
       }
       if (!config.enabled) {
         // Revoked messages must not spring back to life when delivery is re-enabled.
-        await prisma.mailOutbox.updateMany({
-          where: {
+        await cancelOutbox(
+          {
             OR: [
               { status: { in: ['pending', 'failed'] } },
               { status: 'processing', leaseUntil: { lte: new Date() } },
             ],
           },
-          data: {
-            status: 'cancelled',
-            payload: '',
-            leaseId: null,
-            leaseUntil: null,
-            lastError: 'Email delivery was disabled.',
-          },
-        })
+          'Email delivery was disabled.'
+        )
       } else {
         const mail = await claimMail()
         const results = await Promise.allSettled(

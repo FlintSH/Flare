@@ -57,17 +57,15 @@ export function requiresEmailVerification(
   if (!config.enabled || satisfiesEmailPolicy(user, config)) return false
   const policy = config.verification
   if (!isEnforcedVerificationMode(policy.mode)) return false
-  if (policy.mode === 'new_users') {
-    if (
-      !policy.requiredSince ||
-      user.createdAt < new Date(policy.requiredSince)
-    )
-      return false
-    return true
-  }
-  if (policy.requiredSince && user.createdAt >= new Date(policy.requiredSince))
-    return true
-  return !policy.graceEndsAt || now >= new Date(policy.graceEndsAt)
+  const afterEnforcement = Boolean(
+    policy.requiredSince && user.createdAt >= new Date(policy.requiredSince)
+  )
+  if (policy.mode === 'new_users') return afterEnforcement
+  return (
+    afterEnforcement ||
+    !policy.graceEndsAt ||
+    now >= new Date(policy.graceEndsAt)
+  )
 }
 
 /**

@@ -14,25 +14,17 @@ const VERIFY_PAGE = '/auth/verify-email'
 
 const DAY_MS = 86_400_000
 
-const changesEnabled = (config: EmailConfig) => config.changes.enabled
+const changeLink: EmailLink = {
+  page: VERIFY_PAGE,
+  lifetime: DAY_MS,
+  available: (config) => config.changes.enabled,
+}
 
 /** Every link Flare emails to an account, by the purpose of its one-time token. */
 export const EMAIL_LINKS = {
-  verify: {
-    page: VERIFY_PAGE,
-    lifetime: DAY_MS,
-    available: () => true,
-  },
-  change: {
-    page: VERIFY_PAGE,
-    lifetime: DAY_MS,
-    available: changesEnabled,
-  },
-  change_approval: {
-    page: VERIFY_PAGE,
-    lifetime: DAY_MS,
-    available: changesEnabled,
-  },
+  verify: { page: VERIFY_PAGE, lifetime: DAY_MS, available: () => true },
+  change: changeLink,
+  change_approval: changeLink,
   reset: {
     page: '/auth/reset-password',
     lifetime: 30 * 60_000,

@@ -44,19 +44,12 @@ export interface UserEmailStatus {
 }
 
 /** `GET /api/auth/email/status`: the signed-in account's email and what it may do with it. */
-export interface AccountEmailStatus {
-  enabled: boolean
-  recoveryEnabled: boolean
+export interface AccountEmailStatus extends EmailCapabilities, UserEmailStatus {
   /** The saved mode, also while email is disabled. */
   verificationMode: VerificationMode
-  verified: boolean
-  exempt: boolean
-  required: boolean
-  pendingEmail: string | null
   /** Address changes are on for this instance. */
   canChangeEmail: boolean
   canEnroll: boolean
-  canResend: boolean
   requiresPassword: boolean
   requiresOldEmail: boolean
   resendSeconds: number

@@ -129,6 +129,18 @@ function effectiveConfig(saved: EmailConfig): EmailConfig {
   }
 }
 
+function copyPolicyState(
+  target: EmailConfig['verification'],
+  source: Pick<
+    EmailConfig['verification'],
+    'requiredSince' | 'graceEndsAt' | 'appliedMode'
+  >
+) {
+  target.requiredSince = source.requiredSince
+  target.graceEndsAt = source.graceEndsAt
+  target.appliedMode = source.appliedMode
+}
+
 /** Read policy under the same lock as settings writers, before taking user locks. */
 export async function getEmailConfigForUpdate(
   tx: Prisma.TransactionClient
@@ -137,11 +149,8 @@ export async function getEmailConfigForUpdate(
   const saved = await getSavedEmailConfig(tx)
   const config = effectiveConfig(saved)
   if (config.verification.appliedMode !== effectiveVerificationMode(config)) {
-    const transition = transitionEmailPolicy(saved, config)
     // Persist only server-owned transition state, never environment overrides.
-    saved.verification.requiredSince = transition.requiredSince
-    saved.verification.graceEndsAt = transition.graceEndsAt
-    saved.verification.appliedMode = transition.appliedMode
+    copyPolicyState(saved.verification, transitionEmailPolicy(saved, config))
     if (await replaceSavedConfigSection(tx, 'email', saved))
       return effectiveConfig(saved)
   }
@@ -252,9 +261,7 @@ export async function prepareEmailConfig(
       )
     }
   }
-  candidate.verification.requiredSince = previous.verification.requiredSince
-  candidate.verification.graceEndsAt = previous.verification.graceEndsAt
-  candidate.verification.appliedMode = previous.verification.appliedMode
+  copyPolicyState(candidate.verification, previous.verification)
   return {
     candidate,
     previous,
@@ -303,15 +310,14 @@ export async function saveEmailConfig(
     if (
       effective.enabled &&
       effective.verification.mode === 'all_users' &&
-      previous.verification.appliedMode !== 'all_users'
-    ) {
-      if (!options.applyToExisting)
-        throw new VerifyEveryoneUnconfirmed(redactEmailConfig(effective))
-    }
-    const transition = transitionEmailPolicy(previous, effective)
-    candidate.verification.requiredSince = transition.requiredSince
-    candidate.verification.graceEndsAt = transition.graceEndsAt
-    candidate.verification.appliedMode = transition.appliedMode
+      previous.verification.appliedMode !== 'all_users' &&
+      !options.applyToExisting
+    )
+      throw new VerifyEveryoneUnconfirmed(redactEmailConfig(effective))
+    copyPolicyState(
+      candidate.verification,
+      transitionEmailPolicy(previous, effective)
+    )
     const finalConfig = validateEffectiveConfig(candidate)
     if (finalConfig.enabled && finalConfig.verification.mode === 'all_users') {
       await assertAccessibleAdministrator(tx, finalConfig)

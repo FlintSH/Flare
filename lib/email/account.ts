@@ -241,26 +241,26 @@ export function assertEmailChangesEnabled(config: EmailConfig) {
     throw new EmailHttpError('Email changes are disabled.')
 }
 
+const confirmIdentity = (
+  user: User,
+  session: Session,
+  password: string | undefined
+) => assertFreshIdentity(user, { password }, session, { secondFactor: false })
+
 async function lockConfirmedUser(
   tx: Prisma.TransactionClient,
   { user, session }: EmailAccount,
   password: string | undefined
 ) {
   const fresh = await lockEmailUser(tx, user.id)
-  if (fresh.passkeyRequired)
-    await assertFreshIdentity(fresh, { password }, session, {
-      secondFactor: false,
-    })
-  return fresh
-}
-
-function assertAccountUnchanged(fresh: User, user: User) {
+  if (fresh.passkeyRequired) await confirmIdentity(fresh, session, password)
   if (
     fresh.email !== user.email ||
     fresh.password !== user.password ||
     fresh.sessionVersion !== user.sessionVersion
   )
     throw new EmailHttpError('Account changed. Sign in and try again.')
+  return fresh
 }
 
 /** Starts verifying the account's current address, after it proves its identity. */
@@ -269,15 +269,12 @@ export async function enrollEmail(
   password: string | undefined
 ) {
   const { user, session } = account
-  await assertFreshIdentity(user, { password }, session, {
-    secondFactor: false,
-  })
+  await confirmIdentity(user, session, password)
   await prisma.$transaction(async (tx) => {
     const config = await getEmailConfigForUpdate(tx)
     if (!config.enabled) throw new EmailHttpError('Email is disabled.')
     const fresh = await lockConfirmedUser(tx, account, password)
     if (hasVerifiedEmail(fresh, config)) return
-    assertAccountUnchanged(fresh, user)
     await tx.user.update({
       where: { id: user.id },
       data: { emailVerificationSource: 'pending_local' },
@@ -313,14 +310,11 @@ export async function requestEmailChange(
   password: string | undefined
 ) {
   const { user, session } = account
-  await assertFreshIdentity(user, { password }, session, {
-    secondFactor: false,
-  })
+  await confirmIdentity(user, session, password)
   const requiresOldEmail = await prisma.$transaction(async (tx) => {
     const config = await getEmailConfigForUpdate(tx)
     assertEmailChangesEnabled(config)
     const fresh = await lockConfirmedUser(tx, account, password)
-    assertAccountUnchanged(fresh, user)
     if (email === fresh.email)
       throw new EmailHttpError('Choose a different email address.')
     if (currentAddressMustVerify(fresh, config))
@@ -356,14 +350,7 @@ export async function cancelEmailChange(userId: string) {
       where: { id: userId },
       data: { pendingEmail: null, pendingEmailOldConfirmed: false },
     })
-    await tx.emailToken.updateMany({
-      where: {
-        userId,
-        purpose: { in: [...EMAIL_CHANGE_PURPOSES] },
-        consumedAt: null,
-      },
-      data: { consumedAt: new Date() },
-    })
+    await invalidateEmailTokens(tx, userId, EMAIL_CHANGE_PURPOSES)
   })
   return 'The pending email change was canceled.'
 }

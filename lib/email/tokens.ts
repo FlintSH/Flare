@@ -21,10 +21,7 @@ export async function issueEmailToken(
   }
 ) {
   const token = newLinkToken()
-  await tx.emailToken.updateMany({
-    where: { userId: input.userId, purpose: input.purpose, consumedAt: null },
-    data: { consumedAt: new Date() },
-  })
+  await invalidateEmailTokens(tx, input.userId, [input.purpose])
   const record = await tx.emailToken.create({
     data: { ...input, tokenHash: hashEmailToken(token) },
   })
@@ -62,10 +59,15 @@ export async function consumeEmailToken(
 
 export async function invalidateEmailTokens(
   tx: Prisma.TransactionClient,
-  userId: string
+  userId: string,
+  purposes?: readonly EmailTokenPurpose[]
 ) {
   await tx.emailToken.updateMany({
-    where: { userId, consumedAt: null },
+    where: {
+      userId,
+      ...(purposes && { purpose: { in: [...purposes] } }),
+      consumedAt: null,
+    },
     data: { consumedAt: new Date() },
   })
 }
