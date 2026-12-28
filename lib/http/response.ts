@@ -1,5 +1,14 @@
 import type { PaginationMeta } from '@/types/dto/api-responses'
 
+const preEncodedBodies = new WeakMap<Response, Buffer<ArrayBuffer>>()
+
+/** Returns the exact UTF-8 buffer attached to a response built by `rawJsonResponse`, if any. */
+export function preEncodedBody(
+  response: Response
+): Buffer<ArrayBuffer> | undefined {
+  return preEncodedBodies.get(response)
+}
+
 export function apiResponse<T>(data: T): Response {
   return Response.json({ data, success: true })
 }
@@ -9,6 +18,20 @@ export function paginatedResponse<T>(
   pagination: PaginationMeta
 ): Response {
   return Response.json({ data, pagination, success: true })
+}
+
+/** Sends pre-serialized JSON with its exact UTF-8 Content-Length. */
+export function rawJsonResponse(json: string, status = 200): Response {
+  const body = Buffer.from(json, 'utf8') as Buffer<ArrayBuffer>
+  const response = new Response(body, {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      'Content-Length': String(body.byteLength),
+    },
+  })
+  preEncodedBodies.set(response, body)
+  return response
 }
 
 /**

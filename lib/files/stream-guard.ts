@@ -3,6 +3,7 @@ import { ReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 
 import { markAuditOverload } from '@/lib/audit'
+import { getRequestHeaders, oncePerRequest } from '@/lib/runtime/request-scope'
 import { clientNetwork } from '@/lib/security/client-ip'
 
 /**
@@ -113,6 +114,17 @@ function makeRelease(requester: string | null): () => void {
 }
 
 /**
+ * Normalized client network address for the current request, memoized for the
+ * lifetime of the request scope when reading the request's own headers.
+ */
+export function requestClientNetwork(headers: Headers): string | null {
+  const contextHeaders = getRequestHeaders()
+  if (contextHeaders && contextHeaders !== headers)
+    return clientNetwork(headers)
+  return oncePerRequest('http:client-network', () => clientNetwork(headers))
+}
+
+/**
  * Who a file stream is counted against for fairness: the signed-in account,
  * else the client's address (`/64` for IPv6) when headers carry one, else
  * null (global cap only, so proxies that omit client-IP headers do not force
@@ -123,7 +135,7 @@ export function fileRequester(
   userId?: string | null
 ): string | null {
   if (userId) return `user:${userId}`
-  const ip = clientNetwork(request.headers)
+  const ip = requestClientNetwork(request.headers)
   return ip ? `ip:${ip}` : null
 }
 
@@ -139,7 +151,7 @@ export function admitFileRequest(
   options: { allowAborted?: boolean } = {}
 ): (() => void) | 'busy' | 'aborted' {
   if (!options.allowAborted && request.signal.aborted) return 'aborted'
-  const ip = clientNetwork(request.headers)
+  const ip = requestClientNetwork(request.headers)
   const ipActive = ip ? (inFlight.byIp.get(ip) ?? 0) : 0
   if (
     inFlight.total >= limits.maxInFlight ||
@@ -271,6 +283,45 @@ export async function openOrRelease<T>(
   } catch (error) {
     release()
     throw error
+  }
+}
+
+/**
+ * Disposable preparation deadline tied to `request.signal`. Call `dispose()`
+ * in `finally` once preparation finishes so idle timeout timers are cleared
+ * immediately instead of lingering in the runtime timer wheel.
+ */
+export function createPrepareScope(
+  request: Request,
+  ms: number = FILE_STREAM_LIMITS.prepareTimeoutMs
+): { signal: AbortSignal; dispose: () => void } {
+  if (request.signal.aborted) {
+    return { signal: request.signal, dispose: () => {} }
+  }
+  const controller = new AbortController()
+  const onAbort = () => {
+    clearTimeout(timer)
+    controller.abort(request.signal.reason)
+  }
+  const timer = setTimeout(() => {
+    request.signal.removeEventListener('abort', onAbort)
+    controller.abort(
+      Object.assign(new Error('File response preparation timed out'), {
+        name: 'TimeoutError',
+      })
+    )
+  }, ms)
+  timer.unref?.()
+  request.signal.addEventListener('abort', onAbort, { once: true })
+  let disposed = false
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      clearTimeout(timer)
+      request.signal.removeEventListener('abort', onAbort)
+    },
   }
 }
 

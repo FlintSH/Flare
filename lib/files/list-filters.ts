@@ -10,11 +10,16 @@ import {
   VISIBILITY_FILTERS,
 } from '@/lib/library/contract'
 
+// JavaScript's dates reach past what PostgreSQL and Prisma can store. Every
+// upload lies between these, so a date beyond them matches the same files.
+const EARLIEST = Date.parse('0001-01-01T00:00:00.000Z')
+const LATEST = Date.parse('9999-12-31T23:59:59.999Z')
+
 function dateValue(value: string, name: string): Date {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime()))
+  const time = new Date(value).getTime()
+  if (Number.isNaN(time))
     throw new HttpError(400, `${name} must be a valid date`)
-  return date
+  return new Date(Math.min(Math.max(time, EARLIEST), LATEST))
 }
 
 /**
@@ -48,7 +53,7 @@ export function fileListFilters(
         400,
         `ids must contain 1 to ${BATCH_LIMIT} distinct file IDs, each at most 128 characters without whitespace or control characters`
       )
-    add({ id: { in: ids } }, Prisma.sql`f.id IN (${Prisma.join(ids)})`)
+    add({ id: { in: ids } }, Prisma.sql`f.id = ANY(${ids}::text[])`)
   }
 
   const folder = params.get('folder')
@@ -91,7 +96,7 @@ export function fileListFilters(
     if (visualIds.length)
       add(
         { id: { in: [...visualIds] } },
-        Prisma.sql`f.id IN (${Prisma.join(visualIds)})`
+        Prisma.sql`f.id = ANY(${visualIds}::text[])`
       )
     else noMatch()
   } else if (search) {
@@ -112,18 +117,18 @@ export function fileListFilters(
         ],
       },
       visualIds.length
-        ? Prisma.sql`(${matches} OR f.id IN (${Prisma.join(visualIds)}))`
+        ? Prisma.sql`(${matches} OR f.id = ANY(${visualIds}::text[]))`
         : Prisma.sql`(${matches})`
     )
   }
 
   const rawTypes = params.get('types')?.split(',') || []
   if (rawTypes.length) {
-    const types = rawTypes.filter((type) => !type.includes('\0'))
+    const types = [...new Set(rawTypes.filter((type) => !type.includes('\0')))]
     if (types.length)
       add(
         { mimeType: { in: types } },
-        Prisma.sql`f."mimeType" IN (${Prisma.join(types)})`
+        Prisma.sql`f."mimeType" = ANY(${types}::text[])`
       )
     else noMatch()
   }
@@ -153,6 +158,7 @@ export function fileListFilters(
 
   const visibility = params.get('visibility')?.split(',') || []
   if (visibility.length) {
+    const asked = new Set<unknown>()
     const alternatives: Prisma.FileWhereInput[] = []
     const sqlAlternatives: Prisma.Sql[] = []
     for (const value of visibility) {
@@ -167,6 +173,8 @@ export function fileListFilters(
           400,
           'visibility must be public, private, or hasPassword'
         )
+      if (asked.has(filter)) continue
+      asked.add(filter)
       if ('visibility' in filter) {
         alternatives.push({ visibility: filter.visibility })
         sqlAlternatives.push(

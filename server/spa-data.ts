@@ -348,6 +348,8 @@ export async function loadSpaBootstrap(
     if (!session?.user?.id) {
       return { ...base, redirectTo: getSetupSignInPath(step) }
     }
+    const authRedirect = pageSessionRedirect(session)
+    if (authRedirect) return { ...base, redirectTo: authRedirect }
     if (!hasPermission(session.user, 'administrator')) {
       return { ...base, redirectTo: '/dashboard' }
     }

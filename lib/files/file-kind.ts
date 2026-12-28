@@ -280,7 +280,12 @@ export function hasThumbnail(file: FileTypeInput) {
   return kind === 'image' || kind === 'video'
 }
 
-export function fileKind({ name = '', mimeType }: FileTypeInput): FileKindInfo {
+/** A stored type in lowercase, without parameters such as `; charset=utf-8`. */
+const bareType = (mimeType: string) =>
+  mimeType.split(';', 1)[0].trim().toLowerCase()
+
+export function fileKind({ name = '', ...file }: FileTypeInput): FileKindInfo {
+  const mimeType = bareType(file.mimeType)
   // A media type wins over the name: uploads check those bytes against it.
   if (mimeType.startsWith('image/')) return { kind: 'image' }
   if (mimeType === 'application/pdf') return { kind: 'pdf' }
@@ -331,7 +336,7 @@ export function fileIcon(file: FileTypeInput): FileIconKey {
   const { kind } = fileKind(file)
   if (kind !== 'other') return KIND_ICONS[kind]
   // Files without a preview still show what they hold.
-  const type = file.mimeType
+  const type = bareType(file.mimeType)
   if (/spreadsheet|excel|numbers/.test(type)) return 'table'
   if (/zip|tar|rar|7z|gzip/.test(type)) return 'archive'
   if (/json|xml|msword/.test(type)) return 'text'
@@ -357,7 +362,7 @@ const KIND_GROUPS: Record<FileKind, FileTypeGroup> = {
 /** The File type filter's heading for a stored type. */
 export function fileTypeGroup(mimeType: string): FileTypeGroup {
   const { kind } = fileKind({ mimeType })
-  if (kind === 'other' && /pdf|document/.test(mimeType)) return 'Documents'
+  if (kind === 'other' && /pdf|document/i.test(mimeType)) return 'Documents'
   return KIND_GROUPS[kind]
 }
 
@@ -404,11 +409,10 @@ const TYPE_LABELS = new Map(
  * own ending in capitals without its `x-` or `vnd.` prefix.
  */
 export function fileTypeLabel(mimeType: string) {
+  const type = bareType(mimeType)
   return (
-    TYPE_LABELS.get(mimeType) ||
-    (mimeType.split('/')[1] || mimeType)
-      .replace(/^(x-|vnd\.)/, '')
-      .toUpperCase()
+    TYPE_LABELS.get(type) ||
+    (type.split('/')[1] || type).replace(/^(x-|vnd\.)/, '').toUpperCase()
   )
 }
 
@@ -479,7 +483,7 @@ function formatFromName(name: string) {
 
 /** "PNG image" from `image/png`; the name's extension when the type is vague. */
 function mediaDescription(file: FileTypeInput, noun: string) {
-  const subtype = file.mimeType.split('/')[1]?.split(';')[0] ?? ''
+  const subtype = bareType(file.mimeType).split('/')[1] ?? ''
   // MP3 is stored as audio/mpeg, and M4A as audio/mp4.
   const audio = noun === 'audio'
   const format =
@@ -522,7 +526,7 @@ export function fileTypeDescription(file: FileTypeInput): string {
     case 'unsupported-archive':
       return `${/rar/i.test(`${extensionOf(name)}${file.mimeType}`) ? 'RAR' : '7z'} archive`
     default: {
-      const known = TYPE_LABELS.get(file.mimeType)
+      const known = TYPE_LABELS.get(bareType(file.mimeType))
       if (known && known !== 'Other file') return known
       const format = formatFromName(name)
       return format ? `${format} file` : 'File'

@@ -5,7 +5,7 @@ import {
 import { hashSync } from 'bcryptjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { configureAuditWriter } from '@/lib/audit'
+import { auditSettled, configureAuditWriter } from '@/lib/audit'
 import { FILE_PASSWORD_ATTEMPTS } from '@/lib/files/password-attempts'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
 
@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   session: null as unknown,
   sharing: {} as Record<string, unknown>,
   count: vi.fn(),
+  /** What the page asked for or saved, in order. */
+  steps: [] as string[],
 }))
 
 const password = 'share-page-password-1'
@@ -61,12 +63,27 @@ const owner = {
   },
 }
 
-vi.mock('@/lib/auth', () => ({ getAccessSession: async () => mocks.session }))
+vi.mock('@/lib/auth', () => ({
+  getAccessSession: async () => {
+    mocks.steps.push('session')
+    return mocks.session
+  },
+}))
 vi.mock('@/lib/database/counts', () => ({ countFile: mocks.count }))
 vi.mock('@/lib/database/prisma', () => ({
   prisma: {
-    file: { findUnique: async () => mocks.file },
-    user: { findUnique: async () => null },
+    file: {
+      findUnique: async () => {
+        mocks.steps.push('file')
+        return mocks.file
+      },
+    },
+    user: {
+      findUnique: async () => {
+        mocks.steps.push('owner')
+        return null
+      },
+    },
   },
 }))
 vi.mock('@/lib/config', async (importOriginal) => {
@@ -159,6 +176,25 @@ describe('who can open a share page', () => {
     expect(mocks.count).not.toHaveBeenCalled()
   })
 
+  it('takes the same steps before it answers for a private file as for a missing one', async () => {
+    // Events of the tests before this one are written first.
+    await auditSettled()
+    configureAuditWriter(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      mocks.steps.push('log')
+    })
+    const steps = async (file: typeof image | null) => {
+      mocks.steps = []
+      await open(file)
+      return [...mocks.steps]
+    }
+    const missing = await steps(null)
+    expect(await steps({ ...image, visibility: 'PRIVATE' })).toEqual(missing)
+    // The refusal is still logged, after the answer.
+    await auditSettled()
+    expect(mocks.steps).toEqual([...missing, 'log'])
+  })
+
   it.each([
     ['private', { ...image, visibility: 'PRIVATE' }],
     ['protected', locked('share-page-owner')],
@@ -170,6 +206,19 @@ describe('who can open a share page', () => {
     expect(hasImagePreview(html)).toBe(true)
     expect(html).not.toContain('Password-protected file')
   })
+
+  it.each([
+    [true, 'Lisbon rooftops.png'],
+    [false, 'Shared file'],
+  ])(
+    'titles a private file for its owner (filenames shown: %s)',
+    async (showFilename, title) => {
+      mocks.session = owner
+      mocks.sharing = { showFilename }
+      const { html } = await open({ ...image, visibility: 'PRIVATE' })
+      expect(html).toContain(`<title>${title}</title>`)
+    }
+  )
 
   it('asks for the password, then shows the file and counts one view', async () => {
     const file = locked('share-page-password')
@@ -192,6 +241,16 @@ describe('who can open a share page', () => {
     expect(unlocked.html).not.toContain('Password-protected file')
     expect(unlocked.html).not.toContain('That password didn’t match.')
     expect(mocks.count).toHaveBeenCalledExactlyOnceWith(file.id, 'views')
+  })
+
+  it('counts no view for a HEAD request, which shows nobody the file', async () => {
+    mocks.file = image
+    const response = await renderFileSharePage(
+      new Request(`http://share.example${image.urlPath}`, { method: 'HEAD' }),
+      { userUrlId: 'owner', filename: 'lisbon-rooftops.png' }
+    )
+    expect(response.status).toBe(200)
+    expect(mocks.count).not.toHaveBeenCalled()
   })
 
   it('reads the first of repeated passwords', async () => {
@@ -269,6 +328,17 @@ describe('share page layout', () => {
     expect(html.replaceAll('/owner/lisbon-rooftops.png', '')).not.toContain(
       'lisbon'
     )
+  })
+
+  it('shows a whole character for an uploader without a picture', async () => {
+    const initial = async (name: string) => {
+      const user = { ...image.user, name, image: '' }
+      const { html } = await open({ ...image, user })
+      return /rounded-full bg-muted text-xs">([^<]*)<\/span>/.exec(html)?.[1]
+    }
+    expect(await initial('😀 Alex')).toBe('😀')
+    expect(await initial('Alex Rivera')).toBe('A')
+    expect(await initial('<b>')).toBe('&lt;')
   })
 
   it('leaves out the details an instance hides', async () => {
@@ -438,6 +508,20 @@ describe('what the share page sends to the browser', () => {
     for (const secret of ['Alex Rivera', 'private.jpg'])
       expect(JSON.stringify(island), secret).not.toContain(secret)
   })
+
+  it.each([
+    ['a file that has none', budget, null],
+    ['its owner', { ...budget, password: passwordHash }, owner],
+  ])(
+    'leaves out a password nobody checked: for %s',
+    async (_case, file, session) => {
+      mocks.session = session
+      const { html, island } = await open(file, 'typed for another file')
+      expect(island?.file.name).toBe(budget.name)
+      expect(island).not.toHaveProperty('verifiedPassword')
+      expect(html).not.toMatch(/typed.for.another.file/)
+    }
+  )
 
   it('sends a stand-in for a hidden filename', async () => {
     mocks.sharing = { showFilename: false }

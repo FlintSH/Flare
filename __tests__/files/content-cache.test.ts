@@ -6,9 +6,10 @@ import {
 } from '@/app/api/files/[id]/download/route'
 import { hashSync } from 'bcryptjs'
 import { Readable } from 'node:stream'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { configureAuditWriter } from '@/lib/audit'
+import { cacheHeaders } from '@/lib/files/delivery'
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
@@ -21,7 +22,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({ getAccessSession: mocks.session }))
 vi.mock('@/lib/database/prisma', () => ({
-  prisma: { file: { findUnique: mocks.findUnique, update: mocks.update } },
+  prisma: {
+    file: { findUnique: mocks.findUnique, update: mocks.update },
+    user: { findUnique: async () => null },
+  },
 }))
 vi.mock('@/lib/database/counts', () => ({ countFile: mocks.update }))
 vi.mock('@/lib/storage', () => ({
@@ -54,6 +58,7 @@ const file = {
   size: 1,
   views: 0,
   downloads: 0,
+  uploadOptions: null as Record<string, string> | null,
 }
 
 type Options = {
@@ -122,6 +127,7 @@ beforeEach(() => {
     visibility: 'PUBLIC',
     password: null,
     mimeType: 'video/mp4',
+    uploadOptions: null,
   })
   mocks.session.mockResolvedValue(null)
   mocks.findUnique.mockImplementation(async () => ({ ...file }))
@@ -197,6 +203,42 @@ describe.each(senders)('$route', ({ route, publicCache, send }) => {
       status: 404,
       cache: 'private, no-store',
     })
+  })
+})
+
+describe('a public file with an expiry', () => {
+  const [{ send }] = senders
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: new Date('2030-01-01T10:00:00Z'),
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is kept by no cache for longer than it lasts', async () => {
+    file.uploadOptions = { expiresAt: '2030-01-01T10:01:30.900Z' }
+    expect(await cacheControl(send({}))).toEqual({
+      status: 200,
+      cache: 'public, max-age=0, must-revalidate, s-maxage=90',
+    })
+    expect(cacheHeaders(file, 'public, max-age=31536000, immutable')).toEqual({
+      'Cache-Control': 'public, max-age=90, immutable',
+    })
+  })
+
+  it('is cached as any other once its expiry was applied', async () => {
+    file.uploadOptions = {
+      expiresAt: '2029-01-01T10:00:00.000Z',
+      lastAppliedExpiryEvent: 'event-1',
+    }
+    expect((await cacheControl(send({}))).cache).toBe(VIDEO_CACHE)
+    // 3.2.2 and earlier kept that mark when the file got another one.
+    file.uploadOptions.expiresAt = '2030-01-01T10:01:30.900Z'
+    expect((await cacheControl(send({}))).cache).toContain('s-maxage=90')
   })
 })
 

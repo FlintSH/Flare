@@ -2,13 +2,19 @@ import type { ApiToken, Prisma } from '@prisma/client'
 
 import { setAuditActor } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
+import {
+  type ConfigRevision,
+  noteRequestConfigRevision,
+  withConfigRevision,
+} from '@/lib/config'
 import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
+import { requestPathname } from '@/lib/http/request'
+import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 import {
   TOKEN_PREFIX,
   hashApiToken,
-  tokenAllowsRequest,
   tokenUsable,
 } from '@/lib/integrations/tokens'
 import type { RoleSummary } from '@/lib/permissions/catalog'
@@ -17,6 +23,7 @@ import {
   ACCOUNT_COLUMNS,
   type Account,
   type AccountRead,
+  accountForSession,
   accountFrom,
   accountSelect,
   everyoneRole,
@@ -66,39 +73,70 @@ type TokenRead = Pick<
   | 'lastUsedAt'
 >
 
+type TokenFound = {
+  token: TokenRead
+  user: Omit<AccountRead, 'everyone'>
+  everyone: RoleSummary | null
+}
+
 /** A named token and its account, in one read. */
 function findToken(hash: string) {
-  return viaDirectPool<{
-    token: TokenRead
-    user: Omit<AccountRead, 'everyone'>
-    everyone: RoleSummary | null
-  } | null>(
+  return viaDirectPool<
+    | {
+        direct: true
+        found: TokenFound | null
+        configRev: ConfigRevision | null
+      }
+    | {
+        direct: false
+        found: TokenFound | null
+        emailConfig: Awaited<ReturnType<typeof getEmailConfig>>
+      }
+  >(
     async (query) => {
       const [row] = await query<
-        AccountRead & Omit<TokenRead, 'id'> & { tokenId: string }
+        AccountRead &
+          Omit<TokenRead, 'id'> & {
+            tokenId: string
+            configId: string | null
+            configXmin: string | null
+          }
       >(
         `SELECT ${ACCOUNT_COLUMNS}, t."id" AS "tokenId", to_json(t."scopes") AS "scopes",
-           t."profileId", t."uploadOptions", t."expiresAt", t."revokedAt", t."lastUsedAt"
-         FROM "ApiToken" t JOIN "User" u ON u."id" = t."userId" WHERE t."hash" = $1`,
+           t."profileId", t."uploadOptions", t."expiresAt", t."revokedAt", t."lastUsedAt",
+           c."id" AS "configId", c.xmin::text AS "configXmin"
+         FROM "ApiToken" t JOIN "User" u ON u."id" = t."userId"
+         LEFT JOIN "Config" c ON c."key" = 'flare_config'
+         WHERE t."hash" = $1`,
         [hash]
       )
-      return row
-        ? {
-            token: { ...row, id: row.tokenId },
-            user: row,
-            everyone: row.everyone,
-          }
-        : null
+      if (!row) return { direct: true, found: null, configRev: null }
+      const { configId, configXmin, ...rest } = row
+      return {
+        direct: true,
+        found: {
+          token: { ...rest, id: rest.tokenId },
+          user: rest,
+          everyone: rest.everyone,
+        },
+        configRev:
+          configId && configXmin ? { id: configId, xmin: configXmin } : null,
+      }
     },
     async () => {
-      const [token, everyone] = await Promise.all([
+      const [token, everyone, emailConfig] = await Promise.all([
         prisma.apiToken.findUnique({
           where: { hash },
           include: { user: { select: accountSelect } },
         }),
         everyoneRole(),
+        getEmailConfig(),
       ])
-      return token && { token, user: token.user, everyone }
+      return {
+        direct: false,
+        found: token ? { token, user: token.user, everyone } : null,
+        emailConfig,
+      }
     }
   )
 }
@@ -107,18 +145,23 @@ export async function getAuthenticatedUser(
   req: Request
 ): Promise<AuthenticatedUser | null> {
   // HTTP authentication schemes are case-insensitive; token values are not.
-  const suppliedToken = /^Bearer +(.+)$/i.exec(
-    req.headers.get('authorization') ?? ''
-  )?.[1]
+  const authHeader = req.headers.get('authorization')
+  const suppliedToken = authHeader
+    ? /^Bearer +(.+)$/i.exec(authHeader)?.[1]
+    : undefined
   // A named bearer token always uses its own authority, even if cookies coexist.
   if (suppliedToken?.startsWith(TOKEN_PREFIX)) {
-    const [found, emailConfig] = await Promise.all([
-      findToken(hashApiToken(suppliedToken)),
-      getEmailConfig(),
-    ])
+    const requiredScope = requiredApiScope(req.method, requestPathname(req))
+    if (!requiredScope) return null
+    const result = await findToken(hashApiToken(suppliedToken))
+    const found = result.found
     const token = found?.token
-    if (!token || !tokenUsable(token) || !tokenAllowsRequest(token.scopes, req))
+    if (!token || !tokenUsable(token) || !token.scopes.includes(requiredScope))
       return null
+    const emailConfig = result.direct
+      ? (noteRequestConfigRevision(result.configRev),
+        await withConfigRevision(result.configRev, getEmailConfig))
+      : result.emailConfig
     const account = accountFrom(found.user, [found.everyone, emailConfig])
     if (account.emailAccessRequired) return null
     setAuditActor({ id: account.id, name: account.name, tokenId: token.id })
@@ -130,9 +173,26 @@ export async function getAuthenticatedUser(
       !token.lastUsedAt ||
       now.getTime() - token.lastUsedAt.getTime() >= LAST_USED_TOUCH_INTERVAL_MS
     ) {
-      await prisma.apiToken
-        .update({ where: { id: token.id }, data: { lastUsedAt: now } })
-        .catch(() => {})
+      const cutoff = new Date(now.getTime() - LAST_USED_TOUCH_INTERVAL_MS)
+      // Like a session's activity, it never waits for a locked row.
+      await viaDirectPool<unknown>(
+        (query) =>
+          query(
+            `UPDATE "ApiToken" SET "lastUsedAt" = $2::text::timestamptz AT TIME ZONE 'UTC'
+             WHERE "id" = (
+               SELECT "id" FROM "ApiToken"
+               WHERE "id" = $1 AND ("lastUsedAt" IS NULL OR "lastUsedAt" < $3::text::timestamptz AT TIME ZONE 'UTC')
+               FOR NO KEY UPDATE SKIP LOCKED
+             )`,
+            [token.id, now.toISOString(), cutoff.toISOString()],
+            'write'
+          ),
+        () =>
+          prisma.apiToken.update({
+            where: { id: token.id },
+            data: { lastUsedAt: now },
+          })
+      ).catch(() => {})
     }
     return {
       ...authenticated(account, 'token'),
@@ -145,8 +205,11 @@ export async function getAuthenticatedUser(
     }
   }
   const session = await getAccessSession(req)
-  if (session?.user)
+  if (session?.user) {
+    const cached = accountForSession(session)
+    if (cached) return authenticated(cached, 'session')
     return accountUser(await sessionAccount(session.user.id), 'session')
+  }
   if (suppliedToken)
     return accountUser(
       await loadAccount({ uploadToken: suppliedToken }),

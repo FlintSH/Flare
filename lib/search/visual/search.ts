@@ -140,5 +140,6 @@ export async function visualMatchIds(
   userId: string,
   query: string | null | undefined
 ): Promise<string[]> {
+  if (!query) return []
   return (await visualMatches(userId, query)).map(({ fileId }) => fileId)
 }

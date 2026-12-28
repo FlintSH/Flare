@@ -50,6 +50,31 @@ describe('fileKind', () => {
     expect(fileIcon({ name: 'index.ts', mimeType: 'video/mp2t' })).toBe('code')
   })
 
+  // An upload in parts keeps the type its client sent.
+  it('reads a type with parameters or capitals like the bare type', () => {
+    const plain = [
+      ['data.json', 'application/json'],
+      ['report.pdf', 'application/pdf'],
+      ['notes.md', 'application/octet-stream'],
+      ['page', 'text/html'],
+      ['files', 'application/zip'],
+    ]
+    for (const [name, mimeType] of plain)
+      for (const sent of [
+        `${mimeType}; charset=utf-8`,
+        `${mimeType} ;v=1`,
+        mimeType.toUpperCase(),
+      ]) {
+        const file = { name, mimeType: sent }
+        const bare = { name, mimeType }
+        expect(fileKind(file), sent).toEqual(fileKind(bare))
+        expect(fileIcon(file), sent).toBe(fileIcon(bare))
+        expect(fileTypeDescription(file), sent).toBe(fileTypeDescription(bare))
+        expect(fileTypeLabel(sent), sent).toBe(fileTypeLabel(mimeType))
+        expect(fileTypeGroup(sent), sent).toBe(fileTypeGroup(mimeType))
+      }
+  })
+
   it('lets a media type win over an archive name', () => {
     expect(fileKind({ name: 'photo.zip', mimeType: 'image/png' }).kind).toBe(
       'image'

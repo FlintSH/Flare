@@ -173,6 +173,12 @@ describe('anchored image navigation API', () => {
     expect(mocks.transactionFile.findMany).not.toHaveBeenCalled()
   })
 
+  it('returns that 404 for an anchor with a null byte, which PostgreSQL refuses', async () => {
+    const response = await request({ galleryAnchor: `${anchor.id}\0` })
+    expect(response.status).toBe(404)
+    expect(mocks.transaction).not.toHaveBeenCalled()
+  })
+
   it.each(['next', 'previous'])(
     'returns the current anchor rank at an empty %s boundary',
     async (galleryDirection) => {

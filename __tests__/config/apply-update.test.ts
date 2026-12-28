@@ -120,6 +120,22 @@ describe('saving storage settings', () => {
     })
   })
 
+  it('ignores a __proto__ key, which would move the saved keys to another endpoint', async () => {
+    const { endpoint: _none, ...amazon } = s3
+    const { tx, saved } = transaction(
+      withStorage({ provider: 's3', s3: amazon })
+    )
+    await applyConfigUpdate(
+      tx,
+      change(
+        JSON.parse(
+          '{"general":{"storage":{"s3":{"__proto__":{"endpoint":"https://elsewhere.test"}}}}}'
+        )
+      )
+    )
+    expect((saved[0] as Saved).settings.general.storage.s3).toEqual(amazon)
+  })
+
   it('keeps completing an endpoint without a scheme as HTTPS', async () => {
     const { tx, saved } = transaction(withStorage({ s3 }))
     await applyConfigUpdate(

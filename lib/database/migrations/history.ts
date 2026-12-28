@@ -225,3 +225,24 @@ export async function recordApplied(
     name
   )
 }
+
+/** Records a batch of migrations applied together on a fresh database, in order. */
+export async function recordBatchApplied(
+  db: Queryable,
+  migrations: Array<{ name: string; script: string }>
+): Promise<void> {
+  if (migrations.length === 0) return
+  const payload = JSON.stringify(
+    migrations.map(({ name, script }) => ({
+      id: randomUUID(),
+      checksum: checksum(script),
+      name,
+    }))
+  )
+  await db.$executeRawUnsafe(
+    `INSERT INTO _prisma_migrations (id, checksum, started_at, finished_at, migration_name, applied_steps_count)
+     SELECT x.id, x.checksum, clock_timestamp(), clock_timestamp(), x.name, 1
+     FROM jsonb_to_recordset($1::text::jsonb) AS x(id text, checksum text, name text)`,
+    payload
+  )
+}

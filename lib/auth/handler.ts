@@ -1,5 +1,6 @@
-import { getConfig } from '@/lib/config'
-import { isOidcProviderConfigured } from '@/lib/config/oidc'
+import { getConfig, readConfig } from '@/lib/config'
+import { isOidcProviderConfigured, oidcIssuer } from '@/lib/config/oidc'
+import { prisma } from '@/lib/database/prisma'
 import { HttpError } from '@/lib/http/errors'
 import { readBody } from '@/lib/http/request'
 import { createLogger } from '@/lib/logger'
@@ -28,6 +29,7 @@ import {
   completeOidcCallback,
   startOidcAuthorization,
 } from './oidc'
+import { SecurityError } from './security/shared'
 import { sessionFor } from './server'
 import { BROWSER_SESSION_SECONDS, signOutBrowserSession } from './sessions'
 import { SIGN_IN_PATH, SignInError } from './sign-in'
@@ -61,10 +63,13 @@ function resolveCallbackUrl(
   if (!candidate) return baseUrl
   const trimmed = candidate.trim()
   if (!trimmed) return baseUrl
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return `${baseUrl}${trimmed}`
-  }
-  const parsed = URL.parse(trimmed)
+  // A path is parsed too: the address goes into a header, which can't hold
+  // every character a path arrives with.
+  const parsed = URL.parse(
+    trimmed.startsWith('/') && !trimmed.startsWith('//')
+      ? `${baseUrl}${trimmed}`
+      : trimmed
+  )
   return parsed?.origin === baseUrl ? parsed.href : baseUrl
 }
 
@@ -310,27 +315,30 @@ async function handleCredentialsCallback(
   const errorRedirect = (code: string) =>
     `${baseUrl}${SIGN_IN_PATH}?error=${encodeURIComponent(code)}`
 
-  let user
+  let token
   try {
-    user = await provider.authorize(body, request.headers)
+    const user = await provider.authorize(body, request.headers)
+    token = user && (await startSession(user, provider.id, request.headers))
   } catch (error) {
     const code = Object.values(SignInError).find(
       (known) => error instanceof Error && error.message === known
     )
-    // Not an answer to the sign-in, such as a database failure.
-    if (!code) throw error
-    return redirectOrJson(errorRedirect(code), returnJson, {
-      statusForJson: 401,
-    })
+    // A SecurityError: the account's sessions ended while it was signing in.
+    // Anything else is no answer to the sign-in, such as a database failure.
+    if (!code && !(error instanceof SecurityError)) throw error
+    return redirectOrJson(
+      errorRedirect(code ?? 'CredentialsSignin'),
+      returnJson,
+      { statusForJson: 401 }
+    )
   }
 
-  if (!user) {
+  if (!token) {
     return redirectOrJson(errorRedirect('CredentialsSignin'), returnJson, {
       statusForJson: 401,
     })
   }
 
-  const token = await startSession(user, provider.id, request.headers)
   return redirectOrJson(callbackUrl, returnJson, {
     setCookies: await sessionCookies(token, cookies, secret, secure),
   })
@@ -487,6 +495,7 @@ async function handleOidcCallback(
   }
 
   let profile
+  let saved
   try {
     const completed = await completeOidcCallback({
       oidc,
@@ -499,6 +508,14 @@ async function handleOidcCallback(
       iss: url.searchParams.get('iss'),
     })
     profile = completed.profile
+    // The provider can take many seconds to answer, and getConfig keeps the
+    // settings this request started with.
+    saved = (await readConfig(prisma)).settings.general.oidc
+    if (
+      !isOidcProviderConfigured(saved) ||
+      oidcIssuer(saved) !== oidcIssuer(oidc)
+    )
+      throw new Error('SSO was turned off or its issuer changed meanwhile')
   } catch (error) {
     logSsoFailure('callback', 'OAuthCallback', error)
     return redirectResponse(
@@ -507,11 +524,22 @@ async function handleOidcCallback(
     )
   }
 
-  const signIn = await resolveSsoSignIn(profile, request.headers)
+  const signIn = await resolveSsoSignIn(profile, saved, request.headers)
   if ('refusal' in signIn)
     return redirectResponse(signIn.refusal, clearedTransient)
 
-  const token = await startSession(signIn.user, 'oidc', request.headers)
+  let token
+  try {
+    token = await startSession(signIn.user, 'oidc', request.headers)
+  } catch (error) {
+    // The account's sessions ended while it was signing in.
+    if (!(error instanceof SecurityError)) throw error
+    logSsoFailure('callback', 'OAuthCallback', error)
+    return redirectResponse(
+      `${SIGN_IN_PATH}?error=OAuthCallback`,
+      clearedTransient
+    )
+  }
   const callbackUrl = resolveCallbackUrl(
     cookies.get(names.callbackUrl),
     baseUrl

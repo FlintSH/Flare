@@ -18,6 +18,16 @@ const DEFAULT_IDLE_TIMEOUT_SECONDS = 30
 const DEFAULT_CONNECTION_TIMEOUT_SECONDS = 10
 /** How long requests skip the pool after it fails to connect. */
 const PAUSE_MS = 30_000
+/**
+ * The longest a read waits for a lock. One that also counts a view meets them
+ * whenever writes do, as while an index is built.
+ */
+const LOCK_TIMEOUT_MS = 100
+/**
+ * Most characters of SQL one connection keeps prepared. PostgreSQL holds every
+ * different statement until the connection closes, in about 30 bytes for each.
+ */
+const PREPARED_MAX = 500_000
 
 /** Checks the connection and that the schema Prisma uses is the one it sees. */
 const PROBE_SQL = 'SELECT 1 FROM "File" LIMIT 0'
@@ -44,12 +54,14 @@ export type DirectPoolSetup =
 
 /**
  * Runs one parameterized query on the direct pool. A `write` runs on
- * connections of its own, so one that waits never holds up a read.
+ * connections of its own, so one that waits never holds up a read. The others
+ * fail rather than wait long for a lock, and wait behind a `long` one only when
+ * every connection runs one.
  */
 export type DirectQuery = <R = Record<string, unknown>>(
   text: string,
   values: unknown[],
-  kind?: 'write'
+  kind?: 'write' | 'long'
 ) => Promise<R[]>
 
 // Prisma ignores these, or they tune only its own pool, so the direct pool
@@ -94,9 +106,8 @@ function poolSize(
  * escaping embedded double quotes as `""` and rejecting empty/NUL inputs.
  */
 function formatQuotedSchema(schema: string): string | null {
-  const trimmed = schema.trim()
-  if (!trimmed || trimmed.includes('\0')) return null
-  return `"${trimmed.replace(/"/g, '""')}"`
+  if (!schema || schema.includes('\0')) return null
+  return `"${schema.replace(/"/g, '""')}"`
 }
 
 function decode(part: string): string | null {
@@ -128,9 +139,10 @@ export function planDirectPool(
 
   const username = decode(url.username)
   const password = decode(url.password)
-  const database = decode(url.pathname.split('/')[1] ?? '')
-  if (!username || password === null || database === null)
+  if (!username || password === null)
     return off('DATABASE_URL has no user name, or one it cannot decode')
+  // Prisma takes the name as it stands in the URL, without decoding it.
+  const database = url.pathname.split('/')[1]
 
   // A host in brackets is an IPv6 address.
   const hostname = url.hostname.replace(/^\[(.*)\]$/, '$1')
@@ -241,7 +253,23 @@ export function planDirectPool(
   }
 }
 
-type DirectClient = { sql: BunSqlClient; running: number }
+type DirectClient = {
+  sql: BunSqlClient
+  running: number
+  /** The different statements it has run, and how many characters they have. */
+  statements: Set<string>
+  prepared: number
+}
+
+const directClient = (sql: BunSqlClient): DirectClient => ({
+  sql,
+  running: 0,
+  statements: new Set(),
+  prepared: 0,
+})
+
+/** What a long query adds to `running`, where any other adds 1. */
+const LONG_QUERY = 1000
 
 /**
  * Bun.SQL opens every connection of a pool at its first query. Each client
@@ -253,30 +281,51 @@ type DirectClient = { sql: BunSqlClient; running: number }
 class DirectPool {
   private readonly clients: DirectClient[]
   private readonly writers: DirectClient[] = []
+  readonly run: DirectQuery
 
   constructor(
-    private readonly open: () => BunSqlClient,
+    private readonly open: (place: number, writes: boolean) => BunSqlClient,
     private readonly max: number,
     first: BunSqlClient
   ) {
-    this.clients = [{ sql: first, running: 0 }]
+    this.clients = [directClient(first)]
+    this.run = (text, values, kind) => this.query(text, values, kind)
   }
 
   async query<R>(
     text: string,
     values: unknown[],
-    kind?: 'write'
+    kind?: 'write' | 'long'
   ): Promise<R[]> {
-    const client =
+    const weight = kind === 'long' ? LONG_QUERY : 1
+    const [clients, max] =
       kind === 'write'
-        ? this.pick(this.writers, Math.min(this.max, WRITE_MAX))
-        : this.pick(this.clients, this.max)
-    client.running++
+        ? [this.writers, Math.min(this.max, WRITE_MAX)]
+        : [this.clients, this.max]
+    const client = this.pick(clients, max)
+    client.running += weight
+    this.prepare(clients, client, text)
     try {
       return Array.from(await client.sql.unsafe(text, values))
     } finally {
-      client.running--
+      client.running -= weight
+      if (client.prepared > PREPARED_MAX && client.running === 0)
+        void client.sql.close().catch(() => {})
     }
+  }
+
+  /** A client with too much prepared leaves its place to a new one. */
+  private prepare(clients: DirectClient[], client: DirectClient, text: string) {
+    if (client.statements.has(text)) return
+    client.statements.add(text)
+    client.prepared += text.length
+    if (client.prepared <= PREPARED_MAX) return
+    const place = clients.indexOf(client)
+    clients[place] = this.openAt(clients, place)
+  }
+
+  private openAt(clients: DirectClient[], place: number) {
+    return directClient(this.open(place, clients === this.writers))
   }
 
   private pick(clients: DirectClient[], max: number) {
@@ -286,7 +335,7 @@ class DirectPool {
       if (client.running < least.running) least = client
     }
     if (clients.length >= max) return least
-    const added = { sql: this.open(), running: 0 }
+    const added = this.openAt(clients, clients.length)
     clients.push(added)
     return added
   }
@@ -331,17 +380,23 @@ function retryable(error: unknown): boolean {
   if (code?.startsWith('ERR_POSTGRES_CONNECTION_')) return true
   const state = (error as { errno?: unknown } | null)?.errno
   // Too many connections, the server starting or shutting down, or tables
-  // that migrations have yet to create.
+  // that migrations have yet to create or have locked.
   return (
     typeof state === 'string' &&
-    (state.startsWith('53') || state.startsWith('57P') || state === '42P01')
+    (state.startsWith('53') ||
+      state.startsWith('57P') ||
+      state === '42P01' ||
+      state === '55P03')
   )
 }
 
 async function openPool(plan: DirectPoolPlan): Promise<DirectPool> {
   const SqlCtor = getBunSqlConstructor()!
   const ca = plan.caFile ? readFileSync(plan.caFile, 'utf8') : undefined
-  const start = async (useTls: boolean) => {
+  const start = async (
+    useTls: boolean,
+    limitLocks = true
+  ): Promise<DirectPool> => {
     const options: BunSqlOptions = {
       ...plan.options,
       max: 1,
@@ -351,19 +406,33 @@ async function openPool(plan: DirectPoolPlan): Promise<DirectPool> {
           ? { rejectUnauthorized: true, ...(ca ? { ca } : {}) }
           : { rejectUnauthorized: false },
     }
-    const first = new SqlCtor({ idleTimeout: 0, ...options })
+    const open = (place: number, writes: boolean) =>
+      new SqlCtor({
+        idleTimeout: place === 0 ? 0 : DEFAULT_IDLE_TIMEOUT_SECONDS,
+        ...options,
+        ...(limitLocks &&
+          !writes && {
+            connection: {
+              ...options.connection,
+              lock_timeout: LOCK_TIMEOUT_MS,
+            },
+          }),
+      })
+    const first = open(0, false)
     try {
       await first.unsafe(PROBE_SQL, [])
     } catch (error) {
       await first.close().catch(() => {})
+      // A pooler such as PgBouncer refuses a setting it doesn't know.
+      if (
+        limitLocks &&
+        errorCode(error) === 'ERR_POSTGRES_SERVER_ERROR' &&
+        !retryable(error)
+      )
+        return start(useTls, false)
       throw error
     }
-    return new DirectPool(
-      () =>
-        new SqlCtor({ idleTimeout: DEFAULT_IDLE_TIMEOUT_SECONDS, ...options }),
-      plan.max,
-      first
-    )
+    return new DirectPool(open, plan.max, first)
   }
   if (plan.tls === 'disable') return start(false)
   try {
@@ -424,9 +493,12 @@ function readyPool(): DirectPool | null {
   if (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true')
     return null
   if (!getBunSqlConstructor() || !process.env.DATABASE_URL?.trim()) return null
-  const now = Date.now()
-  if (state.status === 'ready' && now >= state.pausedUntil) return state.pool!
-  if (state.status === 'idle' && now >= state.pausedUntil) void connect()
+  if (state.pausedUntil !== 0) {
+    if (Date.now() < state.pausedUntil) return null
+    state.pausedUntil = 0
+  }
+  if (state.status === 'ready') return state.pool!
+  if (state.status === 'idle') void connect()
   return null
 }
 
@@ -470,7 +542,7 @@ export async function viaDirectPool<T>(
   const pool = readyPool()
   if (!pool) return fallback()
   try {
-    return await fast((...query) => pool.query(...query))
+    return await fast(pool.run)
   } catch (error) {
     // An ordinary query error leaves the connection usable. Anything else,
     // such as a refused or dropped connection, pauses the pool.

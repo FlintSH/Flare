@@ -740,6 +740,11 @@ describe('detectLanguage', () => {
     expect(detectLanguage('<!DOCTYPE html>')).toBe('html')
   })
 
+  it('reads JSON behind a byte order mark', () => {
+    expect(detectLanguage('\ufeff[1, 2, 3]')).toBe('json')
+    expect(detectLanguage('\ufeff{"a": 1}')).toBe('json')
+  })
+
   it('reads a single strong line of SQL', () => {
     expect(detectLanguage('SELECT * FROM uploads WHERE size > 1000;')).toBe(
       'sql'
@@ -934,6 +939,12 @@ describe('suggestPasteName', () => {
       )
     ).toBe('cafe-bar-2026-plans.md')
     expect(suggestPasteName('# Résumé tips', 'markdown')).toBe('resume-tips.md')
+  })
+
+  it('finds the heading behind a byte order mark', () => {
+    expect(suggestPasteName('\ufeff# Release notes\n', 'markdown')).toBe(
+      'release-notes.md'
+    )
   })
 
   it('skips headings inside code blocks', () => {

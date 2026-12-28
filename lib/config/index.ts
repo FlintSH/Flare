@@ -18,6 +18,8 @@ import { emailConfigSchema } from '@/lib/email/schema'
 import { HttpError } from '@/lib/http/errors'
 import { stripAdminScopes } from '@/lib/integrations/admin-scopes'
 import { loggers } from '@/lib/logger'
+import { oncePerRequest } from '@/lib/runtime/request-scope'
+import { isSetupComplete } from '@/lib/setup/status'
 import { storageSettingsSchema } from '@/lib/storage/settings'
 import {
   EXPORT_LIFETIME_DEFAULT_HOURS,
@@ -223,6 +225,7 @@ export async function replaceConfig(
       tx,
       isOn ? 'administration-on' : 'administration-off'
     )
+  clearRequestConfigRow()
   return next
 }
 
@@ -262,10 +265,11 @@ export async function replaceSavedConfigSection(
       } as Prisma.InputJsonValue,
     },
   })
+  clearRequestConfigRow()
   return true
 }
 
-type ConfigRevision = { id: string; xmin: string }
+export type ConfigRevision = { id: string; xmin: string }
 type CachedConfigRow = ConfigRevision & {
   /** The saved JSON as read, deep-frozen. Parse it; never edit it. */
   value: unknown
@@ -279,6 +283,81 @@ const cache: {
   /** One value read for concurrent calls that found the same new revision. */
   loading?: ConfigRevision & { promise: Promise<CachedConfigRow | null> }
 } = {}
+
+/**
+ * How long a request reuses the row it read. A queue or worker that a request
+ * starts stays in that request's scope for as long as it runs, so without a
+ * limit it would never see a later change.
+ */
+const REQUEST_CONFIG_MS = 1_000
+
+type RequestConfigSlot = {
+  promise?: Promise<CachedConfigRow | null>
+  revision?: ConfigRevision | null
+  since: number
+}
+
+let inlineRevision: ConfigRevision | null | undefined
+
+function requestConfigSlot(): RequestConfigSlot {
+  const now = performance.now()
+  const slot = oncePerRequest<RequestConfigSlot>('config:row', () => ({
+    since: now,
+  }))
+  if (now - slot.since > REQUEST_CONFIG_MS) {
+    slot.promise = undefined
+    slot.revision = undefined
+    slot.since = now
+  }
+  return slot
+}
+
+function clearRequestConfigRow() {
+  const slot = requestConfigSlot()
+  slot.promise = undefined
+  slot.revision = undefined
+}
+
+/**
+ * The cached, already-validated `"Config"` `(id, xmin)` revision, or `null`
+ * before settings have been loaded and parsed. Callers that combine a live
+ * revision check with a conditional write can match against this revision to
+ * guarantee invalid saved settings never trigger side effects.
+ */
+export function cachedConfigRevision(): ConfigRevision | null {
+  return cache.row?.parsed?.success
+    ? { id: cache.row.id, xmin: cache.row.xmin }
+    : null
+}
+
+/**
+ * Records a live `"Config"` `(id, xmin)` already observed in the current
+ * request's database snapshot, so later `getConfig()` / `getEmailConfig()`
+ * calls in the same request reuse the cached row without a second query.
+ */
+export function noteRequestConfigRevision(
+  revision: ConfigRevision | null
+): void {
+  requestConfigSlot().revision = revision
+}
+
+/**
+ * Runs `run` with a live `"Config"` `(id, xmin)` already read in the caller's
+ * PostgreSQL query, consumed synchronously by the next `readSavedConfigRow()`.
+ */
+export function withConfigRevision<T>(
+  revision: ConfigRevision | null | undefined,
+  run: () => T
+): T {
+  if (revision === undefined) return run()
+  const prev = inlineRevision
+  inlineRevision = revision
+  try {
+    return run()
+  } finally {
+    inlineRevision = prev
+  }
+}
 
 function sameRevision(
   current: ConfigRevision | undefined,
@@ -318,7 +397,7 @@ async function queryRevision(): Promise<ConfigRevision | undefined> {
  */
 function currentRevision() {
   cache.revision ??= new Promise((resolve, reject) =>
-    setImmediate(() => {
+    queueMicrotask(() => {
       cache.revision = undefined
       queryRevision().then(resolve, reject)
     })
@@ -338,13 +417,10 @@ async function readValue(): Promise<CachedConfigRow | null> {
   return next
 }
 
-/**
- * The saved configuration row, reusing the previous read while its revision
- * matches, so a saved change is seen on the next call without an expiry time
- * or explicit invalidation. Database errors propagate.
- */
-export async function readSavedConfigRow(): Promise<CachedConfigRow | null> {
-  const revision = await currentRevision()
+async function loadSavedConfigRow(
+  hinted: ConfigRevision | null | undefined
+): Promise<CachedConfigRow | null> {
+  const revision = hinted !== undefined ? hinted : await currentRevision()
   if (!revision) {
     cache.row = undefined
     return null
@@ -359,12 +435,48 @@ export async function readSavedConfigRow(): Promise<CachedConfigRow | null> {
   return cache.loading.promise
 }
 
-/** Stores the settings a new instance starts with, unless some are saved. */
-export async function saveDefaultConfig(client: ConfigClient) {
-  await client.config.createMany({
-    data: { key: CONFIG_KEY, value: DEFAULT_CONFIG },
+/**
+ * The saved configuration row, reusing the previous read while its revision
+ * matches, so a saved change is seen on the next call without an expiry time
+ * or explicit invalidation. Memoized per HTTP request, for at most
+ * `REQUEST_CONFIG_MS`, and cleared on writes. Database errors propagate.
+ */
+export async function readSavedConfigRow(): Promise<CachedConfigRow | null> {
+  const hinted = inlineRevision
+  if (hinted !== undefined) inlineRevision = undefined
+  const slot = requestConfigSlot()
+  if (slot.promise) return slot.promise
+  const effectiveHint = hinted !== undefined ? hinted : slot.revision
+  if (effectiveHint && cache.row && sameRevision(cache.row, effectiveHint)) {
+    const row = cache.row
+    slot.promise = Promise.resolve(row)
+    return row
+  }
+  const pending = loadSavedConfigRow(effectiveHint)
+  slot.promise = pending
+  pending.catch(() => {
+    if (slot.promise === pending) slot.promise = undefined
+  })
+  return pending
+}
+
+/**
+ * Stores and returns the defaults, unless some settings are saved. An instance
+ * with accounts isn't new but has lost its settings, so its registration stays
+ * closed until an administrator opens it.
+ */
+async function saveDefaultConfig(): Promise<FlareConfig> {
+  let config = DEFAULT_CONFIG
+  if (await isSetupComplete()) {
+    config = structuredClone(DEFAULT_CONFIG)
+    config.settings.general.registrations.enabled = false
+  }
+  await prisma.config.createMany({
+    data: { key: CONFIG_KEY, value: config },
     skipDuplicates: true,
   })
+  clearRequestConfigRow()
+  return config
 }
 
 /**
@@ -375,14 +487,14 @@ export async function saveDefaultConfig(client: ConfigClient) {
  */
 export async function getConfig(): Promise<FlareConfig> {
   const row = await readSavedConfigRow()
-  if (!row) {
-    await saveDefaultConfig(prisma)
-    return DEFAULT_CONFIG
+  if (!row) return saveDefaultConfig()
+  if (!row.parsed) {
+    const parsed = configSchema.safeParse(row.value)
+    if (parsed.success) deepFreeze(parsed.data)
+    row.parsed = parsed
   }
-  row.parsed ??= configSchema.safeParse(row.value)
   if (!row.parsed.success) throw row.parsed.error
-  // Shared by every caller until the row changes, so make it read-only.
-  return deepFreeze(row.parsed.data)
+  return row.parsed.data
 }
 
 /**
@@ -432,8 +544,11 @@ export function isPlainObject(
 function mergeSettings<T>(saved: T, update: unknown): T {
   if (!isPlainObject(saved) || !isPlainObject(update)) return update as T
   const merged: Record<string, unknown> = { ...saved }
-  for (const [key, value] of Object.entries(update))
+  for (const [key, value] of Object.entries(update)) {
+    // Assigning this one sets a prototype, and the schema reads its values too.
+    if (key === '__proto__') continue
     merged[key] = key in saved ? mergeSettings(saved[key], value) : value
+  }
   return merged as T
 }
 

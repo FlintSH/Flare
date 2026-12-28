@@ -64,6 +64,18 @@ describe('upload URL names', () => {
     expect(await urlName('.env')).toBe('env')
   })
 
+  it('shortens a name that a file system would refuse and keeps its extension', async () => {
+    expect(await urlName(`${'a'.repeat(5000)}.PDF`)).toBe(
+      `${'a'.repeat(180)}.pdf`
+    )
+    expect(await urlName(`${'a'.repeat(179)} ${'b'.repeat(100)}.txt`)).toBe(
+      `${'a'.repeat(179)}.txt`
+    )
+    expect(await urlName(`${'a'.repeat(180)}.txt`)).toBe(
+      `${'a'.repeat(180)}.txt`
+    )
+  })
+
   it('applies the same extension rule to randomized names', async () => {
     expect(await urlName('Photo.JPG', true)).toMatch(
       new RegExp(`^${RANDOM}\\.jpg$`)

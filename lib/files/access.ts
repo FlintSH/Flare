@@ -72,7 +72,8 @@ export async function checkFileAccess(
     return { allowed: false, reason: 'private', status: 404 }
   }
 
-  if (file.password && !isOwner && !canModerate) {
+  const storedHash = file.password
+  if (storedHash && !isOwner && !canModerate) {
     if (!providedPassword) {
       return { allowed: false, reason: 'password_required', status: 401 }
     }
@@ -80,7 +81,7 @@ export async function checkFileAccess(
     const requester = options.requester || null
     const verifiedKey = await verifiedFilePasswordKey(
       file.id,
-      file.password,
+      storedHash,
       providedPassword,
       requester
     )
@@ -104,12 +105,14 @@ export async function checkFileAccess(
       const admission = admitFilePasswordAttempt(
         file.id,
         requester,
-        await filePasswordAttempt(file.id, providedPassword)
+        await filePasswordAttempt(file.id, storedHash, providedPassword)
       )
       if (!admission.admitted) return limited(admission.retryAfterSeconds)
       let isPasswordValid = false
       try {
-        isPasswordValid = await verifyPassword(providedPassword, file.password)
+        isPasswordValid = await admission.compare(() =>
+          verifyPassword(providedPassword, storedHash)
+        )
       } finally {
         admission.settle(isPasswordValid)
       }

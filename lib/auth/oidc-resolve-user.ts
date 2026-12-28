@@ -82,8 +82,12 @@ export async function resolveOidcUser(
 
   const existingByEmail = await prisma.user.findUnique({
     where: { email },
-    select: { id: true },
+    select: { id: true, sessionVersion: true, oidcSubject: true },
   })
+
+  // This person's first sign-in in another browser created it just now.
+  if (existingByEmail?.oidcSubject === profile.sub)
+    return { ok: true, user: existingByEmail }
 
   if (existingByEmail) {
     // A verified IdP email proves neither ownership of the local account nor
@@ -99,6 +103,11 @@ export async function resolveOidcUser(
 
   const created = await prisma.$transaction(async (tx) => {
     await lockRoleChanges(tx)
+    const linked = await tx.user.findUnique({
+      where: { oidcSubject: profile.sub },
+      select: { id: true, sessionVersion: true },
+    })
+    if (linked) return linked
     return createAccount(tx, {
       email,
       name: profile.name || email.split('@')[0],

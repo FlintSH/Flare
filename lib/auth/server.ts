@@ -2,7 +2,7 @@ import { setAuditActor } from '@/lib/audit'
 import type { Permission, RoleSummary } from '@/lib/permissions/catalog'
 import { getRequestContext, oncePerRequest } from '@/lib/runtime/request-scope'
 
-import { findSignIn } from './account'
+import { type Account, findSignIn, rememberSessionAccount } from './account'
 import { type AuthJWT, getToken } from './jwt'
 import { noteSessionActivity } from './sessions'
 
@@ -25,13 +25,24 @@ export interface Session {
   expires: string
 }
 
+export { accountForSession } from './account'
+
 /**
- * The session a sign-in cookie's token stands for, from the live account row
- * and browser session record, or null once it has ended. Records the audit actor.
+ * Validates `signIn` against `token`, notes session activity, records the
+ * audit actor, and builds the `Session` object.
  */
-export async function sessionFor(token: AuthJWT): Promise<Session | null> {
-  const signIn = await findSignIn(token)
-  if (!signIn) return null
+export async function sessionFromSignIn(
+  token: AuthJWT,
+  signIn: {
+    account: Account
+    browserSession: {
+      id: string
+      userId: string
+      lastSeenAt: Date
+      expiresAt: Date
+    }
+  }
+): Promise<Session | null> {
   const { account, browserSession } = signIn
   if (
     token.sessionVersion !== account.sessionVersion ||
@@ -42,7 +53,7 @@ export async function sessionFor(token: AuthJWT): Promise<Session | null> {
 
   await noteSessionActivity(browserSession)
   setAuditActor({ id: account.id, name: account.name })
-  return {
+  const session: Session = {
     expires: browserSession.expiresAt.toISOString(),
     user: {
       id: account.id,
@@ -58,6 +69,18 @@ export async function sessionFor(token: AuthJWT): Promise<Session | null> {
       sessionId: browserSession.id,
     },
   }
+  rememberSessionAccount(session, account)
+  return session
+}
+
+/**
+ * The session a sign-in cookie's token stands for, from the live account row
+ * and browser session record, or null once it has ended. Records the audit actor.
+ */
+export async function sessionFor(token: AuthJWT): Promise<Session | null> {
+  const signIn = await findSignIn(token)
+  if (!signIn) return null
+  return sessionFromSignIn(token, signIn)
 }
 
 async function resolveSessionForRequest(
@@ -77,7 +100,7 @@ export async function getServerSession(
 ): Promise<Session | null> {
   const activeContext = getRequestContext()
   const req = request ?? activeContext?.request
-  if (!req) return null
+  if (!req || !req.headers.get('cookie')) return null
 
   if (!request || request === activeContext?.request) {
     return oncePerRequest('auth:session', () => resolveSessionForRequest(req))

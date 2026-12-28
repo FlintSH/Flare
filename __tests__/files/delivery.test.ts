@@ -324,6 +324,65 @@ describe('a stored object that is gone', () => {
   )
 })
 
+describe('a claimed type that no header can hold', () => {
+  it.each([
+    ['a line break', 'text/html\r\nX-Injected: yes'],
+    ['letters outside Latin-1', 'текст/html'],
+  ])('is sent as plain bytes: %s', async (_case, mimeType) => {
+    state.files = [row({ mimeType })]
+    const share = {
+      params: Promise.resolve({ userUrlId: 'abc12', filename: 'my-notes.txt' }),
+    }
+    const raw = (init?: RequestInit) =>
+      rawGET(get('/abc12/my-notes.txt/raw', init), share)
+    const answers = [
+      await raw(),
+      await raw({ method: 'HEAD' }),
+      await raw({ headers: { range: 'bytes=0-2' } }),
+      await contentGET(get('/api/files/abc12/my-notes.txt'), {
+        params: Promise.resolve({ path: ['abc12', 'my-notes.txt'] }),
+      }),
+      await downloadGET(get('/api/files/file-1/download'), byId('file-1')),
+    ]
+    expect(answers.map(({ status }) => status)).toEqual([
+      200, 200, 206, 200, 200,
+    ])
+    for (const { headers } of answers) {
+      expect(headers.get('content-type')).toBe('application/octet-stream')
+      expect(headers.get('x-content-type-options')).toBe('nosniff')
+      expect(headers.has('x-injected')).toBe(false)
+    }
+    expect(await answers[0].text()).toBe(bytes.toString())
+  })
+
+  it('is not asked of a bucket that sends the download itself', async () => {
+    state.files = [row({ mimeType: 'текст/html' })]
+    const signed = vi.fn(async () => 'https://bucket.example/signed')
+    state.provider = { ...memoryStorage(), getDownloadUrl: signed }
+    const response = await downloadGET(
+      get('/api/files/file-1/download'),
+      byId('file-1')
+    )
+    expect(response.status).toBe(302)
+    expect(signed).toHaveBeenCalledWith(
+      'uploads/abc12/key/notes.txt',
+      'notes.txt',
+      'application/octet-stream'
+    )
+  })
+
+  it.each([
+    ['text/html; charset="ü"; a=b, x/y', 'text/html; charset="ü"; a=b, x/y'],
+    ['image/png\n', 'image/png'],
+  ])('leaves any other type alone: %j', async (mimeType, sent) => {
+    state.files = [row({ mimeType })]
+    const response = await contentGET(get('/api/files/abc12/my-notes.txt'), {
+      params: Promise.resolve({ path: ['abc12', 'my-notes.txt'] }),
+    })
+    expect(response.headers.get('content-type')).toBe(sent)
+  })
+})
+
 describe('downloads', () => {
   it('read a POST password from the JSON body and ignore Range on POST', async () => {
     state.files = [row({ password: passwordHash })]

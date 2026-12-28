@@ -40,6 +40,19 @@ describe('single byte-range parsing', () => {
     expect(parseByteRange('bytes =0-1, 4-5', 100)).toBeNull()
   })
 
+  it('refuses a header padded with spaces without trying every split of them', () => {
+    const spaces = ' '.repeat(60_000)
+    const started = performance.now()
+    for (const header of [
+      `bytes=${spaces}x`,
+      `bytes${spaces}x`,
+      `bytes=0${spaces}x`,
+      `bytes=0-${spaces}x`,
+    ])
+      expect(parseByteRange(header, 100)).toBeNull()
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   it('clamps ranges that run past the end of the file', () => {
     expect(parseByteRange('bytes=50-500', 100)).toEqual({ start: 50, end: 99 })
     expect(parseByteRange('bytes=0-999999999999999999999', 100)).toEqual({

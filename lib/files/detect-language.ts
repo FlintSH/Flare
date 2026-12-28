@@ -496,9 +496,11 @@ function linesOf(text: string) {
  */
 export function detectLanguage(text: string): Language {
   // Only the start is read, however long the paste.
-  const head = text.trimStart().slice(0, MAX_CHARS).trimEnd()
+  const start = text.trimStart()
+  const head = start.slice(0, MAX_CHARS).trimEnd()
   if (!head) return 'text'
-  if (isJson(text, head)) return 'json'
+  // Trimmed of a byte order mark too, which `JSON.parse` refuses.
+  if (isJson(start, head)) return 'json'
   if (head.startsWith('#!'))
     return shebangLanguage(head.split('\n', 1)[0]) ?? 'text'
   if (
@@ -596,7 +598,8 @@ function slug(title: string) {
 /** A Markdown document's first level 1 or 2 heading, outside code blocks. */
 function markdownTitle(text: string) {
   let fenced = false
-  for (const line of text.slice(0, MAX_CHARS).split('\n', MAX_LINES)) {
+  const start = text.slice(0, MAX_CHARS).replace(/^\ufeff/, '')
+  for (const line of start.split('\n', MAX_LINES)) {
     if (FENCE.test(line)) fenced = !fenced
     const heading = !fenced && /^ {0,3}#{1,2}[ \t]+(.+)$/.exec(line)
     if (heading) return heading[1].replace(/[ \t]#+\s*$/, '')

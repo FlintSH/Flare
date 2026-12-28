@@ -5,21 +5,29 @@ import { HttpError } from '@/lib/http/errors'
 import { isWrite, readJson } from '@/lib/http/request'
 import type { RouteContract } from '@/lib/http/route'
 
-import { SECURITY_CODE_MAX_LENGTH } from './policy'
+import { SECURITY_CODE_MAX_LENGTH, isStorable } from './policy'
 import { securityLimit } from './shared'
 
 export const proofSchema = z.object({
   password: z.string().max(256).optional(),
   code: z.string().max(SECURITY_CODE_MAX_LENGTH).optional(),
 })
-export const passkeyName = z.string().trim().min(1).max(64)
+export const passkeyName = z.string().trim().min(1).max(64).refine(isStorable)
+export const challengeId = z.string().min(20).max(100).refine(isStorable)
 export const challengeResponseSchema = z.object({
-  challengeId: z.string().min(20).max(100),
+  challengeId,
   response: z.looseObject({
     id: z.string().min(1).max(2048),
     rawId: z.string(),
     type: z.literal('public-key'),
-    response: z.record(z.string(), z.unknown()),
+    response: z.looseObject({
+      // An unsigned hint, so a list that can't be saved counts as none.
+      transports: z
+        .array(z.string().regex(/^[\w-]{1,32}$/))
+        .max(16)
+        .optional()
+        .catch(undefined),
+    }),
     clientExtensionResults: z.record(z.string(), z.unknown()),
   }),
 })

@@ -372,6 +372,25 @@ describe('auth protocol handler (/api/auth/*)', () => {
     )
   })
 
+  it.each([
+    ['/日本?q=é#😀', '/%E6%97%A5%E6%9C%AC?q=%C3%A9#%F0%9F%98%80'],
+    ['/a\r\nX-Added: 1', '/aX-Added:%201'],
+    ['/a\0b\x7f', '/a%00b%7F'],
+  ])('signs out to the callback path %j', async (callbackUrl, path) => {
+    const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+    const response = await handleAuthRequest(
+      new Request(`${APP}/api/auth/signout`, {
+        method: 'POST',
+        headers: {
+          cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+        },
+        body: new URLSearchParams({ csrfToken, callbackUrl }),
+      })
+    )
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(`${APP}${path}`)
+  })
+
   it('rejects credentials callback with 403 on missing CSRF and returns 401 on invalid credentials', async () => {
     const { csrfToken, cookieValue } = createCsrfToken(SECRET)
     const names = authCookieNames(false)
@@ -474,6 +493,34 @@ describe('auth protocol handler (/api/auth/*)', () => {
         expect(mocks.recordAudit).not.toHaveBeenCalled()
       }
     )
+  })
+
+  it('refuses a sign-in whose account ended its sessions meanwhile', async () => {
+    // The password was checked under version 1; the account is at 2 by now.
+    const authorize = vi
+      .spyOn(credentialSignIns[0], 'authorize')
+      .mockResolvedValueOnce({ id: 'u-1', sessionVersion: 1 })
+    db.$transaction.mockImplementationOnce(
+      (run: (tx: typeof db) => Promise<unknown>) => run(db)
+    )
+    db.$queryRaw.mockResolvedValueOnce([])
+    const { csrfToken, cookieValue } = createCsrfToken(SECRET)
+    const response = await handleAuthRequest(
+      new Request(`${APP}/api/auth/callback/credentials`, {
+        method: 'POST',
+        headers: {
+          cookie: `${authCookieNames(false).csrfToken}=${cookieValue}`,
+        },
+        body: new URLSearchParams({ csrfToken, json: 'true' }),
+      })
+    )
+    authorize.mockRestore()
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({
+      url: `${APP}/auth/login?error=CredentialsSignin`,
+    })
+    expect(response.headers.getSetCookie()).toEqual([])
+    expect(db.browserSession.create).not.toHaveBeenCalled()
   })
 
   it('reads and memoizes session in getServerSession via RequestContext ALS', async () => {

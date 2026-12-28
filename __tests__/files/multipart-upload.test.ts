@@ -123,6 +123,48 @@ describe('multipart uploads', () => {
     })
   })
 
+  // `curl -F password=@pw.txt` sends the password as a file, and a part of the
+  // type application/octet-stream is one even without a filename.
+  it.each([
+    'name="password"; filename="pw.txt"',
+    'name="password"\r\nContent-Type: application/octet-stream',
+    'name="file"; filename="second.txt"',
+  ])('refuses a second file instead of ignoring it: %j', async (headers) => {
+    const end = `--${boundary}--\r\n`
+    const payload = Buffer.concat([
+      multipart(Buffer.from('report.txt')).subarray(0, -end.length),
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; ${headers}\r\n\r\nopen sesame\r\n${end}`
+      ),
+    ])
+    await expect(parse(payload, destination)).rejects.toMatchObject({
+      status: 400,
+      message: 'Send one file per request, and every option as a text field.',
+    })
+  })
+
+  it('ignores the file inputs a form leaves empty, before and after the file', async () => {
+    const unused = (name: string) =>
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename=""\r\nContent-Type: application/octet-stream\r\n\r\n\r\n`
+      )
+    const end = Buffer.from(`--${boundary}--\r\n`)
+    const result = await parse(
+      Buffer.concat([
+        unused('cover'),
+        multipart(Buffer.from('report.txt')).subarray(0, -end.length),
+        unused('second'),
+        unused('file'),
+        end,
+      ]),
+      destination
+    )
+    expect(result).toMatchObject({
+      upload: { displayName: 'report.txt', size: 'fixture bytes'.length },
+      fields: { visibility: 'PUBLIC' },
+    })
+  })
+
   it('fails promptly when the destination is rejected instead of stalling the request', async () => {
     await expect(
       parse(
@@ -149,6 +191,35 @@ describe('multipart uploads', () => {
       )
     ).rejects.toThrow('bucket unavailable')
   }, 10_000)
+
+  const whole = multipart(Buffer.from('report.txt')).toString()
+  const form = `multipart/form-data; boundary=${boundary}`
+  it.each([
+    ['cut off inside the file', form, whole.slice(0, whole.indexOf('bytes'))],
+    ['without its last boundary', form, whole.slice(0, -6)],
+    [
+      'cut off inside a header',
+      form,
+      whole.slice(0, whole.indexOf('filename')),
+    ],
+    ['with a null byte in a header', form, whole.replace('report', 're\0port')],
+    ['without a body', form, null],
+    ['without a boundary', 'multipart/form-data', whole],
+  ])('refuses a form %s as invalid', async (_case, contentType, body) => {
+    await expect(
+      parseSingleFileUpload({
+        req: new Request('https://flare.test/api/files', {
+          method: 'POST',
+          headers: { 'content-type': contentType },
+          body,
+        }),
+        storageProvider: storage,
+        maxBytes: 1024 * 1024,
+        quotaLimitBytes: Infinity,
+        resolveDestination: destination,
+      })
+    ).rejects.toMatchObject({ status: 400, message: 'Invalid form data.' })
+  })
 
   it.each([
     ['size', { maxBytes: 1024, quotaLimitBytes: Infinity }],

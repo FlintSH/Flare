@@ -1,6 +1,8 @@
 import { promisify } from 'node:util'
 import { gzip, gzipSync } from 'node:zlib'
 
+import { preEncodedBody } from './response'
+
 const gzipAsync = promisify(gzip)
 
 /**
@@ -36,20 +38,43 @@ const NO_TRANSFORM = /(?:^|,)\s*no-transform\s*(?:,|$)/i
  * `no-transform` to stay a stream.
  */
 function compressible(response: Response): boolean {
+  if (response.status === 206) return false
   const { headers } = response
-  const type = headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+  const contentType = headers.get('content-type')
+  if (!contentType) return false
+  const semi = contentType.indexOf(';')
+  const type = (semi === -1 ? contentType : contentType.slice(0, semi))
+    .trim()
+    .toLowerCase()
+  if (!COMPRESSED_TYPES.has(type)) return false
+  if (headers.has('content-disposition') || headers.has('content-range'))
+    return false
   const encoding = headers.get('content-encoding')?.trim().toLowerCase()
+  if (encoding && encoding !== 'identity') return false
   const ranges = headers.get('accept-ranges')?.trim().toLowerCase()
-  return (
-    !!type &&
-    COMPRESSED_TYPES.has(type) &&
-    (!encoding || encoding === 'identity') &&
-    !headers.has('content-disposition') &&
-    response.status !== 206 &&
-    !headers.has('content-range') &&
-    (!ranges || ranges === 'none') &&
-    !NO_TRANSFORM.test(headers.get('cache-control') ?? '')
-  )
+  if (ranges && ranges !== 'none') return false
+  const cacheControl = headers.get('cache-control')
+  if (cacheControl && NO_TRANSFORM.test(cacheControl)) return false
+  return true
+}
+
+function encodingTokenMatches(
+  header: string,
+  start: number,
+  end: number,
+  encoding: string
+): boolean {
+  while (start < end && header.charCodeAt(start) <= 32) start++
+  while (end > start && header.charCodeAt(end - 1) <= 32) end--
+  const len = end - start
+  if (len === 1 && header.charCodeAt(start) === 42) return true
+  if (len !== encoding.length) return false
+  for (let i = 0; i < len; i++) {
+    let code = header.charCodeAt(start + i)
+    if (code >= 65 && code <= 90) code += 32
+    if (code !== encoding.charCodeAt(i)) return false
+  }
+  return true
 }
 
 /**
@@ -62,6 +87,16 @@ export function acceptsEncoding(
   encoding: 'br' | 'gzip'
 ): boolean {
   if (!header) return false
+  if (!header.includes(';')) {
+    let start = 0
+    for (let i = 0; i <= header.length; i++) {
+      if (i === header.length || header.charCodeAt(i) === 44) {
+        if (encodingTokenMatches(header, start, i, encoding)) return true
+        start = i + 1
+      }
+    }
+    return false
+  }
   const weights = new Map<string, number>()
   for (const part of header.split(',')) {
     const [name, ...params] = part.split(';').map((s) => s.trim().toLowerCase())
@@ -79,10 +114,15 @@ export function worthCompressing(bytes: number): boolean {
   return bytes >= MIN_COMPRESSED_BYTES && bytes <= MAX_COMPRESSED_BYTES
 }
 
-export async function gzipBytes(bytes: Uint8Array) {
-  return bytes.byteLength > SYNC_GZIP_BYTES
-    ? await gzipAsync(bytes)
-    : gzipSync(bytes)
+export async function gzipBytes(
+  bytes: Uint8Array
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (bytes.byteLength > SYNC_GZIP_BYTES) {
+    return (await gzipAsync(bytes)) as Buffer<ArrayBuffer>
+  }
+  return typeof Bun !== 'undefined'
+    ? Bun.gzipSync(bytes as Uint8Array<ArrayBuffer>, { level: 1 })
+    : (gzipSync(bytes, { level: 1 }) as Buffer<ArrayBuffer>)
 }
 
 function withHeaders(
@@ -105,10 +145,10 @@ function withHeaders(
  * both forms apart.
  * HEAD keeps the uncompressed headers.
  */
-export async function compressResponse(
+export function compressResponse(
   request: Request,
   response: Response
-): Promise<Response> {
+): Response | Promise<Response> {
   if (!compressible(response)) return response
   response.headers.append('Vary', 'Accept-Encoding')
   const declared = response.headers.get('content-length')
@@ -120,12 +160,42 @@ export async function compressResponse(
   )
     return response
 
-  // Bun hands a Blob body over without copying it, so a long body goes
-  // back out as it was.
-  const body = await response.blob()
-  const headers = new Headers(response.headers)
-  if (!worthCompressing(body.size)) return withHeaders(response, headers, body)
-  const gzipped = await gzipBytes(new Uint8Array(await body.arrayBuffer()))
+  const preEncoded = preEncodedBody(response)
+  if (preEncoded && preEncoded.byteLength <= SYNC_GZIP_BYTES) {
+    if (!worthCompressing(preEncoded.byteLength)) return response
+    const gzipped =
+      typeof Bun !== 'undefined'
+        ? Bun.gzipSync(preEncoded, { level: 1 })
+        : (gzipSync(preEncoded, { level: 1 }) as Buffer<ArrayBuffer>)
+    const headers = response.headers
+    headers.set('Content-Encoding', 'gzip')
+    headers.set('Content-Length', String(gzipped.byteLength))
+    return withHeaders(response, headers, gzipped)
+  }
+
+  return compressResponseAsync(response, declared)
+}
+
+async function compressResponseAsync(
+  response: Response,
+  declared: string | null
+): Promise<Response> {
+  const headers = response.headers
+  let bytes: Uint8Array
+  if (declared !== null) {
+    bytes = await response.bytes()
+    if (!worthCompressing(bytes.byteLength)) {
+      return withHeaders(response, headers, bytes as Uint8Array<ArrayBuffer>)
+    }
+  } else {
+    // Bun hands a Blob body over without copying it, so a long body goes
+    // back out as it was.
+    const body = await response.blob()
+    if (!worthCompressing(body.size))
+      return withHeaders(response, headers, body)
+    bytes = new Uint8Array(await body.arrayBuffer())
+  }
+  const gzipped = await gzipBytes(bytes)
   headers.set('Content-Encoding', 'gzip')
   headers.set('Content-Length', String(gzipped.byteLength))
   return withHeaders(response, headers, gzipped)

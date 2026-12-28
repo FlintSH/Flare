@@ -188,6 +188,22 @@ describe('raw file views', () => {
     }
   )
 
+  it('looks a private file up as often as a missing one', async () => {
+    const lookups = async () => {
+      mocks.findUnique.mockClear()
+      mocks.findOwner.mockClear()
+      mocks.session.mockClear()
+      expect((await request()).status).toBe(404)
+      return [mocks.findUnique, mocks.findOwner, mocks.session].map(
+        (lookup) => lookup.mock.calls.length
+      )
+    }
+    file.visibility = 'PRIVATE'
+    const hidden = await lookups()
+    mocks.findUnique.mockResolvedValue(null)
+    expect(hidden).toEqual(await lookups())
+  })
+
   // The AWS SDK names a missing key in `name`, never in the message.
   const s3Error = (name: string, message: string) =>
     Object.assign(new Error(message), { name })
@@ -287,13 +303,16 @@ describe.each([undefined, 'bytes=0-2'])(
 
     it('closes the real descriptor if response header validation fails', () =>
       withLocalFile(async (opened) => {
-        const { mimeType } = file
-        file.mimeType = 'text/plain\r\ninvalid-header'
+        const headers = vi
+          .spyOn(globalThis, 'Headers')
+          .mockImplementationOnce(function () {
+            throw new TypeError('Invalid header value')
+          })
         try {
           const response = await request({ range })
           expect(response.status).toBe(500)
         } finally {
-          file.mimeType = mimeType
+          headers.mockRestore()
         }
         expect(mocks.count).not.toHaveBeenCalled()
         expect(file.views).toBe(7)

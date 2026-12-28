@@ -8,6 +8,7 @@ import { prisma } from '@/lib/database/prisma'
 import { readSnapshot } from '@/lib/database/read-snapshot'
 import { HttpError } from '@/lib/http/errors'
 import { pageWindow } from '@/lib/http/pagination'
+import { prismaAnswers } from '@/lib/http/prisma'
 import { deleteAssociatedFiles } from '@/lib/library/delete-files'
 import { loggers } from '@/lib/logger'
 import { wakeIntervalWorker } from '@/lib/runtime/interval-worker'
@@ -100,7 +101,17 @@ async function findManagedFile(
   return file
 }
 
-/** Answers the whole stored file with `hasPassword` in place of the password hash. */
+const missing = prismaAnswers({ P2025: new HttpError(404, 'File not found') })
+
+/** A file deleted after its lookup answers as a missing one, not as a failure. */
+function refuseDeleted(error: unknown): never {
+  throw missing(error) ?? error
+}
+
+/**
+ * Answers the stored file with `hasPassword` in place of the password hash, and
+ * without the text read from it: changing a file doesn't include reading it.
+ */
 export async function updateFileSettings(
   authority: FileAuthority,
   id: string,
@@ -113,10 +124,11 @@ export async function updateFileSettings(
   const data: Prisma.FileUpdateInput = {}
   if (visibility) data.visibility = visibility
   if (password !== undefined) data.password = await hashFilePassword(password)
-  const { password: passwordHash, ...file } = await prisma.file.update({
-    where,
-    data,
-  })
+  const {
+    password: passwordHash,
+    ocrText: _ocrText,
+    ...file
+  } = await prisma.file.update({ where, data }).catch(refuseDeleted)
   return { ...file, hasPassword: Boolean(passwordHash) }
 }
 
@@ -132,7 +144,7 @@ export async function deleteFile(authority: FileAuthority, id: string) {
   const { file, target, job } = await prisma.$transaction(async (tx) => {
     // Keep the global User -> File lock order, and use the exact row removed.
     await lockUserRow(tx, userId)
-    const file = await tx.file.delete({ where })
+    const file = await tx.file.delete({ where }).catch(refuseDeleted)
     await tx.user.update({
       where: { id: userId },
       data: { storageUsed: { decrement: file.size } },

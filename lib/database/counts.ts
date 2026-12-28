@@ -28,6 +28,20 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 function totals<Total extends string>(table: string, columns: Total[]) {
   type Counts = Map<string, Record<Total, number>>
   const names = columns.map((name) => `"${name}"`)
+  const setClauses = names
+    .map((name) => `${name} = LEAST(t.${name}::bigint + e.${name}, 2147483647)`)
+    .join(', ')
+  const tail = `saved AS (
+      UPDATE "${table}" t
+      SET ${setClauses}
+      FROM e JOIN free ON free."id" = e."id"
+      WHERE t."id" = e."id"
+      RETURNING t."id"
+    ), missed AS MATERIALIZED (
+      SELECT e."id" FROM e
+      WHERE NOT EXISTS (SELECT 1 FROM saved s WHERE s."id" = e."id")
+    )
+    SELECT t."id" FROM "${table}" t JOIN missed m ON m."id" = t."id"`
   const text = `WITH e AS MATERIALIZED (
       SELECT *, set_config('synchronous_commit', 'off', true)
       FROM jsonb_to_recordset($1::text::jsonb)
@@ -35,15 +49,16 @@ function totals<Total extends string>(table: string, columns: Total[]) {
     ), free AS MATERIALIZED (
       SELECT t."id" FROM "${table}" t JOIN e ON e."id" = t."id"
       ORDER BY t."id" FOR NO KEY UPDATE OF t SKIP LOCKED
-    ), saved AS (
-      UPDATE "${table}" t
-      SET ${names.map((name) => `${name} = LEAST(t.${name}::bigint + e.${name}, 2147483647)`).join(', ')}
-      FROM e JOIN free ON free."id" = e."id"
-      WHERE t."id" = e."id"
-      RETURNING t."id"
-    )
-    SELECT t."id" FROM "${table}" t JOIN e ON e."id" = t."id"
-    WHERE t."id" NOT IN (SELECT "id" FROM saved)`
+    ), ${tail}`
+  const singleColumns = names
+    .map((name, index) => `$${index + 2}::int AS ${name}`)
+    .join(', ')
+  const singleText = `WITH e AS MATERIALIZED (
+      SELECT $1::text AS "id", ${singleColumns}, set_config('synchronous_commit', 'off', true)
+    ), free AS MATERIALIZED (
+      SELECT t."id" FROM "${table}" t JOIN e ON e."id" = t."id"
+      FOR NO KEY UPDATE OF t SKIP LOCKED
+    ), ${tail}`
 
   const newBatch = () => ({
     counts: new Map() as Counts,
@@ -55,14 +70,31 @@ function totals<Total extends string>(table: string, columns: Total[]) {
   /** A write failed. Until `retry` starts the next one, no visitor waits. */
   let failing = false
 
+  function emptyRow(): Record<Total, number> {
+    const row = {} as Record<Total, number>
+    for (const name of columns) row[name] = 0
+    return row
+  }
+
+  function addOne(id: string, total: Total) {
+    let row = next.counts.get(id)
+    if (!row) {
+      row = emptyRow()
+      next.counts.set(id, row)
+    }
+    row[total] += 1
+  }
+
   function add(id: string, counted: Partial<Record<Total, number>>) {
-    const row = next.counts.get(id)
-    next.counts.set(
-      id,
-      Object.fromEntries(
-        columns.map((name) => [name, (row?.[name] ?? 0) + (counted[name] ?? 0)])
-      ) as Record<Total, number>
-    )
+    let row = next.counts.get(id)
+    if (!row) {
+      row = emptyRow()
+      next.counts.set(id, row)
+    }
+    for (const name of columns) {
+      const delta = counted[name]
+      if (delta) row[name] += delta
+    }
   }
 
   /**
@@ -97,14 +129,24 @@ function totals<Total extends string>(table: string, columns: Total[]) {
 
   /** Adds `counts` to their rows and returns the IDs of those it skipped. */
   async function save(counts: Counts): Promise<Iterable<string>> {
-    const rows = JSON.stringify(
-      Array.from(counts, ([id, row]) => ({ id, ...row }))
-    )
+    let serialized: string | undefined
+    const serialize = () =>
+      (serialized ??= JSON.stringify(
+        Array.from(counts, ([id, row]) => ({ id, ...row }))
+      ))
     const skipped = await viaDirectPool<{ id: string }[]>(
-      (query) => query(text, [rows], 'write'),
-      () => saveWithPrisma(rows),
+      (query) => {
+        if (counts.size === 1) {
+          const [[id, row]] = counts
+          const values: unknown[] = [id]
+          for (const name of columns) values.push(row[name])
+          return query(singleText, values, 'write')
+        }
+        return query(text, [serialize()], 'write')
+      },
+      () => saveWithPrisma(serialize()),
       async (error) => {
-        if (neverSaved(error)) return saveWithPrisma(rows)
+        if (neverSaved(error)) return saveWithPrisma(serialize())
         mayHaveLost()
         return []
       }
@@ -146,7 +188,7 @@ function totals<Total extends string>(table: string, columns: Total[]) {
      * database delays the total, not the visitor.
      */
     count(id: string, total: Total): Promise<void> {
-      add(id, { [total]: 1 } as Partial<Record<Total, number>>)
+      addOne(id, total)
       if (failing) return Promise.resolve()
       return new Promise((resolve) => {
         const { visitors } = next
@@ -156,6 +198,7 @@ function totals<Total extends string>(table: string, columns: Total[]) {
           resolve()
         }
         const enough = setTimeout(go, WAIT_MS)
+        enough.unref?.()
         visitors.add(go)
         start()
       })

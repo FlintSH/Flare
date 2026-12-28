@@ -1,17 +1,49 @@
+import * as healthRoute from '@/app/api/health/route'
 import type { Context, Hono, Next } from 'hono'
 
-import { identifyCrawler } from '@/lib/embeds/crawlers'
 import { DOCUMENT_CACHE_CONTROL } from '@/lib/http/document'
+import {
+  getRequestUrl,
+  hasNullByteInPath,
+  hasQuery,
+  requestPathname,
+} from '@/lib/http/request'
 import { isFileUrlPath, isSharePagePath } from '@/lib/middleware/constants'
+import { URL_ID_LENGTH } from '@/lib/users/public-id-rules'
 
 import { escapeAttr } from './html/escape'
-import { renderNotFoundPage } from './html/not-found'
-import { renderFileSharePage } from './html/share-file'
-import {
-  renderSharedFolderFilePage,
-  renderSharedFolderPage,
-} from './html/share-folder'
-import { renderSpaShell } from './html/shell'
+
+function lazyModule<T>(load: () => Promise<T>): () => T | Promise<T> {
+  let loaded: T | undefined
+  let loading: Promise<T> | undefined
+  return () => {
+    if (loaded) return loaded
+    if (!loading) {
+      loading = load().then(
+        (mod) => {
+          loaded = mod
+          return mod
+        },
+        (error) => {
+          loading = undefined
+          throw error
+        }
+      )
+    }
+    return loading
+  }
+}
+
+const loadCrawlers = lazyModule(() => import('@/lib/embeds/crawlers'))
+const loadNotFound = lazyModule(() => import('./html/not-found'))
+const loadShareFile = lazyModule(() => import('./html/share-file'))
+const loadShareFolder = lazyModule(() => import('./html/share-folder'))
+const loadShell = lazyModule(() => import('./html/shell'))
+
+async function renderNotFound(): Promise<Response> {
+  const mod = loadNotFound()
+  return (mod instanceof Promise ? await mod : mod).renderNotFoundPage()
+}
 
 const HTTP_METHODS = [
   'GET',
@@ -140,7 +172,7 @@ const ROUTES: RouteTable = {
   '/api/folders': () => import('@/app/api/folders/route'),
 
   // Health, Integrations, Invites
-  '/api/health': () => import('@/app/api/health/route'),
+  '/api/health': async () => healthRoute,
   '/api/integrations': () => import('@/app/api/integrations/route'),
   '/api/invites/:id': () => import('@/app/api/invites/[id]/route'),
   '/api/invites': () => import('@/app/api/invites/route'),
@@ -254,6 +286,16 @@ const FILE_ROUTES: RouteTable = {
     import('@/app/(raw)/[userUrlId]/[filename]/raw/route'),
 }
 
+/**
+ * Whether the segment after `/api/files/` can be a file ID. A file's content
+ * is at `/api/files/{URL ID}/{name}`, and its name can be that of a route
+ * here, such as `download`. File IDs are longer than URL IDs.
+ */
+function namesFileId(pathname: string): boolean {
+  const start = '/api/files/'.length
+  return pathname.indexOf('/', start) !== start + URL_ID_LENGTH
+}
+
 /** The parameter that holds the rest of the path under each `*`. */
 const CATCH_ALL_PARAMS: Record<string, string> = {
   '/.well-known/oauth-protected-resource/*': 'resource',
@@ -299,10 +341,19 @@ function param(c: Context, name: string): string {
   return c.req.param(name) ?? ''
 }
 
+/** Shared context for parameterless static routes. */
+const STATIC_ROUTE_CONTEXT = Object.freeze({
+  params: Promise.resolve(Object.freeze({})),
+})
+
+type SpaDataModule = typeof import('./spa-data')
+type EmbedRouteModule =
+  typeof import('@/app/(raw)/[userUrlId]/[filename]/embed/route')
+
 function routeParams(c: Context, path: string) {
   const catchAll = CATCH_ALL_PARAMS[path]
   if (!catchAll) return c.req.param()
-  const tail = new URL(c.req.raw.url).pathname.slice(path.length - 1)
+  const tail = requestPathname(c.req.raw).slice(path.length - 1)
   return { [catchAll]: tail ? tail.split('/').map(safeDecode) : [] }
 }
 
@@ -317,16 +368,55 @@ function mount(
   load: RouteTable[string],
   guard?: (pathname: string) => boolean
 ) {
-  app.all(path, async (c, next) => {
-    if (guard && !guard(new URL(c.req.raw.url).pathname)) return next()
-    const mod = await load()
+  const isStatic = !path.includes(':') && !path.includes('*')
+  let loadedMod: RouteModule | undefined
+  let loadingMod: Promise<RouteModule> | undefined
+  let allowHeader: string | undefined
+
+  const getModule = (): Promise<RouteModule> => {
+    if (!loadingMod) {
+      loadingMod = load().then(
+        (mod) => {
+          loadedMod = mod
+          return mod
+        },
+        (error) => {
+          loadingMod = undefined
+          throw error
+        }
+      )
+    }
+    return loadingMod
+  }
+
+  const dispatch = (
+    c: Context,
+    mod: RouteModule
+  ): Response | Promise<Response> => {
     const method = c.req.method.toUpperCase()
-    const context = { params: Promise.resolve(routeParams(c, path)) }
     const handler = mod[method === 'HEAD' ? 'GET' : (method as HttpMethod)]
-    return handler
-      ? handler(c.req.raw, context)
-      : unhandledMethod(method, allowedMethodsFor(mod))
-  })
+    if (!handler) {
+      allowHeader ??= allowedMethodsFor(mod)
+      return unhandledMethod(method, allowHeader)
+    }
+    const context = isStatic
+      ? STATIC_ROUTE_CONTEXT
+      : { params: Promise.resolve(routeParams(c, path)) }
+    return handler(c.req.raw, context)
+  }
+
+  if (guard) {
+    app.all(path, async (c, next) => {
+      if (!guard(requestPathname(c.req.raw))) return next()
+      return dispatch(c, loadedMod ?? (await getModule()))
+    })
+  } else {
+    app.all(path, (c): Response | Promise<Response> =>
+      loadedMod
+        ? dispatch(c, loadedMod)
+        : getModule().then((m) => dispatch(c, m))
+    )
+  }
 }
 
 /**
@@ -341,13 +431,11 @@ function page(
   guard?: (pathname: string) => boolean
 ) {
   app.all(path, (c: Context, next: Next) => {
-    if (guard && !guard(new URL(c.req.raw.url).pathname)) return next()
+    if (guard && !guard(requestPathname(c.req.raw))) return next()
     const method = c.req.method.toUpperCase()
     if (method === 'GET' || method === 'HEAD')
       // A null byte, as in `routes`.
-      return c.req.raw.url.split('?', 1)[0].includes('%00')
-        ? renderNotFoundPage()
-        : handler(c)
+      return hasNullByteInPath(c.req.raw.url) ? renderNotFound() : handler(c)
     return unhandledMethod(method, PAGE_METHODS)
   })
 }
@@ -363,17 +451,21 @@ function pageRedirect(location: string): Response {
   })
 }
 
-async function handleSpaPage(c: Context): Promise<Response> {
-  const url = new URL(c.req.raw.url)
-  const { loadSpaBootstrap } = await import('./spa-data')
-  const bootstrap = await loadSpaBootstrap(c.req.raw, url.pathname, url.search)
+async function handleSpaPage(
+  c: Context,
+  loadSpaData: () => SpaDataModule | Promise<SpaDataModule>
+): Promise<Response> {
+  const pathname = requestPathname(c.req.raw)
+  const search = hasQuery(c.req.raw) ? getRequestUrl(c.req.raw).search : ''
+  const { loadSpaBootstrap } = await loadSpaData()
+  const bootstrap = await loadSpaBootstrap(c.req.raw, pathname, search)
 
   if (bootstrap.redirectTo) {
     return pageRedirect(bootstrap.redirectTo)
   }
 
   if (bootstrap.notFound) {
-    return renderNotFoundPage()
+    return renderNotFound()
   }
 
   const extraMeta: string[] = []
@@ -388,6 +480,9 @@ async function handleSpaPage(c: Context): Promise<Response> {
     )
   }
 
+  const shellMod = loadShell()
+  const { renderSpaShell } =
+    shellMod instanceof Promise ? await shellMod : shellMod
   return renderSpaShell({
     title: bootstrap.title,
     description: bootstrap.description,
@@ -402,14 +497,61 @@ async function handleSpaPage(c: Context): Promise<Response> {
  * the 404 page, in the order they match.
  */
 export function registerRoutes(app: Hono): void {
-  for (const [path, load] of Object.entries(ROUTES)) mount(app, path, load)
+  let spaData: SpaDataModule | undefined
+  let spaDataLoading: Promise<SpaDataModule> | undefined
+  const loadSpaData = (): SpaDataModule | Promise<SpaDataModule> => {
+    if (spaData) return spaData
+    if (!spaDataLoading) {
+      spaDataLoading = import('./spa-data').then(
+        (mod) => {
+          spaData = mod
+          return mod
+        },
+        (error) => {
+          spaDataLoading = undefined
+          throw error
+        }
+      )
+    }
+    return spaDataLoading
+  }
+
+  let embedRoute: EmbedRouteModule | undefined
+  let embedRouteLoading: Promise<EmbedRouteModule> | undefined
+  const loadEmbedRoute = (): EmbedRouteModule | Promise<EmbedRouteModule> => {
+    if (embedRoute) return embedRoute
+    if (!embedRouteLoading) {
+      embedRouteLoading =
+        import('@/app/(raw)/[userUrlId]/[filename]/embed/route').then(
+          (mod) => {
+            embedRoute = mod
+            return mod
+          },
+          (error) => {
+            embedRouteLoading = undefined
+            throw error
+          }
+        )
+    }
+    return embedRouteLoading
+  }
+
+  const spaPageHandler = (c: Context) => handleSpaPage(c, loadSpaData)
+
+  for (const [path, load] of Object.entries(ROUTES))
+    mount(
+      app,
+      path,
+      load,
+      path.startsWith('/api/files/:id/') ? namesFileId : undefined
+    )
 
   // ── 1. Internal SPA bootstrap JSON endpoint ───────────────────────────────
   page(app, '/_flare/data', async (c) => {
-    const url = new URL(c.req.raw.url)
+    const url = getRequestUrl(c.req.raw)
     const targetPath = url.searchParams.get('path') || '/'
     const targetSearch = url.searchParams.get('search') || ''
-    const { loadSpaBootstrap } = await import('./spa-data')
+    const { loadSpaBootstrap } = await loadSpaData()
     const bootstrap = await loadSpaBootstrap(
       c.req.raw,
       targetPath,
@@ -425,21 +567,26 @@ export function registerRoutes(app: Hono): void {
   page(app, '/', () => pageRedirect('/dashboard'))
 
   // ── 3. SPA shell routes (/setup, /auth/*, /dashboard, /dashboard/*) ───────
-  page(app, '/setup', handleSpaPage)
-  page(app, '/auth/*', handleSpaPage)
-  page(app, '/dashboard', handleSpaPage)
-  page(app, '/dashboard/*', handleSpaPage)
+  page(app, '/setup', spaPageHandler)
+  page(app, '/auth/*', spaPageHandler)
+  page(app, '/dashboard', spaPageHandler)
+  page(app, '/dashboard/*', spaPageHandler)
 
   // ── 4. Shared folder routes (/s/folders/*) ────────────────────────────────
-  page(app, '/s/folders/:token', (c) =>
-    renderSharedFolderPage(c.req.raw, { token: param(c, 'token') })
-  )
-  page(app, '/s/folders/:token/files/:fileId', (c) =>
-    renderSharedFolderFilePage(c.req.raw, {
+  page(app, '/s/folders/:token', async (c) => {
+    const mod = loadShareFolder()
+    const { renderSharedFolderPage } = mod instanceof Promise ? await mod : mod
+    return renderSharedFolderPage(c.req.raw, { token: param(c, 'token') })
+  })
+  page(app, '/s/folders/:token/files/:fileId', async (c) => {
+    const mod = loadShareFolder()
+    const { renderSharedFolderFilePage } =
+      mod instanceof Promise ? await mod : mod
+    return renderSharedFolderFilePage(c.req.raw, {
       token: param(c, 'token'),
       fileId: param(c, 'fileId'),
     })
-  )
+  })
 
   // ── 5. Public file routes (AFTER all reserved prefixes, gated by guard) ───
   for (const [path, load] of Object.entries(FILE_ROUTES)) {
@@ -455,15 +602,21 @@ export function registerRoutes(app: Hono): void {
         userUrlId: param(c, 'userUrlId'),
         filename: param(c, 'filename'),
       }
-      if (!identifyCrawler(c.req.header('user-agent')))
+      const crawlersMod = loadCrawlers()
+      const { identifyCrawler } =
+        crawlersMod instanceof Promise ? await crawlersMod : crawlersMod
+      if (!identifyCrawler(c.req.header('user-agent'))) {
+        const shareMod = loadShareFile()
+        const { renderFileSharePage } =
+          shareMod instanceof Promise ? await shareMod : shareMod
         return renderFileSharePage(c.req.raw, params)
-      const embed =
-        await import('@/app/(raw)/[userUrlId]/[filename]/embed/route')
+      }
+      const embed = await loadEmbedRoute()
       return embed.GET(c.req.raw, { params: Promise.resolve(params) })
     },
     isSharePagePath
   )
 
   // ── 6. 404 fallback ───────────────────────────────────────────────────────
-  app.notFound(() => renderNotFoundPage())
+  app.notFound(() => renderNotFound())
 }

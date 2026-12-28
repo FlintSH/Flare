@@ -96,6 +96,51 @@ function bodyClassName(config: FlareConfig, recovery = false): string {
   return `${hasCustomFont ? '' : 'font-sans '}min-h-screen flex flex-col`
 }
 
+interface CachedShellHead {
+  faviconTag: string
+  themeStyleTag: string
+  customHead: string
+  bodyClass: string
+  themeScriptApp: string
+  themeScriptPublic: string
+}
+
+const normalHeadCache = new WeakMap<FlareConfig, CachedShellHead>()
+const recoveryHeadCache = new WeakMap<FlareConfig, CachedShellHead>()
+
+function computeShellHead(
+  config: FlareConfig,
+  recovery: boolean
+): CachedShellHead {
+  const favicon = resolveFaviconLink(config)
+  const themeCss = escapeStyleContent(initialThemeStyles(config, recovery))
+  return {
+    faviconTag: `<link rel="icon" href="${escapeAttr(favicon.href)}" type="${escapeAttr(favicon.type)}">`,
+    themeStyleTag: `<style id="theme-initializer">${themeCss}</style>`,
+    customHead: renderCustomHeadHtml(config, recovery),
+    bodyClass: bodyClassName(config, recovery),
+    themeScriptApp: renderThemeClassScript(config, recovery, {
+      followSavedTheme: true,
+    }),
+    themeScriptPublic: renderThemeClassScript(config, recovery, {
+      followSavedTheme: false,
+    }),
+  }
+}
+
+function getShellHead(config: FlareConfig, recovery: boolean): CachedShellHead {
+  if (!Object.isFrozen(config)) {
+    return computeShellHead(config, recovery)
+  }
+  const cache = recovery ? recoveryHeadCache : normalHeadCache
+  let cached = cache.get(config)
+  if (!cached) {
+    cached = computeShellHead(config, recovery)
+    cache.set(config, cached)
+  }
+  return cached
+}
+
 interface DocumentRenderOptions {
   config: FlareConfig
   recovery?: boolean
@@ -128,13 +173,15 @@ function renderDocumentHtml({
   followSavedTheme = true,
   bodyHtml,
 }: DocumentRenderOptions): string {
-  const favicon = resolveFaviconLink(config)
-  const themeCss = escapeStyleContent(initialThemeStyles(config, recovery))
-  const customHead = renderCustomHeadHtml(config, recovery)
-  const themeScript = renderThemeClassScript(config, recovery, {
-    followSavedTheme,
-  })
-  const bodyClass = bodyClassName(config, recovery)
+  const {
+    faviconTag,
+    themeStyleTag,
+    customHead,
+    bodyClass,
+    themeScriptApp,
+    themeScriptPublic,
+  } = getShellHead(config, recovery)
+  const themeScript = followSavedTheme ? themeScriptApp : themeScriptPublic
 
   const headParts: string[] = [
     '<meta charset="utf-8">',
@@ -156,9 +203,7 @@ function renderDocumentHtml({
       `<link rel="preload" as="font" type="font/woff2" crossorigin href="${escapeAttr(fontHref)}">`
     )
   }
-  headParts.push(
-    `<link rel="icon" href="${escapeAttr(favicon.href)}" type="${escapeAttr(favicon.type)}">`
-  )
+  headParts.push(faviconTag)
 
   for (const href of stylesheets) {
     headParts.push(`<link rel="stylesheet" href="${escapeAttr(href)}">`)
@@ -167,10 +212,7 @@ function renderDocumentHtml({
     headParts.push(`<link rel="modulepreload" href="${escapeAttr(href)}">`)
   }
 
-  headParts.push(
-    `<style id="theme-initializer">${themeCss}</style>`,
-    themeScript
-  )
+  headParts.push(themeStyleTag, themeScript)
 
   if (customHead) {
     headParts.push(customHead)
@@ -257,9 +299,9 @@ export function renderZeroJsDocument(options: {
   includeDevRefresh?: boolean
 }): string {
   const baseStyles = getSharePageStylesheets()
-  const stylesheets = Array.from(
-    new Set([...baseStyles, ...(options.extraStylesheets ?? [])])
-  )
+  const stylesheets = options.extraStylesheets?.length
+    ? Array.from(new Set([...baseStyles, ...options.extraStylesheets]))
+    : baseStyles
 
   return renderDocumentHtml({
     config: options.config,

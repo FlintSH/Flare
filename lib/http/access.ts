@@ -15,7 +15,7 @@ import {
 } from '@/lib/permissions/catalog'
 
 import { AccessError } from './errors'
-import { assertBrowserWrite } from './request'
+import { assertBrowserWrite, requestPathname } from './request'
 
 /**
  * The account behind a browser session, the legacy upload token or a named
@@ -28,10 +28,7 @@ export async function requireAccount(
 ): Promise<AuthenticatedUser> {
   const user = await getAuthenticatedUser(request)
   if (!user) throw new AccessError(401, 'Unauthorized')
-  const required = requestPermissions(
-    request.method,
-    new URL(request.url).pathname
-  )
+  const required = requestPermissions(request.method, requestPathname(request))
   if (
     !required ||
     required.some((permission) => !hasPermission(user, permission))

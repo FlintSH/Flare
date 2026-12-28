@@ -4,11 +4,91 @@ import { isSameOriginRequest } from '@/lib/security/request-origin'
 
 import { HttpError, InvalidInput } from './errors'
 
+const requestUrlCache = new WeakMap<Request, URL>()
+
+/** The parsed URL of `request`, cached on the request instance. */
+export function getRequestUrl(request: Request): URL {
+  let url = requestUrlCache.get(request)
+  if (!url) {
+    url = new URL(request.url)
+    requestUrlCache.set(request, url)
+  }
+  return url
+}
+
+/**
+ * The pathname of `request.url` without allocating a `URL` object for
+ * already-normalized HTTP URLs; falls back to `getRequestUrl` on edge cases.
+ */
+export function requestPathname(request: Request): string {
+  const url = request.url
+  const schemeEnd = url.indexOf('://')
+  if (schemeEnd === -1) return getRequestUrl(request).pathname
+  let start = -1
+  let end = url.length
+  for (let i = schemeEnd + 3; i < url.length; i++) {
+    const code = url.charCodeAt(i)
+    if (code === 47) {
+      start = i
+      break
+    }
+    if (code === 63 || code === 35) return '/'
+    if (code === 92) return getRequestUrl(request).pathname
+  }
+  if (start === -1) return '/'
+  for (let i = start + 1; i < url.length; i++) {
+    const code = url.charCodeAt(i)
+    if (code === 63 || code === 35) {
+      end = i
+      break
+    }
+    if (code === 92 || code <= 32 || code > 126) {
+      return getRequestUrl(request).pathname
+    }
+    if (code === 46 && url.charCodeAt(i - 1) === 47) {
+      const next = url.charCodeAt(i + 1)
+      if (
+        i + 1 === url.length ||
+        next === 47 ||
+        next === 63 ||
+        next === 35 ||
+        (next === 46 &&
+          (i + 2 === url.length ||
+            url.charCodeAt(i + 2) === 47 ||
+            url.charCodeAt(i + 2) === 63 ||
+            url.charCodeAt(i + 2) === 35))
+      ) {
+        return getRequestUrl(request).pathname
+      }
+    }
+  }
+  return url.slice(start, end)
+}
+
+/** Whether `request.url` has a non-empty query string. */
+export function hasQuery(request: Request): boolean {
+  const url = request.url
+  const q = url.indexOf('?')
+  if (q === -1) return false
+  const hash = url.indexOf('#')
+  if (hash !== -1 && hash < q) return false
+  const end = hash === -1 ? url.length : hash
+  return end > q + 1
+}
+
+/** Whether the path portion of `url` contains a percent-encoded null byte. */
+export function hasNullByteInPath(url: string): boolean {
+  const idx = url.indexOf('%00')
+  if (idx === -1) return false
+  const q = url.indexOf('?')
+  return q === -1 || idx < q
+}
+
 export function mediaType(message: { headers: Headers }) {
-  return (
-    message.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ??
-    ''
-  )
+  const header = message.headers.get('content-type')
+  if (!header) return ''
+  const semi = header.indexOf(';')
+  return (semi === -1 ? header : header.slice(0, semi)).trim().toLowerCase()
 }
 
 function assertMediaType(request: Request, type: string) {
@@ -70,6 +150,13 @@ export async function readBody(
       chunks.push(value)
     }
     signal?.throwIfAborted()
+    if (chunks.length === 0) return Buffer.alloc(0)
+    if (chunks.length === 1) {
+      const chunk = chunks[0]
+      return Buffer.isBuffer(chunk)
+        ? chunk
+        : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+    }
     return Buffer.concat(chunks)
   } finally {
     signal?.removeEventListener('abort', abort)
@@ -114,7 +201,13 @@ export async function readJson(
   const { limit = JSON_BODY_LIMIT, signal } = schema
     ? options
     : ((schemaOrOptions as BodyOptions | undefined) ?? {})
-  if (browserWrites.has(request)) assertMediaType(request, 'application/json')
+  // A page of another site can post JSON as plain text without a CORS
+  // preflight, unless it sets an Authorization header.
+  if (
+    browserWrites.has(request) ||
+    (!isSameOriginRequest(request) && !request.headers.has('authorization'))
+  )
+    assertMediaType(request, 'application/json')
   const text = (await readBody(request, limit, { signal })).toString('utf8')
   let value: unknown
   try {

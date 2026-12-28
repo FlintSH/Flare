@@ -61,7 +61,10 @@ beforeEach(() => {
   // An account exists, so setup is done.
   mocks.userFindFirst.mockResolvedValue({ id: 'administrator-account' })
   mocks.transaction.mockImplementation((cb: (tx: unknown) => unknown) =>
-    cb({ $executeRaw: vi.fn() })
+    cb({
+      $executeRaw: vi.fn(),
+      user: { findUnique: async () => null },
+    })
   )
 })
 
@@ -117,7 +120,7 @@ describe('resolveOidcUser', () => {
   it('rejects an email match even when email verification is disabled', async () => {
     mocks.userFindUnique
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(dbUser)
+      .mockResolvedValueOnce({ ...dbUser, oidcSubject: 'someone-else' })
 
     const result = await resolveOidcUser(
       makeProfile({ email_verified: undefined }),

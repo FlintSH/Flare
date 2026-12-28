@@ -197,12 +197,14 @@ const PUBLIC_STATIC_FILES = new Set([
 
 /**
  * Attempts to serve built Vite client assets (`/assets/*`) or public static
- * files (`/fonts/*`, `/logos/*`, `/icon.svg`, `/video-poster.png`).
+ * files (`/fonts/*`, `/logos/*`, `/icon.svg`, `/video-poster.png`). Returns
+ * `null` synchronously for non-static paths so hot API routes avoid an extra
+ * microtask.
  */
-export async function serveStaticAsset(
+export function serveStaticAsset(
   request: Request,
   pathname: string
-): Promise<Response | null> {
+): Promise<Response | null> | null {
   if (pathname.startsWith('/assets/')) {
     return serveStaticFile(
       request,

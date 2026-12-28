@@ -32,6 +32,7 @@ vi.mock('@/lib/auth/server', () => ({
 }))
 vi.mock('@/lib/email/config', () => ({
   getEmailCapabilities: mocks.capabilities,
+  getEmailConfig: async () => ({ enabled: true, recovery: { enabled: true } }),
 }))
 vi.mock('@/lib/invites/service', () => ({ inspectInvite: vi.fn() }))
 vi.mock('@/lib/database/prisma', () => ({
@@ -163,6 +164,20 @@ describe('sign-in pages', () => {
       await expect(loadSpaBootstrap(requestFor(path), path, '')).rejects.toBe(
         failure
       )
+  })
+
+  it('come before setup and the dashboard while an administrator must confirm their email', async () => {
+    mocks.session.mockResolvedValue({
+      user: {
+        id: 'admin',
+        permissions: ['administrator'],
+        emailAccessRequired: true,
+      },
+    })
+    for (const path of ['/dashboard', '/setup'])
+      expect(await loadSpaBootstrap(requestFor(path), path, '')).toMatchObject({
+        redirectTo: '/auth/verify-email',
+      })
   })
 
   it("say that an agent's sign-in is waiting, only while one is", async () => {

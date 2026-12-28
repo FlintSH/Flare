@@ -40,6 +40,7 @@ suite('file expiry against disposable PostgreSQL', () => {
   beforeEach(async () => {
     await prisma.event.deleteMany()
     await prisma.auditEvent.deleteMany()
+    await prisma.storageDeletion.deleteMany()
     await prisma.user.deleteMany()
     await prisma.user.create({
       data: { id: owner, name: owner, urlId: owner, uploadToken: owner },
@@ -148,6 +149,21 @@ suite('file expiry against disposable PostgreSQL', () => {
         .storageUsed
     ).toBe(0)
     expect(await audits('file.expiration.applied')).toBe(1)
+  })
+
+  it('refuses a time that its offset carries past the year 9999', async () => {
+    const expiresAt = '9999-12-31T23:59:59-23:59'
+    const row = await file()
+    await expect(
+      expiry.scheduleFileExpiration(
+        { id: owner, permissions: ['files.share'] },
+        row.id,
+        { expiresAt, action: 'SET_PRIVATE' }
+      )
+    ).rejects.toMatchObject({ status: 400 })
+    expect(() => expiry.fileExpiry(expiresAt, 'SET_PRIVATE')).toThrow(
+      'before the year 10000'
+    )
   })
 
   it('applies jobs older versions wrote, including non-canonical deadlines and file.expired rows', async () => {
@@ -319,6 +335,62 @@ suite('file expiry against disposable PostgreSQL', () => {
     })
     at(deadline)
     expect(expiryPassed(uploadOptions)).toBe(true)
+  })
+
+  it('deletes the bytes from the storage a file was saved in, not the active one', async () => {
+    const storages = await import('@/lib/storage')
+    const deadline = new Date('2030-01-01T10:00:00.000Z')
+    const row = await file({ expiresAt: deadline.toISOString() })
+    await prisma.file.update({
+      where: { id: row.id },
+      data: { storageTarget: { provider: 'local' } },
+    })
+    await storage.uploadFile(Buffer.from('expiring'), row.path, 'text/plain')
+    await job(row.id, deadline, 'DELETE')
+    at(deadline.getTime() + 1000)
+    const bucket = { deleteFile: vi.fn() }
+    const active = vi
+      .spyOn(storages, 'getStorageProvider')
+      .mockResolvedValue(bucket as never)
+    await expiry.processDueExpirations()
+    active.mockRestore()
+    expect(await prisma.file.count()).toBe(0)
+    expect(bucket.deleteFile).not.toHaveBeenCalled()
+    await expect(stat(join(process.cwd(), row.path))).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  it('deletes an expired file whose bucket the settings no longer reach, and queues its bytes', async () => {
+    const deadline = new Date('2030-01-01T10:00:00.000Z')
+    const row = await file({ expiresAt: deadline.toISOString() })
+    const target = {
+      provider: 's3',
+      bucket: 'original',
+      region: 'us-west-2',
+      endpoint: '',
+      forcePathStyle: false,
+    }
+    await prisma.file.update({
+      where: { id: row.id },
+      data: { storageTarget: target },
+    })
+    await prisma.user.update({ where: { id: owner }, data: { storageUsed: 1 } })
+    const { id } = await job(row.id, deadline, 'DELETE')
+    at(deadline.getTime() + 1000)
+    await expiry.processDueExpirations()
+    // As when its owner deletes it: gone from the library and the quota, and
+    // the bytes are deleted once the settings reach that bucket again.
+    expect(await prisma.file.count()).toBe(0)
+    expect(
+      await prisma.user.findUniqueOrThrow({ where: { id: owner } })
+    ).toMatchObject({ storageUsed: 0 })
+    expect(await prisma.storageDeletion.findMany()).toMatchObject([
+      { ownerId: owner, path: row.path, provider: 's3', target },
+    ])
+    expect(
+      await prisma.event.findUniqueOrThrow({ where: { id } })
+    ).toMatchObject({ status: 'COMPLETED', retryCount: 0 })
   })
 
   it('lists the earliest pending expiry of every file on a page in one read', async () => {

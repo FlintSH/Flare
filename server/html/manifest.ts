@@ -60,6 +60,8 @@ function activeRouteEntryKeys(pathname: string | undefined): string[] {
 }
 
 let cachedManifest: ViteManifest | null | undefined
+const entryAssetsCache = new Map<string, EntryAssets>()
+let cachedFontPreloadHref: string | null | undefined
 
 function manifestPath(): string {
   return path.resolve(process.cwd(), 'dist/client/.vite/manifest.json')
@@ -92,6 +94,8 @@ function loadManifest(): ViteManifest | null {
 /** For tests: use this manifest, or read the built one again. */
 export function setAssetManifestForTest(manifest?: ViteManifest): void {
   cachedManifest = manifest
+  entryAssetsCache.clear()
+  cachedFontPreloadHref = undefined
 }
 
 /**
@@ -109,6 +113,12 @@ function entryAssets(
       modulePreloads: [],
     }
   }
+  const cacheKey =
+    extraKeys.length === 0 ? entryKey : `${entryKey}\0${extraKeys.join('\0')}`
+  if (cachedManifest !== undefined) {
+    const cached = entryAssetsCache.get(cacheKey)
+    if (cached) return cached
+  }
   const manifest = loadManifest() ?? {}
   const chunks = new Set<ViteManifestEntry>()
   const walk = (keys: readonly string[] = []) => {
@@ -123,11 +133,15 @@ function entryAssets(
 
   const files = [...new Set([...chunks].map((chunk) => chunk.file))]
   const css = new Set([...chunks].flatMap((chunk) => chunk.css ?? []))
-  return {
+  const result: EntryAssets = {
     scripts: files.slice(0, 1).map(withLeadingSlash),
     stylesheets: [...css].map(withLeadingSlash),
     modulePreloads: files.slice(1).map(withLeadingSlash),
   }
+  if (cachedManifest !== undefined) {
+    entryAssetsCache.set(cacheKey, result)
+  }
+  return result
 }
 
 /** Vite React Refresh preamble required only during Vite dev mode. */
@@ -162,8 +176,15 @@ const LATIN_FONT = 'app/fonts/Inter-latin.woff2'
  */
 export function getFontPreloadHref(): string | null {
   if (isDevMode()) return `/${LATIN_FONT}`
+  if (cachedManifest !== undefined && cachedFontPreloadHref !== undefined) {
+    return cachedFontPreloadHref
+  }
   const entry = loadManifest()?.[LATIN_FONT]
-  return entry ? withLeadingSlash(entry.file) : null
+  const href = entry ? withLeadingSlash(entry.file) : null
+  if (cachedManifest !== undefined) {
+    cachedFontPreloadHref = href
+  }
+  return href
 }
 
 /** Assets for the share island (`client/share-island.tsx`). */

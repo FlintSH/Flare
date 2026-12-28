@@ -1,6 +1,7 @@
 import { requiredApiScope } from '@/lib/integrations/bearer-routes'
 
 import { listenOrigin } from './listen-address'
+import { requestPathname } from './request'
 
 /**
  * Cross-origin access for web apps on other sites, which FLARE_CORS_ORIGINS
@@ -40,16 +41,16 @@ const MCP_ALLOWED_HEADERS = [
 
 /** Response headers clients need beyond the CORS-safelisted ones. */
 const EXPOSED_HEADERS = {
-  token: ['Retry-After'],
+  token: ['Retry-After'].join(', '),
   // The challenge tells an MCP client where to sign in.
-  mcp: ['WWW-Authenticate', 'Retry-After'],
+  mcp: ['WWW-Authenticate', 'Retry-After'].join(', '),
   file: [
     'Accept-Ranges',
     'Content-Disposition',
     'Content-Range',
     'Retry-After',
-  ],
-} satisfies Record<CorsKind, string[]>
+  ].join(', '),
+} satisfies Record<CorsKind, string>
 
 /** How long a browser may reuse a preflight answer, in seconds. */
 const PREFLIGHT_MAX_AGE = '600'
@@ -153,11 +154,11 @@ export function originAllowed(request: Request, own: string | null): boolean {
 function crossOrigin(
   request: Request,
   kind: CorsKind,
-  method: string
+  method: string,
+  pathname = requestPathname(request)
 ): { policy: CorsPolicy; origin: string | null } | null {
   const policy = currentPolicy()
-  if (!policy || !eligibleMethod(kind, method, new URL(request.url).pathname))
-    return null
+  if (!policy || !eligibleMethod(kind, method, pathname)) return null
   const origin = request.headers.get('origin')
   if (!origin) return { policy, origin: null }
   return {
@@ -183,10 +184,7 @@ export function applyCors(
   varyOnOrigin(response.headers, access.policy)
   if (!access.origin) return response
   response.headers.set('Access-Control-Allow-Origin', access.origin)
-  response.headers.set(
-    'Access-Control-Expose-Headers',
-    EXPOSED_HEADERS[kind].join(', ')
-  )
+  response.headers.set('Access-Control-Expose-Headers', EXPOSED_HEADERS[kind])
   return response
 }
 
@@ -210,13 +208,16 @@ export function preflight(kind: CorsKind) {
     const requested = request.headers
       .get('access-control-request-method')
       ?.toUpperCase()
-    const access = requested ? crossOrigin(request, kind, requested) : null
+    const pathname = requested ? requestPathname(request) : ''
+    const access = requested
+      ? crossOrigin(request, kind, requested, pathname)
+      : null
     if (access) varyOnOrigin(headers, access.policy)
     if (access?.origin) {
       headers.set('Access-Control-Allow-Origin', access.origin)
       headers.set(
         'Access-Control-Allow-Methods',
-        allowedMethods(kind, new URL(request.url).pathname).join(', ')
+        allowedMethods(kind, pathname).join(', ')
       )
       headers.set(
         'Access-Control-Allow-Headers',

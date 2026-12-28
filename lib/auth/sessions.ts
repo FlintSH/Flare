@@ -1,6 +1,7 @@
 import type { BrowserSession, Prisma } from '@prisma/client'
 
 import { recordAudit } from '@/lib/audit'
+import { viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
 import { clientIp } from '@/lib/security/client-ip'
 import { findAccountByEmail, findSignInAccount } from '@/lib/users/email-claim'
@@ -90,16 +91,43 @@ export async function noteSessionActivity(
 ) {
   const now = Date.now()
   if (now - session.lastSeenAt.getTime() < 60_000) return
-  // Updating activity must never resurrect a concurrently revoked record.
-  await prisma.browserSession.updateMany({
-    where: {
-      id: session.id,
-      userId: session.userId,
-      revokedAt: null,
-      lastSeenAt: { lt: new Date(now - 60_000) },
+  const nowDate = new Date(now)
+  const cutoffDate = new Date(now - 60_000)
+  // Updating activity must never resurrect a concurrently revoked record. A
+  // row somebody else has locked is left to the next request: waiting for it
+  // would hold up the writes of every other account.
+  await viaDirectPool(
+    async (query) => {
+      await query(
+        `UPDATE "BrowserSession"
+         SET "lastSeenAt" = $1::text::timestamptz AT TIME ZONE 'UTC'
+         WHERE "id" = (
+           SELECT "id" FROM "BrowserSession"
+           WHERE "id" = $2 AND "userId" = $3 AND "revokedAt" IS NULL
+             AND "lastSeenAt" < $4::text::timestamptz AT TIME ZONE 'UTC'
+           FOR NO KEY UPDATE SKIP LOCKED
+         )`,
+        [
+          nowDate.toISOString(),
+          session.id,
+          session.userId,
+          cutoffDate.toISOString(),
+        ],
+        'write'
+      )
     },
-    data: { lastSeenAt: new Date(now) },
-  })
+    async () => {
+      await prisma.browserSession.updateMany({
+        where: {
+          id: session.id,
+          userId: session.userId,
+          revokedAt: null,
+          lastSeenAt: { lt: cutoffDate },
+        },
+        data: { lastSeenAt: nowDate },
+      })
+    }
+  )
 }
 
 /** Failed credentials are never retained. Unknown accounts remain anonymous. */

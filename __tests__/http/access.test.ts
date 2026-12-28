@@ -1,3 +1,4 @@
+import { POST as register } from '@/app/api/auth/register/route'
 import { POST as scheduleExpiry } from '@/app/api/files/[id]/expiry/route'
 import { POST as completeChunks } from '@/app/api/files/chunks/[uploadId]/complete/route'
 import { POST as startChunks } from '@/app/api/files/chunks/route'
@@ -13,6 +14,7 @@ import {
   GET as listFolders,
 } from '@/app/api/folders/route'
 import { POST as replaceUploadToken } from '@/app/api/profile/upload-token/route'
+import { POST as setUp } from '@/app/api/setup/route'
 import { POST as applyTag } from '@/app/api/tags/[id]/apply/route'
 import {
   DELETE as deleteTag,
@@ -160,7 +162,11 @@ describe('writes the browser session authenticates', () => {
     const response = await shorten(
       post(
         '/api/urls',
-        { Origin: 'https://attacker.example', 'Content-Type': 'text/plain' },
+        {
+          Authorization: 'Bearer token',
+          Origin: 'https://attacker.example',
+          'Content-Type': 'text/plain',
+        },
         '{'
       )
     )
@@ -170,6 +176,38 @@ describe('writes the browser session authenticates', () => {
       error: 'Invalid JSON.',
     })
   })
+})
+
+describe('writes that need no session', () => {
+  it.each<Route>([
+    ['POST /api/setup', setUp, true],
+    ['POST /api/auth/register', register, true],
+  ])(
+    '%s refuses JSON another site sends without a preflight',
+    async (route, handle) => {
+      const path = route.split(' ')[1]
+      for (const headers of [
+        { Origin: 'https://attacker.example', 'Sec-Fetch-Site': 'cross-site' },
+        { Origin: 'https://other.flare.test', 'Sec-Fetch-Site': 'same-site' },
+        { Origin: 'null', 'Sec-Fetch-Site': 'cross-site' },
+      ]) {
+        const response = await handle(
+          post(path, { ...headers, 'Content-Type': 'text/plain' })
+        )
+        expect(response.status).toBe(415)
+        expect((await response.json()).error).toBe('Use application/json.')
+      }
+      // Flare opened at an address other than NEXTAUTH_URL still gets an answer.
+      const own = await handle(
+        post(path, {
+          Origin: 'http://192.0.2.7:3000',
+          'Content-Type': 'application/json',
+        })
+      )
+      expect(own.status).toBe(400)
+      expect((await own.json()).error).toContain('expected')
+    }
+  )
 })
 
 describe('requireAccount', () => {
@@ -186,6 +224,7 @@ describe('requireAccount', () => {
     for (const credential of ['token', 'upload-token']) {
       mocks.account.mockResolvedValue({ ...signedIn, credential })
       const write = post('/api/urls', {
+        Authorization: 'Bearer token',
         Origin: 'https://attacker.example',
         'Content-Type': 'text/plain',
       })

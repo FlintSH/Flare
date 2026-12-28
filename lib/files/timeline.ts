@@ -29,8 +29,29 @@ export function withSearchPlan<T>(
   }, SEARCH_TRANSACTION_OPTIONS)
 }
 
-/** A database-clock read plus one aggregate; no file metadata or IDs are loaded. */
+/**
+ * Browsers name some zones as they were called years ago, such as
+ * `Asia/Calcutta`, and PostgreSQL can run on zone data without those names.
+ */
+const zoneMissing = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.meta?.code === '22023'
+
+/** The timeline in the requested zone, or in UTC if PostgreSQL doesn't know that zone. */
 export async function fileTimeline(
+  userId: string,
+  params: URLSearchParams
+): Promise<FileTimeline> {
+  return readTimeline(userId, params).catch((error) => {
+    if (!zoneMissing(error)) throw error
+    const inUtc = new URLSearchParams(params)
+    inUtc.set('timezone', 'UTC')
+    return readTimeline(userId, inUtc)
+  })
+}
+
+/** A database-clock read plus one aggregate; no file metadata or IDs are loaded. */
+async function readTimeline(
   userId: string,
   params: URLSearchParams
 ): Promise<FileTimeline> {

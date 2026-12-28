@@ -10,7 +10,7 @@ import { limitEmailRequest } from '@/lib/email/rate-limit'
 import { HttpError } from '@/lib/http/errors'
 import { readJson } from '@/lib/http/request'
 import { routes } from '@/lib/http/route'
-import { InviteError, redeemInvite } from '@/lib/invites/service'
+import { InviteError, inspectInvite, redeemInvite } from '@/lib/invites/service'
 import { hashPassword } from '@/lib/security/password-hash'
 import { authLimiter, rateLimit } from '@/lib/security/rate-limit'
 import { isSetupComplete } from '@/lib/setup/status'
@@ -20,11 +20,18 @@ import {
   accountPasswordSchema,
 } from '@/lib/users/account-policy'
 import { createAccount, verifiesNewAccounts } from '@/lib/users/create-account'
+import { claimEmail } from '@/lib/users/email-claim'
 
 const registerSchema = z.object({
-  email: accountEmailSchema,
+  email: accountEmailSchema.max(254),
   password: accountPasswordSchema,
-  name: accountNameSchema,
+  // Mail to the address, which nobody has confirmed yet, greets it by name.
+  name: accountNameSchema
+    .max(100, 'Username must be at most 100 characters')
+    .refine(
+      (name) => !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(name),
+      'Username must not contain line breaks or control characters'
+    ),
   invite: z.string().max(200).optional(),
 })
 
@@ -56,8 +63,15 @@ export const POST = api(async (request) => {
     return new Response(null, { status: 404 })
   }
   const emailConfig = await getEmailConfig()
-  if (verifiesNewAccounts(emailConfig))
-    await limitEmailRequest(request, body.email)
+  if (verifiesNewAccounts(emailConfig)) {
+    // Only a sign-up that can send mail counts against the address. Otherwise
+    // anyone could use up the reset links of an account by its address.
+    const sendsMail =
+      (body.invite === undefined ||
+        (await inspectInvite(body.invite)).status === 'active') &&
+      (await prisma.$transaction((tx) => claimEmail(tx, body.email)))
+    await limitEmailRequest(request, sendsMail ? body.email : undefined)
+  }
 
   const hashedPassword = await hashPassword(body.password)
 
