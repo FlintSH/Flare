@@ -89,7 +89,7 @@ If the rule is missing or doesn't expose `ETag`, these uploads go through Flare.
 Flare looks for every file in the storage you saved last. When you change the provider or the bucket, new files go to the new one and older files stop opening, until you copy them over or change the setting back.
 :::
 
-These steps move files from the disk to a bucket while Flare is running. They use the names from the [Compose file](./docker#_1-start-flare). Check `flare_uploads` against `docker volume ls`, or put your folder's path there, because Docker creates a missing volume and you'd copy nothing.
+These steps move files from the disk to a bucket, and Flare only stops for one restart. They use the names from the [Compose file](./docker#_1-start-flare). Check `flare_uploads` against `docker volume ls`, or put your folder's path there, because Docker creates a missing volume and you'd copy nothing.
 
 1. [Back up](./maintenance#make-a-backup) the database and the files.
 
@@ -115,7 +115,7 @@ These steps move files from the disk to a bucket while Flare is running. They us
      rclone/rclone copy /uploads bucket:YOUR-BUCKET --exclude "/.*/**"
    ```
 
-4. Save the new storage in Flare, press **Test storage** and upload a small file. Large uploads that are still running fail and have to start over.
+4. Save the new storage in Flare and press **Test storage**. Then run `docker compose restart flare`. Uploads that are still running have to start over, but without the restart they'd end up in the old storage and be deleted in step 8. Upload a small file afterwards.
 
 5. Copy again right away, because files that arrived in between don't open until then. Then run the command with `check --one-way` instead of `copy`. It has to report `0 differences found` and count your files as matching.
 
@@ -143,7 +143,7 @@ These steps move files from the disk to a bucket while Flare is running. They us
 
 To go back to the disk, swap the two places in the command, leave out `:ro` and run the `chown` from [Local storage](#local-storage) after each copy, or uploads fail. Leave out the `rm` in step 8, because it would delete the files you've just copied back.
 
-Between two buckets, describe both in `rclone.conf` and leave out the first `--volume` line. A new region, endpoint or path style for the same bucket needs no copying, but upload a file and do step 6. In both cases Flare can't delete or export older files, look into older archives or show profile pictures until step 6 is done.
+Between two buckets, describe both in `rclone.conf` and leave out the first `--volume` line. A new region, endpoint or path style for the same bucket needs no copying, only steps 4 and 6. In both cases Flare can't delete or export older files, look into older archives or show profile pictures until step 6 is done.
 
 ## Links and deleted files
 

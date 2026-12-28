@@ -17,7 +17,7 @@ To get Flare back when a disk dies, you need a dump of the database, the uploade
 
 ## Make a backup
 
-Dump the database before you copy the files, otherwise uploads that come in between are missing from the copy. You don't have to stop Flare, because it never changes a file once it's stored. An account export is no substitute, since Flare can't import one.
+Dump the database before you copy the files, otherwise uploads that come in between are missing from the copy. You can leave Flare running, because it never changes a stored file. Only files that are deleted or expire before the copy gets to them are missing from it, and after a restore Flare lists them but can't open them. To avoid that too, run `docker compose stop flare` before the block and `docker compose start flare` after it. An account export is no substitute, since Flare can't import one.
 
 Look up the volume's name with `docker volume ls` first. If it isn't `flare_uploads`, write yours after `src=`, here and under [Restore](#restore). With a wrong name, Docker creates an empty volume, and you back up nothing without seeing an error. If your uploads are in your own folder, run `sudo cp -a uploads/. backups/uploads/` instead of the last command.
 

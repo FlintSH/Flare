@@ -58,6 +58,6 @@ An upload gets your Default from **Profile → Uploads** unless you choose somet
 
 Where two of them disagree, the later one counts. A connection with a profile or settings of its own is strict, though, and a script that contradicts them gets a [`403`](../api/#bind-uploads-to-a-profile).
 
-A profile replaces your Default instead of adding to it, and a new one starts at **Public** even if your Default is **Private**. **Use as default** copies a profile into your Default, so later changes to that profile don't reach it.
+A profile replaces your Default instead of adding to it, and a new one starts at **Public** even if your Default is **Private**. **Use as default** copies a profile into your Default, so later changes to that profile don't reach it. If your Default is a profile with its own name, the other profile takes its place instead, and later changes to that one count.
 
 If you delete a folder that your Default or a profile uses, new uploads go in without one. A connection that loses its own folder falls back to the one of its profile or your Default, even if that one is shared.
