@@ -73,7 +73,11 @@ import { cn } from '@/lib/utils'
 import { usePermissions } from '@/hooks/use-permissions'
 import { toast } from '@/hooks/use-toast'
 
-import { AppearancePreview } from './appearance-preview'
+import {
+  AppearancePreview,
+  ModeToggle,
+  type PreviewModeProps,
+} from './appearance-preview'
 
 const sections = [
   {
@@ -146,30 +150,15 @@ const EMBED_CARD_FIELDS = {
   keyof AppearanceDocument['sharing']
 >
 
-const { midnight, orbit, tide, ember } = PALETTE_PRESETS
-
-const palettePresets = [
-  {
-    name: 'Midnight',
-    ...midnight,
-    swatches: [midnight.background, midnight.line, midnight.accent],
-  },
-  {
-    name: 'Orbit',
-    ...orbit,
-    swatches: [orbit.background, orbit.lightAccent, orbit.accent],
-  },
-  {
-    name: 'Tide',
-    ...tide,
-    swatches: [tide.background, tide.lightAccent, tide.accent],
-  },
-  {
-    name: 'Ember',
-    ...ember,
-    swatches: [ember.background, ember.lightAccent, ember.accent],
-  },
-]
+const palettePresets = Object.entries(PALETTE_PRESETS).map(([id, preset]) => ({
+  name: id[0].toUpperCase() + id.slice(1),
+  ...preset,
+  swatches: [
+    preset.background,
+    id === 'midnight' ? preset.line : preset.lightAccent,
+    preset.accent,
+  ],
+}))
 
 /**
  * Edge fades for a row that scrolls sideways, measured like the vertical
@@ -217,26 +206,50 @@ async function readPack(file: File) {
   }
 }
 
-function SettingRow({
+function StudioSwitch({
   label,
   description,
-  children,
+  ...control
 }: {
   label: string
-  description?: string
-  children: React.ReactNode
+  description: string
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
 }) {
   return (
     <div className="flex items-center justify-between gap-6 py-4 border-b last:border-0">
       <div>
         <p className="text-sm font-medium">{label}</p>
-        {description && (
-          <p className="text-xs text-muted-foreground mt-1 max-w-xs">
-            {description}
-          </p>
-        )}
+        <p className="text-xs text-muted-foreground mt-1 max-w-xs">
+          {description}
+        </p>
       </div>
-      {children}
+      <Switch aria-label={label} {...control} />
+    </div>
+  )
+}
+
+function StudioSelect<T extends string>({
+  id,
+  label,
+  children,
+  ...control
+}: {
+  id: string
+  label: string
+  value: T
+  onValueChange: (value: T) => void
+  children: React.ReactNode
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Select {...control}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>{children}</SelectContent>
+      </Select>
     </div>
   )
 }
@@ -271,9 +284,8 @@ export function CustomizationStudio({
   const [document, setDocument] = useState<AppearanceDocument>(
     initialState.draft ?? initialState.published
   )
-  const [section, setSection] =
-    useState<(typeof sections)[number]['id']>('identity')
-  const [mode, setMode] = useState<'light' | 'dark'>('dark')
+  const [section, setSection] = useState<SectionId>('identity')
+  const [mode, setMode] = useState<PreviewModeProps['mode']>('dark')
   const [protectedPreview, setProtectedPreview] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -301,10 +313,7 @@ export function CustomizationStudio({
     nav.scrollLeft += item.left + item.width / 2 - (box.left + box.width / 2)
   }, [section])
 
-  const change = <K extends keyof AppearanceDocument>(
-    key: K,
-    values: Partial<AppearanceDocument[K]>
-  ) => {
+  const change: ChangeDocument = (key, values) => {
     setDocument((previous) => ({
       ...previous,
       [key]: { ...previous[key], ...values },
@@ -407,6 +416,9 @@ export function CustomizationStudio({
     )
   }
 
+  const editor = { document, change }
+  const previewMode = { mode, onModeChange: setMode }
+
   return (
     <div className="space-y-8 pb-8">
       {recovery && <RecoveryNotice customStyles={customStyles} />}
@@ -422,8 +434,7 @@ export function CustomizationStudio({
             {section === 'identity' && (
               <IdentitySection
                 customStyles={customStyles}
-                document={document}
-                change={change}
+                {...editor}
                 busy={busy}
                 logoBusy={logoBusy}
                 uploadLogo={uploadLogo}
@@ -432,21 +443,15 @@ export function CustomizationStudio({
             {section === 'theme' && (
               <ThemeSection
                 state={state}
-                document={document}
-                change={change}
-                mode={mode}
-                setMode={setMode}
+                {...editor}
+                {...previewMode}
                 busy={busy}
                 act={act}
                 themeResetBlocked={themeResetBlocked}
               />
             )}
-            {section === 'sharing' && (
-              <SharingSection document={document} change={change} />
-            )}
-            {section === 'embeds' && (
-              <EmbedsSection document={document} change={change} />
-            )}
+            {section === 'sharing' && <SharingSection {...editor} />}
+            {section === 'embeds' && <EmbedsSection {...editor} />}
             {section === 'packs' && (
               <PacksSection
                 busy={busy}
@@ -462,8 +467,7 @@ export function CustomizationStudio({
               embeds={section === 'embeds'}
               document={document}
               creditsFooter={creditsFooter}
-              mode={mode}
-              onModeChange={setMode}
+              {...previewMode}
               protectedPreview={protectedPreview}
               onProtectedChange={setProtectedPreview}
             />
@@ -505,6 +509,7 @@ type ChangeDocument = <K extends keyof AppearanceDocument>(
   key: K,
   values: Partial<AppearanceDocument[K]>
 ) => void
+type EditorProps = { document: AppearanceDocument; change: ChangeDocument }
 type Act = (command: AppearanceCommand) => Promise<void>
 type SectionId = (typeof sections)[number]['id']
 
@@ -644,10 +649,8 @@ function IdentitySection({
   busy,
   logoBusy,
   uploadLogo,
-}: {
+}: EditorProps & {
   customStyles: boolean
-  document: AppearanceDocument
-  change: ChangeDocument
   busy: boolean
   logoBusy: string | null
   uploadLogo: (
@@ -791,36 +794,20 @@ function IdentitySection({
 }
 
 function ThemeSection({
-  state,
   document,
   change,
   mode,
-  setMode,
-  busy,
-  act,
-  themeResetBlocked,
-}: {
-  state: CustomizationState
-  document: AppearanceDocument
-  change: ChangeDocument
-  mode: 'light' | 'dark'
-  setMode: (mode: 'light' | 'dark') => void
-  busy: boolean
-  act: Act
-  themeResetBlocked: boolean
-}) {
+  onModeChange,
+  ...reset
+}: EditorProps & PreviewModeProps & ComponentProps<typeof ThemeReset>) {
   return (
     <CardContent className="space-y-6 pt-4 sm:pt-6">
-      <SettingRow
+      <StudioSwitch
         label="Use studio theme"
         description="Turn on to use these colors when you publish."
-      >
-        <Switch
-          aria-label="Use studio theme"
-          checked={document.theme.enabled}
-          onCheckedChange={(enabled) => change('theme', { enabled })}
-        />
-      </SettingRow>
+        checked={document.theme.enabled}
+        onCheckedChange={(enabled) => change('theme', { enabled })}
+      />
       <div className="grid grid-cols-2 gap-3">
         {palettePresets.map((preset) => (
           <button
@@ -848,61 +835,37 @@ function ThemeSection({
         ))}
       </div>
       <div className="grid sm:grid-cols-2 gap-4">
-        <div className="space-y-2">
-          <Label htmlFor="default-theme-mode">Default mode</Label>
-          <Select
-            value={document.theme.defaultMode}
-            onValueChange={(
-              value: AppearanceDocument['theme']['defaultMode']
-            ) => change('theme', { defaultMode: value })}
-          >
-            <SelectTrigger id="default-theme-mode">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="system">Follow device</SelectItem>
-              <SelectItem value="light">Light</SelectItem>
-              <SelectItem value="dark">Dark</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="theme-font">Typeface</Label>
-          <Select
-            value={document.theme.font}
-            onValueChange={(value: AppearanceDocument['theme']['font']) =>
-              change('theme', { font: value })
-            }
-          >
-            <SelectTrigger id="theme-font">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="inter">Inter</SelectItem>
-              <SelectItem value="system">System</SelectItem>
-              <SelectItem value="mono">Monospace</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="theme-background">Background</Label>
-        <Select
-          value={document.theme.background}
-          onValueChange={(value: AppearanceDocument['theme']['background']) =>
-            change('theme', { background: value })
-          }
+        <StudioSelect
+          id="default-theme-mode"
+          label="Default mode"
+          value={document.theme.defaultMode}
+          onValueChange={(defaultMode) => change('theme', { defaultMode })}
         >
-          <SelectTrigger id="theme-background">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="glow">Soft glow</SelectItem>
-            <SelectItem value="plain">Plain</SelectItem>
-            <SelectItem value="grid">Quiet grid</SelectItem>
-          </SelectContent>
-        </Select>
+          <SelectItem value="system">Follow device</SelectItem>
+          <SelectItem value="light">Light</SelectItem>
+          <SelectItem value="dark">Dark</SelectItem>
+        </StudioSelect>
+        <StudioSelect
+          id="theme-font"
+          label="Typeface"
+          value={document.theme.font}
+          onValueChange={(font) => change('theme', { font })}
+        >
+          <SelectItem value="inter">Inter</SelectItem>
+          <SelectItem value="system">System</SelectItem>
+          <SelectItem value="mono">Monospace</SelectItem>
+        </StudioSelect>
       </div>
+      <StudioSelect
+        id="theme-background"
+        label="Background"
+        value={document.theme.background}
+        onValueChange={(background) => change('theme', { background })}
+      >
+        <SelectItem value="glow">Soft glow</SelectItem>
+        <SelectItem value="plain">Plain</SelectItem>
+        <SelectItem value="grid">Quiet grid</SelectItem>
+      </StudioSelect>
       <div className="space-y-3">
         <div className="flex justify-between">
           <Label htmlFor="theme-radius">Corner radius</Label>
@@ -932,14 +895,9 @@ function ThemeSection({
         document={document}
         change={change}
         mode={mode}
-        setMode={setMode}
+        onModeChange={onModeChange}
       />
-      <ThemeReset
-        state={state}
-        busy={busy}
-        act={act}
-        themeResetBlocked={themeResetBlocked}
-      />
+      <ThemeReset {...reset} />
     </CardContent>
   )
 }
@@ -958,64 +916,45 @@ function FineTuneColors({
   document,
   change,
   mode,
-  setMode,
-}: {
-  document: AppearanceDocument
-  change: ChangeDocument
-  mode: 'light' | 'dark'
-  setMode: (mode: 'light' | 'dark') => void
-}) {
+  onModeChange,
+}: EditorProps & PreviewModeProps) {
+  const palette = document.theme[mode]
+  const colorLabel = (key: keyof Palette) =>
+    key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)
+  const colorInput = (
+    key: keyof Palette,
+    label: { id: string } | { 'aria-label': string }
+  ) => (
+    <input
+      {...label}
+      type="color"
+      value={palette[key]}
+      onChange={(event) =>
+        change('theme', { [mode]: { ...palette, [key]: event.target.value } })
+      }
+      className={cn(
+        'h-7 w-8 shrink-0 cursor-pointer rounded-sm border-0 bg-transparent p-0 ring-1 ring-foreground/25',
+        colorSwatchClassName
+      )}
+    />
+  )
+
   return (
     <div className="border-t pt-5 space-y-4">
       <div className="flex justify-between items-center">
         <Label>Fine-tune colors</Label>
-        <div className="flex gap-1">
-          <Button
-            size="sm"
-            variant={mode === 'light' ? 'secondary' : 'ghost'}
-            className={cn(mode !== 'light' && 'text-muted-foreground')}
-            aria-pressed={mode === 'light'}
-            onClick={() => setMode('light')}
-          >
-            Light
-          </Button>
-          <Button
-            size="sm"
-            variant={mode === 'dark' ? 'secondary' : 'ghost'}
-            className={cn(mode !== 'dark' && 'text-muted-foreground')}
-            aria-pressed={mode === 'dark'}
-            onClick={() => setMode('dark')}
-          >
-            Dark
-          </Button>
-        </div>
+        <ModeToggle mode={mode} onModeChange={onModeChange} />
       </div>
       <div className="grid grid-cols-2 gap-3">
         {MAIN_COLORS.map((key) => (
           <div key={key} className="space-y-1.5">
             <label htmlFor={`color-${key}`} className="text-xs capitalize">
-              {key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}
+              {colorLabel(key)}
             </label>
             <div className="flex items-center border rounded-lg p-1.5 gap-2">
-              <input
-                id={`color-${key}`}
-                type="color"
-                value={document.theme[mode][key]}
-                onChange={(event) =>
-                  change('theme', {
-                    [mode]: {
-                      ...document.theme[mode],
-                      [key]: event.target.value,
-                    },
-                  })
-                }
-                className={cn(
-                  'h-7 w-8 shrink-0 cursor-pointer rounded-sm border-0 bg-transparent p-0 ring-1 ring-foreground/25',
-                  colorSwatchClassName
-                )}
-              />
+              {colorInput(key, { id: `color-${key}` })}
               <span className="text-xs font-mono text-muted-foreground">
-                {document.theme[mode][key]}
+                {palette[key]}
               </span>
             </div>
           </div>
@@ -1026,31 +965,15 @@ function FineTuneColors({
           All color tokens
         </summary>
         <div className="grid grid-cols-2 gap-3 mt-4">
-          {(Object.keys(document.theme[mode]) as (keyof Palette)[])
+          {(Object.keys(palette) as (keyof Palette)[])
             .filter((key) => !MAIN_COLORS.includes(key))
             .map((key) => (
               <label
                 key={key}
                 className="flex items-center justify-between gap-2 capitalize"
               >
-                {key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}
-                <input
-                  aria-label={`${mode} ${key}`}
-                  type="color"
-                  value={document.theme[mode][key]}
-                  onChange={(event) =>
-                    change('theme', {
-                      [mode]: {
-                        ...document.theme[mode],
-                        [key]: event.target.value,
-                      },
-                    })
-                  }
-                  className={cn(
-                    'h-7 w-8 shrink-0 cursor-pointer rounded-sm border-0 bg-transparent p-0 ring-1 ring-foreground/25',
-                    colorSwatchClassName
-                  )}
-                />
+                {colorLabel(key)}
+                {colorInput(key, { 'aria-label': `${mode} ${key}` })}
               </label>
             ))}
         </div>
@@ -1120,13 +1043,7 @@ function ThemeReset({
   )
 }
 
-function SharingSection({
-  document,
-  change,
-}: {
-  document: AppearanceDocument
-  change: ChangeDocument
-}) {
+function SharingSection({ document, change }: EditorProps) {
   return (
     <>
       <CardHeader>
@@ -1142,94 +1059,62 @@ function SharingSection({
           onChange={(defaultStyle) => change('sharing', { defaultStyle })}
         />
         <div>
-          <SettingRow
+          <StudioSwitch
             label="Show uploader"
             description="Show the name and avatar on the page and credit the uploader in embeds."
-          >
-            <Switch
-              aria-label="Show uploader"
-              checked={document.sharing.showUploader}
-              onCheckedChange={(showUploader) =>
-                change('sharing', { showUploader })
-              }
-            />
-          </SettingRow>
-          <SettingRow
+            checked={document.sharing.showUploader}
+            onCheckedChange={(showUploader) =>
+              change('sharing', { showUploader })
+            }
+          />
+          <StudioSwitch
             label="Show filename"
             description="In the page heading and embeds."
-          >
-            <Switch
-              aria-label="Show filename"
-              checked={document.sharing.showFilename}
-              onCheckedChange={(showFilename) =>
-                change('sharing', { showFilename })
-              }
-            />
-          </SettingRow>
-          <SettingRow
+            checked={document.sharing.showFilename}
+            onCheckedChange={(showFilename) =>
+              change('sharing', { showFilename })
+            }
+          />
+          <StudioSwitch
             label="Show file size"
             description="On the share page and in its title."
-          >
-            <Switch
-              aria-label="Show file size"
-              checked={document.sharing.showSize}
-              onCheckedChange={(showSize) => change('sharing', { showSize })}
-            />
-          </SettingRow>
-          <SettingRow
+            checked={document.sharing.showSize}
+            onCheckedChange={(showSize) => change('sharing', { showSize })}
+          />
+          <StudioSwitch
             label="Show expiration"
             description="Time left for expiring files."
-          >
-            <Switch
-              aria-label="Show expiration"
-              checked={document.sharing.showExpiry}
-              onCheckedChange={(showExpiry) =>
-                change('sharing', { showExpiry })
-              }
-            />
-          </SettingRow>
+            checked={document.sharing.showExpiry}
+            onCheckedChange={(showExpiry) => change('sharing', { showExpiry })}
+          />
         </div>
-        <div className="space-y-2">
-          <Label htmlFor="sharing-footer">Share-page footer</Label>
-          <Select
-            value={
-              document.sharing.showFooter === null
-                ? 'inherit'
-                : String(document.sharing.showFooter)
-            }
-            onValueChange={(value) =>
-              change('sharing', {
-                showFooter: value === 'inherit' ? null : value === 'true',
-              })
-            }
-          >
-            <SelectTrigger id="sharing-footer">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="inherit">From instance settings</SelectItem>
-              <SelectItem value="true">Show footer</SelectItem>
-              <SelectItem value="false">Hide footer</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor="sharing-image-fit">Image fit</Label>
-          <Select
-            value={document.sharing.imageFit}
-            onValueChange={(imageFit: 'contain' | 'cover') =>
-              change('sharing', { imageFit })
-            }
-          >
-            <SelectTrigger id="sharing-image-fit">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="contain">Show the whole image</SelectItem>
-              <SelectItem value="cover">Fill the frame (may crop)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        <StudioSelect
+          id="sharing-footer"
+          label="Share-page footer"
+          value={
+            document.sharing.showFooter === null
+              ? 'inherit'
+              : String(document.sharing.showFooter)
+          }
+          onValueChange={(value) =>
+            change('sharing', {
+              showFooter: value === 'inherit' ? null : value === 'true',
+            })
+          }
+        >
+          <SelectItem value="inherit">From instance settings</SelectItem>
+          <SelectItem value="true">Show footer</SelectItem>
+          <SelectItem value="false">Hide footer</SelectItem>
+        </StudioSelect>
+        <StudioSelect
+          id="sharing-image-fit"
+          label="Image fit"
+          value={document.sharing.imageFit}
+          onValueChange={(imageFit) => change('sharing', { imageFit })}
+        >
+          <SelectItem value="contain">Show the whole image</SelectItem>
+          <SelectItem value="cover">Fill the frame (may crop)</SelectItem>
+        </StudioSelect>
         <p className="text-xs text-muted-foreground leading-relaxed">
           URLs and downloads may still show the original name. Visibility and
           password rules still apply.
@@ -1239,13 +1124,7 @@ function SharingSection({
   )
 }
 
-function EmbedsSection({
-  document,
-  change,
-}: {
-  document: AppearanceDocument
-  change: ChangeDocument
-}) {
+function EmbedsSection({ document, change }: EditorProps) {
   return (
     <>
       <CardHeader>
@@ -1270,18 +1149,14 @@ function EmbedsSection({
           }
         />
         <div className="border-t">
-          <SettingRow
+          <StudioSwitch
             label="Let people design their own"
             description="Let users choose a mode and card in Profile. Turn off to use this embed for all links."
-          >
-            <Switch
-              aria-label="Let people design their own"
-              checked={document.sharing.personalEmbeds}
-              onCheckedChange={(personalEmbeds) =>
-                change('sharing', { personalEmbeds })
-              }
-            />
-          </SettingRow>
+            checked={document.sharing.personalEmbeds}
+            onCheckedChange={(personalEmbeds) =>
+              change('sharing', { personalEmbeds })
+            }
+          />
         </div>
       </CardContent>
     </>
