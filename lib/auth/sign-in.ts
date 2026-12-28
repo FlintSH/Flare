@@ -50,8 +50,8 @@ export function oidcErrorPath(error: OidcError, local = false) {
 }
 
 export function getOidcErrorMessage(errorCode: string) {
-  return (
-    (OIDC_ERROR_MESSAGES as Record<string, string>)[errorCode] ||
-    'Sign-in with SSO failed. Please try again or contact an admin.'
-  )
+  // The code comes from the address, so it can also be `__proto__`.
+  return Object.hasOwn(OIDC_ERROR_MESSAGES, errorCode)
+    ? OIDC_ERROR_MESSAGES[errorCode as OidcError]
+    : 'Sign-in with SSO failed. Please try again or contact an admin.'
 }

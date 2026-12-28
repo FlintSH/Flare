@@ -8,7 +8,7 @@ import {
   normalizeRecoveryCode,
 } from '@/lib/auth/security/crypto'
 import { readPasskeyChallengeCookie } from '@/lib/auth/security/passkeys'
-import { isLocalSignIn } from '@/lib/auth/sign-in'
+import { getOidcErrorMessage, isLocalSignIn } from '@/lib/auth/sign-in'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -16,6 +16,21 @@ it('opens the local form while SSO is enforced only for ?local=1', () => {
   expect(isLocalSignIn({ local: '1' })).toBe(true)
   for (const local of [undefined, '', 'true'])
     expect(isLocalSignIn({ local })).toBe(false)
+})
+
+it.each(['__proto__', 'constructor', 'toString', 'NoSuchCode'])(
+  'explains a failed SSO sign-in in general words for the unknown code %s',
+  (code) => {
+    expect(getOidcErrorMessage(code)).toBe(
+      'Sign-in with SSO failed. Please try again or contact an admin.'
+    )
+  }
+)
+
+it('explains a failed SSO sign-in with the reason it knows', () => {
+  expect(getOidcErrorMessage('OidcNoEmail')).toContain(
+    "didn't share an email address"
+  )
 })
 
 describe('code formats', () => {
