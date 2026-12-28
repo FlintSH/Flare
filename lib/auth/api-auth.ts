@@ -174,11 +174,16 @@ export async function getAuthenticatedUser(
       now.getTime() - token.lastUsedAt.getTime() >= LAST_USED_TOUCH_INTERVAL_MS
     ) {
       const cutoff = new Date(now.getTime() - LAST_USED_TOUCH_INTERVAL_MS)
+      // Like a session's activity, it never waits for a locked row.
       await viaDirectPool<unknown>(
         (query) =>
           query(
             `UPDATE "ApiToken" SET "lastUsedAt" = $2::text::timestamptz AT TIME ZONE 'UTC'
-             WHERE "id" = $1 AND ("lastUsedAt" IS NULL OR "lastUsedAt" < $3::text::timestamptz AT TIME ZONE 'UTC')`,
+             WHERE "id" = (
+               SELECT "id" FROM "ApiToken"
+               WHERE "id" = $1 AND ("lastUsedAt" IS NULL OR "lastUsedAt" < $3::text::timestamptz AT TIME ZONE 'UTC')
+               FOR NO KEY UPDATE SKIP LOCKED
+             )`,
             [token.id, now.toISOString(), cutoff.toISOString()],
             'write'
           ),

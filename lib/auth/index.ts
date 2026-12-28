@@ -1,8 +1,7 @@
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server'
 
 import { auditContext } from '@/lib/audit/context'
-import { getConfig } from '@/lib/config'
-import { scopeOidcSubject } from '@/lib/config/oidc'
+import { type OidcSettings, scopeOidcSubject } from '@/lib/config/oidc'
 import { prisma } from '@/lib/database/prisma'
 import { getEmailConfig } from '@/lib/email/config'
 import { clientNetwork } from '@/lib/security/client-ip'
@@ -23,7 +22,7 @@ import {
   authenticatePasskey,
   readPasskeyChallengeCookie,
 } from './security/passkeys'
-import { SECURITY_CODE_MAX_LENGTH } from './security/policy'
+import { SECURITY_CODE_MAX_LENGTH, isStorable } from './security/policy'
 import { authenticatePasskeyRecovery } from './security/required-passkeys'
 import { consumeSecondFactor } from './security/service'
 import {
@@ -66,7 +65,9 @@ function passkeyAttemptId(response: string) {
   if (response.length > 65536) return undefined
   try {
     const id = JSON.parse(response).id
-    return typeof id === 'string' && id.length <= 2048 ? id : undefined
+    return typeof id === 'string' && id.length <= 2048 && isStorable(id)
+      ? id
+      : undefined
   } catch {
     return undefined
   }
@@ -104,7 +105,8 @@ const authorizePassword: Authorize = async (credentials, headers) => {
   if (
     credentials.email.length > 320 ||
     credentials.password.length > 256 ||
-    (credentials.code?.length || 0) > SECURITY_CODE_MAX_LENGTH
+    (credentials.code?.length || 0) > SECURITY_CODE_MAX_LENGTH ||
+    !isStorable(credentials.email)
   )
     return null
   return trackLoginAttempt(
@@ -201,7 +203,8 @@ const authorizePasskey: Authorize = async (credentials, headers) => {
     !credentials.challengeId ||
     !credentials.response ||
     credentials.challengeId.length > 100 ||
-    (credentials.expectedUserId?.length || 0) > 128
+    (credentials.expectedUserId?.length || 0) > 128 ||
+    !isStorable(credentials.challengeId)
   )
     return null
   const passkeyId = passkeyAttemptId(credentials.response)
@@ -231,7 +234,8 @@ const authorizePasskeyRecovery: Authorize = async (credentials, headers) => {
     !credentials.email ||
     !credentials.code ||
     credentials.email.length > 320 ||
-    credentials.code.length > SECURITY_CODE_MAX_LENGTH
+    credentials.code.length > SECURITY_CODE_MAX_LENGTH ||
+    !isStorable(credentials.email)
   )
     return null
   return trackLoginAttempt(
@@ -275,10 +279,9 @@ export const credentialSignIns = [
 /** The account an SSO profile signs in to, or the page that says why it can't. */
 export async function resolveSsoSignIn(
   profile: OidcProfile,
+  oidcConfig: OidcSettings,
   headers: Headers
 ): Promise<{ user: SignedInUser } | { refusal: string }> {
-  const config = await getConfig()
-  const oidcConfig = config.settings.general.oidc
   const emailConfig = await getEmailConfig()
   const result = await resolveOidcUser(
     { ...profile, sub: scopeOidcSubject(oidcConfig.issuer, profile.sub) },

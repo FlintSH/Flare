@@ -46,6 +46,12 @@ export function clearOidcDiscoveryCache() {
   jwksCache.clear()
 }
 
+function isHttpUrl(value: unknown): value is string {
+  const protocol =
+    typeof value === 'string' ? URL.parse(value)?.protocol : undefined
+  return protocol === 'https:' || protocol === 'http:'
+}
+
 export async function fetchOidcDiscovery(
   issuerUrl: string
 ): Promise<OidcDiscoveryDocument> {
@@ -64,20 +70,24 @@ export async function fetchOidcDiscovery(
     throw new Error(`OIDC discovery failed with status ${response.status}`)
   }
   const doc = (await response.json()) as Partial<OidcDiscoveryDocument>
+  // The login page navigates to the authorization endpoint, where a
+  // javascript: address would run as a script of Flare's own.
   if (
     typeof doc.issuer !== 'string' ||
-    typeof doc.authorization_endpoint !== 'string' ||
-    typeof doc.token_endpoint !== 'string' ||
-    typeof doc.jwks_uri !== 'string'
+    !isHttpUrl(doc.authorization_endpoint) ||
+    !isHttpUrl(doc.token_endpoint) ||
+    !isHttpUrl(doc.jwks_uri)
   ) {
-    throw new Error('OIDC discovery document is missing required endpoints')
+    throw new Error(
+      'OIDC discovery document is missing required endpoints, or one is not an http or https address'
+    )
   }
   const validated: OidcDiscoveryDocument = {
     issuer: doc.issuer,
     authorization_endpoint: doc.authorization_endpoint,
     token_endpoint: doc.token_endpoint,
     jwks_uri: doc.jwks_uri,
-    ...(typeof doc.userinfo_endpoint === 'string'
+    ...(isHttpUrl(doc.userinfo_endpoint)
       ? { userinfo_endpoint: doc.userinfo_endpoint }
       : {}),
     ...(Array.isArray(doc.token_endpoint_auth_methods_supported)
@@ -294,8 +304,17 @@ interface TokenEndpointResponse {
   token_type?: string
 }
 
+/**
+ * A text claim. PostgreSQL can't store a NUL or half of an emoji, so text with
+ * one counts as missing.
+ */
 function asStringOrNull(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null
+  return typeof value === 'string' &&
+    value.length > 0 &&
+    value.isWellFormed() &&
+    !value.includes('\0')
+    ? value
+    : null
 }
 
 function asBooleanOrNull(value: unknown): boolean | null {
@@ -312,19 +331,20 @@ function printable(value: unknown, max = 200): string {
 /**
  * The subject as accounts record it. OpenID Connect requires a string, but
  * next-auth also accepted a number, so accounts linked through a provider
- * that sends one keep `issuer|<number>`.
+ * that sends one keep `issuer|<number>`. JSON rounds larger numbers, so two
+ * people's could read as one.
  */
 function subjectOf(value: unknown): string | null {
-  if (typeof value === 'string') return value.length > 0 ? value : null
-  return typeof value === 'number' && Number.isFinite(value)
-    ? String(value)
-    : null
+  if (typeof value === 'string') return asStringOrNull(value)
+  return Number.isSafeInteger(value) ? String(value) : null
 }
 
 function extractProfile(payload: JWTPayload): OidcProfile {
   const sub = subjectOf(payload.sub)
   if (!sub) {
-    throw new Error('OIDC ID token is missing sub claim')
+    throw new Error(
+      'OIDC ID token has no sub claim Flare can store exactly; a number above 9007199254740991 must be sent as text'
+    )
   }
   return {
     sub,

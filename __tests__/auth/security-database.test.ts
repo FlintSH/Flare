@@ -265,6 +265,29 @@ suite('account security against disposable PostgreSQL', () => {
     expect(await signIn('TEST@example.invalid')).toBeNull()
   })
 
+  it('gives one account to several first SSO sign-ins of one person at once', async () => {
+    const { resolveOidcUser } = await import('@/lib/auth/oidc-resolve-user')
+    const signIn = (email: string) =>
+      resolveOidcUser(
+        { sub: 'issuer|new-person', email, email_verified: true },
+        { autoProvision: true, requireEmailVerified: true }
+      )
+    const results = await Promise.all([
+      signIn('person@example.invalid'),
+      signIn('person@example.invalid'),
+      // The provider changed the address between two of them.
+      signIn('renamed@example.invalid'),
+    ])
+
+    const { id } = await prisma.user.findUniqueOrThrow({
+      where: { oidcSubject: 'issuer|new-person' },
+    })
+    expect(results).toEqual(
+      Array(3).fill({ ok: true, user: expect.objectContaining({ id }) })
+    )
+    expect(await prisma.user.count()).toBe(2)
+  })
+
   it('blocks OIDC and weak JWT sessions even when a session version matches', async () => {
     const config = await (await import('@/lib/config')).getConfig()
     const issuer = config.settings.general.oidc.issuer.replace(/\/+$/, '')
@@ -276,6 +299,7 @@ suite('account security against disposable PostgreSQL', () => {
     expect(
       await auth.resolveSsoSignIn(
         { sub: 'subject', email: 'test@example.invalid' },
+        config.settings.general.oidc,
         new Headers()
       )
     ).toEqual({ refusal: '/auth/login?local=1&error=OidcPasskeyRequired' })
@@ -1099,6 +1123,23 @@ suite('account security against disposable PostgreSQL', () => {
     expect(
       claims.filter((result) => result.status === 'fulfilled')
     ).toHaveLength(1)
+  })
+  it('refuses sign-in fields PostgreSQL cannot look up', async () => {
+    const { challengeId } = await passkeys.authenticationOptions()
+    const passkey = (challengeId: string, id: string) =>
+      authorizeProvider('passkey')({
+        challengeId,
+        response: JSON.stringify({ id }),
+      })
+    for (const odd of ['\0', '\ud800']) {
+      const email = `${odd}@example.invalid`
+      expect(await authorizeProvider()({ email, password: 'any' })).toBeNull()
+      expect(
+        await authorizeProvider('passkey-recovery')({ email, code: 'any' })
+      ).toBeNull()
+      expect(await passkey(odd.repeat(20), 'primary-passkey')).toBeNull()
+      expect(await passkey(challengeId, odd)).toBeNull()
+    }
   })
   it('allows a recent passkey to disable TOTP, but rejects stale proof', async () => {
     await enroll()

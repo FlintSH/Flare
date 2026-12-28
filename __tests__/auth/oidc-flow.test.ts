@@ -15,7 +15,9 @@ import { signInWithSso } from '@/lib/auth/client'
 import { handleAuthRequest } from '@/lib/auth/handler'
 import { clearOidcDiscoveryCache } from '@/lib/auth/oidc'
 import type { FlareConfig } from '@/lib/config'
+import { prisma } from '@/lib/database/prisma'
 import { type RoleSummary } from '@/lib/permissions/catalog'
+import { withRequestScope } from '@/lib/runtime/request-scope'
 
 vi.mock('@/lib/audit', () => ({ recordAudit: vi.fn(), setAuditActor: vi.fn() }))
 
@@ -252,9 +254,13 @@ vi.mock('@/lib/database/prisma', async () => {
   }
 })
 
-vi.mock('@/lib/config', () => ({
-  getConfig: async () => ({ settings: { general: { oidc: db.oidc } } }),
-}))
+// As in the app, `getConfig` keeps the settings a request read first and
+// `readConfig` reads the saved ones.
+vi.mock('@/lib/config', async () => {
+  const { oncePerRequest } = await import('@/lib/runtime/request-scope')
+  const read = async () => ({ settings: { general: { oidc: { ...db.oidc } } } })
+  return { getConfig: () => oncePerRequest('config', read), readConfig: read }
+})
 
 type AuthAction = 'csrf' | 'signin' | 'callback' | 'session'
 interface AuthResponse {
@@ -289,6 +295,8 @@ let claims: IdTokenClaims
 let discoveryExtra: Record<string, unknown> = {}
 let userinfo: Record<string, unknown> | null = null
 let badSignature = false
+/** Runs while Flare waits for the token endpoint. */
+let beforeTokens: (() => void) | null = null
 const requests = { discovery: 0, token: 0, userinfo: 0 }
 
 const server = createServer(async (req, res) => {
@@ -327,6 +335,7 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === '/token' && req.method === 'POST') {
     requests.token++
+    beforeTokens?.()
     let body = ''
     for await (const chunk of req) body += chunk
     const params = new URLSearchParams(body)
@@ -424,8 +433,8 @@ function browser() {
       .map(([k, v]) => `${k}=${v}`)
       .join('; ')
     if (cookieHeader) headers.set('cookie', cookieHeader)
-    const response = await handleAuthRequest(
-      new Request(url.toString(), { ...init, headers })
+    const response = await withRequestScope(() =>
+      handleAuthRequest(new Request(url.toString(), { ...init, headers }))
     )
     for (const header of response.headers.getSetCookie()) {
       const [pair, ...attrs] = header.split(';').map((part) => part.trim())
@@ -548,6 +557,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     db.rows = [makeUser()]
     db.sessions = []
     Object.assign(db.oidc, {
+      enabled: true,
       issuer,
       autoProvision: true,
       requireEmailVerified: true,
@@ -561,6 +571,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     discoveryExtra = {}
     userinfo = null
     badSignature = false
+    beforeTokens = null
     Object.assign(requests, { discovery: 0, token: 0, userinfo: 0 })
     codes.clear()
   })
@@ -744,6 +755,39 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     })
   })
 
+  it.each(['9007199254740992', '9007199254740993'])(
+    'refuses the numeric subject %s, which JSON reads as the same number as another',
+    async (sub) => {
+      claims = {
+        sub: Number(sub),
+        email: `${sub}@example.test`,
+        email_verified: true,
+      }
+
+      expect((await browser().login()).redirect).toBe(
+        '/auth/login?error=OAuthCallback'
+      )
+      expect(db.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it('answers claims the database cannot store with the sign-in page, or without them', async () => {
+    claims.sub = 'subject\0'
+    expect((await browser().login()).redirect).toBe(
+      '/auth/login?error=OAuthCallback'
+    )
+    claims = { ...claims, sub: 'subject-1', email: 'per\0son@example.test' }
+    expect((await browser().login()).redirect).toBe(
+      '/auth/login?error=OidcNoEmail'
+    )
+    expect(db.create).not.toHaveBeenCalled()
+
+    // A provider that cuts names at a fixed length can split an emoji.
+    claims = { ...claims, email: 'person@example.test', name: 'Ana \ud83d' }
+    expect((await browser().login()).redirect).toBe(callbackUrl)
+    expect(db.rows.at(-1)).toMatchObject({ name: 'person' })
+  })
+
   describe('email from the userinfo endpoint', () => {
     beforeEach(() => {
       discoveryExtra = { userinfo_endpoint: `${issuer}/userinfo` }
@@ -862,6 +906,43 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     }
   })
 
+  it('refuses a sign-in whose session ended before it was finished', async () => {
+    vi.mocked(prisma.browserSession.findFirst).mockResolvedValueOnce(null)
+    const client = browser()
+    expect((await client.login()).redirect).toBe(
+      '/auth/login?error=OAuthCallback'
+    )
+    expect((await client.request('session')).body).toEqual({})
+    expect(logs.error).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['authorization_endpoint', 'javascript:alert(document.domain)//'],
+    ['authorization_endpoint', 'data:text/html,<script>alert(1)</script>'],
+    ['authorization_endpoint', '/authorize'],
+    ['token_endpoint', 'file:///etc/hostname'],
+    ['jwks_uri', 'data:application/json,{"keys":[]}'],
+  ])(
+    'never starts a sign-in when discovery gives %s as %s',
+    async (endpoint, address) => {
+      discoveryExtra = { [endpoint]: address }
+      const client = browser()
+      const csrfToken = String((await client.request('csrf')).body?.csrfToken)
+
+      expect(
+        (
+          await client.request('signin', 'POST', 'oidc', {
+            csrfToken,
+            callbackUrl,
+          })
+        ).redirect
+      ).toBe('/auth/login?error=OAuthSignin')
+      expect(logs.error.mock.calls.map(([line]) => line)).toEqual([
+        'SSO sign-in failed: OIDC discovery document is missing required endpoints, or one is not an http or https address',
+      ])
+    }
+  )
+
   it('refuses to start a sign-in without the CSRF token', async () => {
     const client = browser()
     await client.request('csrf')
@@ -956,6 +1037,46 @@ describe.sequential('OIDC protocol and application sign-in', () => {
     expect(db.create).not.toHaveBeenCalled()
     expect(db.update).not.toHaveBeenCalled()
   })
+
+  it.each<[string, Partial<OidcSettings>, string]>([
+    [
+      'automatic sign-up is turned off',
+      { autoProvision: false },
+      'OidcNotProvisioned',
+    ],
+    [
+      'verified addresses become required',
+      { requireEmailVerified: true },
+      'OidcEmailUnverified',
+    ],
+    ['SSO is turned off', { enabled: false }, 'OAuthCallback'],
+    [
+      'the issuer changes',
+      { issuer: 'https://next.example.test' },
+      'OAuthCallback',
+    ],
+  ])(
+    'signs nobody in when %s while the provider answers',
+    async (_change, change, error) => {
+      db.oidc.requireEmailVerified = false
+      claims.email_verified = false
+      // The same subject at the next provider is somebody else.
+      db.rows.push(
+        makeUser({
+          id: 'next-provider',
+          email: 'other@example.test',
+          oidcSubject: 'https://next.example.test|subject-1',
+        })
+      )
+      beforeTokens = () => Object.assign(db.oidc, change)
+      const client = browser()
+
+      expect((await client.login()).redirect).toBe(`/auth/login?error=${error}`)
+      expect(requests.token).toBe(1)
+      expect((await client.request('session')).body).toEqual({})
+      expect(db.create).not.toHaveBeenCalled()
+    }
+  )
 
   it.each(['preclaimed local account', 'existing SSO account'] as const)(
     'denies access on an email collision with a %s without modifying credentials or identity',

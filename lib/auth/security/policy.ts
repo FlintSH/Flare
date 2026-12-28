@@ -11,6 +11,14 @@ export function isTotpCode(code: string) {
   return TOTP_CODE.test(code)
 }
 
+/**
+ * Whether PostgreSQL can hold a text. A null byte or half of a surrogate pair
+ * matches nothing, and looking one up fails instead of finding nothing.
+ */
+export function isStorable(text: string) {
+  return !text.includes('\0') && text.isWellFormed()
+}
+
 /** The longest code a sign-in or security request takes: an authenticator code or either kind of recovery code. */
 export const SECURITY_CODE_MAX_LENGTH = 80
 /** Room for an authenticator recovery code as typed, with hyphens or spaces. */

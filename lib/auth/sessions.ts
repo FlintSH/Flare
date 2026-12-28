@@ -93,14 +93,20 @@ export async function noteSessionActivity(
   if (now - session.lastSeenAt.getTime() < 60_000) return
   const nowDate = new Date(now)
   const cutoffDate = new Date(now - 60_000)
-  // Updating activity must never resurrect a concurrently revoked record.
+  // Updating activity must never resurrect a concurrently revoked record. A
+  // row somebody else has locked is left to the next request: waiting for it
+  // would hold up the writes of every other account.
   await viaDirectPool(
     async (query) => {
       await query(
         `UPDATE "BrowserSession"
          SET "lastSeenAt" = $1::text::timestamptz AT TIME ZONE 'UTC'
-         WHERE "id" = $2 AND "userId" = $3 AND "revokedAt" IS NULL
-           AND "lastSeenAt" < $4::text::timestamptz AT TIME ZONE 'UTC'`,
+         WHERE "id" = (
+           SELECT "id" FROM "BrowserSession"
+           WHERE "id" = $2 AND "userId" = $3 AND "revokedAt" IS NULL
+             AND "lastSeenAt" < $4::text::timestamptz AT TIME ZONE 'UTC'
+           FOR NO KEY UPDATE SKIP LOCKED
+         )`,
         [
           nowDate.toISOString(),
           session.id,

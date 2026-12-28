@@ -1,9 +1,12 @@
 import { POST as passkeyOptions } from '@/app/api/auth/passkeys/options/route'
+import { POST as registerPasskey } from '@/app/api/auth/security/passkeys/verify/route'
 import { POST as enableTotp } from '@/app/api/auth/security/totp/enable/route'
+import { Prisma } from '@prisma/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   options: vi.fn(),
+  registerPasskey: vi.fn(),
   enableTotp: vi.fn(),
 }))
 vi.mock('@/lib/audit', async (original) => ({
@@ -21,6 +24,7 @@ vi.mock('@/lib/auth/security/shared', async (original) => ({
 vi.mock('@/lib/auth/security/passkeys', async (original) => ({
   ...(await original<object>()),
   authenticationOptions: mocks.options,
+  registerPasskey: mocks.registerPasskey,
 }))
 vi.mock('@/lib/http/access', async (original) => ({
   ...(await original<object>()),
@@ -68,6 +72,37 @@ describe('passkey sign-in options', () => {
       expect(response.headers.get('set-cookie')).toBe(expectedCookie)
     }
   )
+})
+
+describe('passkey registration', () => {
+  it('refuses a credential that is already registered as a conflict', async () => {
+    mocks.registerPasskey.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      })
+    )
+    const response = await registerPasskey(
+      new Request('https://flare.example/api/auth/security/passkeys/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          challengeId: 'c'.repeat(20),
+          response: {
+            id: 'key',
+            rawId: 'key',
+            type: 'public-key',
+            response: {},
+            clientExtensionResults: {},
+          },
+        }),
+      })
+    )
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({
+      error: 'This passkey is already registered.',
+    })
+  })
 })
 
 describe('authenticator setup confirmation', () => {

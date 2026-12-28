@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import {
+  challengeResponseSchema,
+  passkeyName,
   securityRoutes,
   securitySession,
   securityWrite,
@@ -108,6 +110,31 @@ describe('account security HTTP boundary', () => {
         body: '{"code":"123456"}',
       })
     ).toEqual({ code: '123456' })
+  })
+  it('refuses passkey names and challenge IDs PostgreSQL cannot store, and drops such transports', () => {
+    const parse = (challengeId: string, transports?: unknown) =>
+      challengeResponseSchema.safeParse({
+        challengeId,
+        response: {
+          id: 'key',
+          rawId: 'key',
+          type: 'public-key',
+          response: { clientDataJSON: 'e30', transports },
+          clientExtensionResults: {},
+        },
+      })
+    for (const odd of ['\0', '\ud800']) {
+      expect(passkeyName.safeParse(`Laptop${odd}`).success).toBe(false)
+      expect(parse(odd.repeat(20)).success).toBe(false)
+    }
+    const transports = (sent: unknown) =>
+      parse('c'.repeat(20), sent).data?.response.response.transports
+    expect(transports(['internal', 'smart-card'])).toEqual([
+      'internal',
+      'smart-card',
+    ])
+    for (const odd of ['usb', 5, [null], ['a\0'], { set: ['usb'] }])
+      expect(transports(odd)).toBeUndefined()
   })
   it('refuses throttled mutations for the whole 15-minute window', async () => {
     vi.stubEnv('NEXTAUTH_URL', 'https://flare.example')
