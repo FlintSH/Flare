@@ -144,6 +144,7 @@ export function useMedia(ref: RefObject<HTMLMediaElement | null>) {
   }
 
   return {
+    ref,
     state,
     toggle,
     seekTo,
@@ -162,10 +163,8 @@ export type MediaControls = ReturnType<typeof useMedia>
  * it plays so the progress bar moves smoothly, and on its own events
  * otherwise. Kept apart from `useMedia` so only the timeline re-renders.
  */
-export function useMediaProgress(
-  ref: RefObject<HTMLMediaElement | null>,
-  playing: boolean
-) {
+export function useMediaProgress({ ref, state }: MediaControls) {
+  const { playing } = state
   const [progress, setProgress] = useState({ time: 0, buffered: 0 })
 
   useEffect(() => {

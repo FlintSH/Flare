@@ -2,7 +2,17 @@ import { type PointerEvent, useRef, useState } from 'react'
 
 import { cn } from '@/lib/utils'
 
-interface MediaSliderProps {
+import type { MediaControlProps } from './media-buttons'
+import { SEEK_STEP, formatMediaTime, spokenMediaTime } from './media-utils'
+import { useMediaProgress } from './use-media'
+
+interface PlayerSliderProps extends MediaControlProps {
+  /** Told while a drag is in progress, so the player keeps its controls up. */
+  onDragChange?: (dragging: boolean) => void
+  className?: string
+}
+
+interface MediaSliderProps extends Omit<PlayerSliderProps, 'media'> {
   label: string
   value: number
   max: number
@@ -14,15 +24,54 @@ interface MediaSliderProps {
   /** The text shown over the pointer, such as the time it points at. */
   hint?: (value: number) => string
   onChange: (value: number) => void
-  /** Told while a drag is in progress, so the player keeps its controls up. */
-  onDragChange?: (dragging: boolean) => void
-  disabled?: boolean
-  /**
-   * `media` sits on the video and is light on dark in both themes; `surface`
-   * sits on a card and takes the theme's colours.
-   */
-  tone: 'media' | 'surface'
-  className?: string
+}
+
+interface TimelineProps extends PlayerSliderProps {
+  /** Clocks directly below the track can use the same progress updates. */
+  children?: (time: number, duration: number) => React.ReactNode
+}
+
+export function Timeline({
+  media,
+  disabled,
+  children,
+  ...slider
+}: TimelineProps) {
+  const { duration } = media.state
+  const { time, buffered } = useMediaProgress(media)
+  return (
+    <>
+      <MediaSlider
+        {...slider}
+        label="Seek"
+        value={time}
+        max={duration}
+        step={SEEK_STEP}
+        secondary={buffered}
+        valueText={`${spokenMediaTime(time)} of ${spokenMediaTime(duration)}`}
+        hint={(seconds) => formatMediaTime(seconds, duration)}
+        onChange={media.seekTo}
+        disabled={disabled || duration === 0}
+      />
+      {children?.(time, duration)}
+    </>
+  )
+}
+
+export function VolumeSlider({ media, ...slider }: PlayerSliderProps) {
+  const { muted, volume } = media.state
+  const value = muted ? 0 : volume
+  return (
+    <MediaSlider
+      {...slider}
+      label="Volume"
+      value={value}
+      max={1}
+      step={0.05}
+      valueText={`${Math.round(value * 100)}%`}
+      onChange={media.setVolume}
+    />
+  )
 }
 
 const tones = {
@@ -48,7 +97,7 @@ const tones = {
  * leaves focus on the player on purpose, so the arrow keys still seek and
  * change the volume afterwards; tabbing to a slider hands them to it.
  */
-export function MediaSlider({
+function MediaSlider({
   label,
   value,
   max,
