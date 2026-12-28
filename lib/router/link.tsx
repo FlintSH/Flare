@@ -6,9 +6,8 @@ import {
 } from 'react'
 
 import { LinkStatusContext, resolveSpaUrl, useRouterContext } from './context'
-import { useLinkStatus } from './navigation'
 
-export { useLinkStatus }
+export { useLinkStatus } from './navigation'
 
 export type LinkProps = Omit<ComponentProps<'a'>, 'href'> & {
   href: string
@@ -19,21 +18,9 @@ export type LinkProps = Omit<ComponentProps<'a'>, 'href'> & {
   prefetch?: boolean
 }
 
-function isModifiedClick(event: MouseEvent<HTMLAnchorElement>): boolean {
-  return (
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  )
-}
-
 export default function Link({
   href,
   prefetch = false,
-  target,
-  download,
   onClick,
   onPointerEnter,
   onTouchStart,
@@ -59,27 +46,28 @@ export default function Link({
     onClick?.(event)
     if (
       event.defaultPrevented ||
-      isModifiedClick(event) ||
-      download !== undefined ||
-      (target && target !== '_self') ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      rest.download !== undefined ||
+      (rest.target && rest.target !== '_self') ||
       !resolveSpaUrl(href)
-    ) {
+    )
       return
-    }
     event.preventDefault()
     navigate(href, { transition: startLinkTransition })
   }
 
   return (
     <a
+      {...rest}
       href={href}
-      target={target}
-      download={download}
       onClick={handleClick}
       onPointerEnter={onIntent(onPointerEnter)}
       onTouchStart={onIntent(onTouchStart)}
       onFocus={onIntent(onFocus)}
-      {...rest}
     >
       <LinkStatusContext.Provider value={status}>
         {children}

@@ -68,156 +68,93 @@ const TOOL_NAMES = UPLOADER_CLIENT_IDS.map((id) =>
 /** A role as the editor starts one, which is what creating one is judged by. */
 const NEW_ROLE = { position: ROLE_DEFAULTS.position, permissions: [] }
 
-const STARTS: Record<string, StartRule> = {
-  upload: {
-    title: 'Upload files',
-    places: ['upload'],
+const startRow = (
+  row: string,
+  extra?: Partial<StartRule>
+): [string, StartRule] => {
+  const [id, title, places, kw, intent, allowed] = row.split('|')
+  return [
+    id,
+    {
+      title,
+      ...(places && { places: places.split(',') }),
+      keywords: kw ? kw.split(', ') : [],
+      ...(intent && { intent: intent as NewIntent }),
+      ...(allowed && { allowed: allowed as AccessRule<Subject> }),
+      ...extra,
+    },
+  ]
+}
+
+// id|title|places|keywords|intent|allowed
+const STARTS: Record<string, StartRule> = Object.fromEntries([
+  startRow('upload|Upload files|upload|files, upload', {
     verbs: ['upload', ...MAKE],
-    keywords: ['files', 'upload'],
-  },
-  paste: {
-    title: 'New paste',
-    places: ['paste'],
-    keywords: ['paste', 'snippet', 'text', 'code', 'gist'],
-  },
-  shorten: {
-    title: 'Shorten a link',
-    places: ['links'],
-    verbs: ['shorten', ...MAKE],
-    keywords: ['link', 'short link', 'url', 'short url', 'redirect'],
-    allowed: 'links.create',
-  },
-  'new-folder': {
-    title: 'New folder',
-    places: ['files'],
-    intent: 'folder',
-    keywords: ['folder', 'directory'],
-    allowed: 'manageFolders',
-  },
-  'new-tag': {
-    title: 'New tag',
-    places: ['manage-tags'],
+  }),
+  startRow('paste|New paste|paste|paste, snippet, text, code, gist'),
+  startRow(
+    'shorten|Shorten a link|links|link, short link, url, short url, redirect||links.create',
+    { verbs: ['shorten', ...MAKE] }
+  ),
+  startRow(
+    'new-folder|New folder|files|folder, directory|folder|manageFolders'
+  ),
+  startRow('new-tag|New tag|manage-tags|tag, label, tag rule, auto tag', {
     opens: 'tags',
-    keywords: ['tag', 'label', 'tag rule', 'auto tag'],
-  },
-  // The three kinds of connection, which one dialog on the Connections card
-  // starts: "new connection" asks for all of them.
-  'new-token': {
-    title: 'New API token',
-    places: ['connections'],
-    intent: 'token',
-    verbs: [...MAKE, 'generate'],
-    keywords: [
-      'token',
-      'api token',
-      'api key',
-      'key',
-      'access token',
-      'connection',
-    ],
-  },
-  'connect-tool': {
-    title: 'Connect a screenshot tool',
-    places: ['connections'],
-    intent: 'tool',
-    verbs: ['connect', 'set up', 'setup', 'install', ...MAKE],
-    keywords: [
-      'screenshot tool',
-      'tool',
-      ...TOOL_NAMES,
-      'uploader',
-      'connection',
-    ],
-    allowed: 'uploaderTools',
-  },
-  'connect-agent': {
-    title: 'Connect an AI agent',
-    places: ['connections'],
-    intent: 'agent',
-    feature: 'agents',
-    verbs: ['connect', 'set up', 'setup', ...MAKE],
-    keywords: [
-      'ai agent',
-      'agent',
-      'mcp',
-      'claude',
-      'chatgpt',
-      'assistant',
-      'connection',
-    ],
-  },
-  'new-profile': {
-    title: 'New upload profile',
-    places: ['upload-profiles'],
-    intent: 'profile',
-    keywords: ['upload profile', 'profile', 'preset', 'upload preset'],
-  },
-  'new-webhook': {
-    title: 'New webhook',
-    places: ['webhooks'],
-    intent: 'webhook',
-    keywords: ['webhook', 'hook', 'callback'],
-  },
-  invite: {
-    title: 'Invite someone',
-    // Users › Invites for whoever manages invites there, Profile otherwise.
-    places: ['invites', 'my-invites'],
-    intent: 'invite',
-    verbs: ['invite', ...MAKE],
-    keywords: [
-      'invite',
-      'invite link',
-      'invitation',
-      'someone',
-      'friend',
-      'person',
-      'people',
-    ],
-    allowed: 'invites.create',
-  },
-  'new-user': {
-    title: 'New user',
-    places: ['users'],
-    intent: 'user',
-    keywords: ['user', 'account', 'member'],
-    allowed: 'users.create',
-  },
-  'new-role': {
-    title: 'New role',
-    places: ['roles'],
-    intent: 'role',
-    keywords: ['role', 'permission group', 'group'],
+  }),
+  // The three kinds of connection, which one dialog on Connections starts.
+  startRow(
+    'new-token|New API token|connections|token, api token, api key, key, access token, connection|token',
+    { verbs: [...MAKE, 'generate'] }
+  ),
+  startRow(
+    'connect-tool|Connect a screenshot tool|connections||tool|uploaderTools',
+    {
+      verbs: ['connect', 'set up', 'setup', 'install', ...MAKE],
+      keywords: [
+        'screenshot tool',
+        'tool',
+        ...TOOL_NAMES,
+        'uploader',
+        'connection',
+      ],
+    }
+  ),
+  startRow(
+    'connect-agent|Connect an AI agent|connections|ai agent, agent, mcp, claude, chatgpt, assistant, connection|agent',
+    { feature: 'agents', verbs: ['connect', 'set up', 'setup', ...MAKE] }
+  ),
+  startRow(
+    'new-profile|New upload profile|upload-profiles|upload profile, profile, preset, upload preset|profile'
+  ),
+  startRow('new-webhook|New webhook|webhooks|webhook, hook, callback|webhook'),
+  // Users › Invites for whoever manages invites there, Profile otherwise.
+  startRow(
+    'invite|Invite someone|invites,my-invites|invite, invite link, invitation, someone, friend, person, people|invite|invites.create',
+    { verbs: ['invite', ...MAKE] }
+  ),
+  startRow('new-user|New user|users|user, account, member|user|users.create'),
+  startRow('new-role|New role|roles|role, permission group, group|role', {
     allowed: (user) =>
       canManageRole(
         { roles: user?.roles ?? [], permissions: user?.permissions ?? [] },
         NEW_ROLE
       ),
-  },
+  }),
   // Find saves the other theme itself and names the row for it.
-  theme: {
-    title: 'Switch theme',
-    verbs: ['switch to', 'switch', 'change'],
-    keywords: [
-      'theme',
-      'dark mode',
-      'light mode',
-      'dark theme',
-      'light theme',
-      'appearance',
-      'colors',
-    ],
-    allowed: 'appearance.personal',
-  },
-}
+  startRow(
+    'theme|Switch theme||theme, dark mode, light mode, dark theme, light theme, appearance, colors||appearance.personal',
+    { verbs: ['switch to', 'switch', 'change'] }
+  ),
+])
 
 /** The page and section a place's form opens in. */
-function trailOf(place: Place) {
-  if (place.group === 'Pages') return place.title
-  // A setting that is a whole section ("Invites" in Profile) is its own trail.
-  return place.where.includes('›')
-    ? place.where
-    : `${place.where} › ${place.title}`
-}
+const trailOf = (place: Place) =>
+  place.group === 'Pages'
+    ? place.title
+    : place.where.includes('›')
+      ? place.where
+      : `${place.where} › ${place.title}`
 
 /**
  * What this person can start, given the places they can open (`placesFor`).
@@ -240,23 +177,19 @@ export function startsFor(
         return []
       const start: Start = { id, verbs, ...rest }
       if (!owners) return [start]
-      const place = owners.flatMap((ownerId) => open.get(ownerId) ?? [])[0]
+      const place = owners.map((ownerId) => open.get(ownerId)).find(Boolean)
       if (!place) return []
-      const opensForm = Boolean(intent ?? start.opens)
       return [
         {
           ...start,
           place: place.id,
-          ...(opensForm && { where: trailOf(place) }),
+          ...(Boolean(intent ?? start.opens) && { where: trailOf(place) }),
           href: intent ? newIntentHref(place.href, intent) : place.href,
         },
       ]
     }
   )
 }
-
-/** Words between the asking and the thing: "create a new token". */
-const FILLER = new Set(['a', 'an', 'the', 'my', 'new'])
 
 /** What follows the verb that asks for it, or null when none of them leads. */
 function afterVerb(start: Start, query: string) {
@@ -265,9 +198,10 @@ function afterVerb(start: Start, query: string) {
     // "set up" before "set", "switch to" before "switch".
     .sort((a, b) => b.length - a.length)[0]
   if (verb === undefined) return null
-  const rest = query.slice(verb.length).trim().split(' ')
-  while (rest.length && FILLER.has(rest[0])) rest.shift()
-  return rest.join(' ')
+  return query
+    .slice(verb.length)
+    .trim()
+    .replace(/^(?:(?:a|an|the|my|new)(?:\s+|$))+/, '')
 }
 
 export interface StartMatch {
