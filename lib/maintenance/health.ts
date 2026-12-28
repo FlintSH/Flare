@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { execFile } from 'node:child_process'
 import { lstat, readdir, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -11,12 +12,11 @@ import { getEmailConfig } from '@/lib/email/config'
 import { loadSharp } from '@/lib/files/thumbnail'
 import { ffmpegCommand } from '@/lib/files/video-poster'
 import { CORS_ENV, corsWarnings } from '@/lib/http/cors'
-import { OCR_MODEL, ocrModelDirectory, ocrModelState } from '@/lib/ocr/model'
+import { ocrModelState } from '@/lib/ocr/model'
 import { getBuildInfo } from '@/lib/releases'
 import { getIntervalWorkerStatuses } from '@/lib/runtime/interval-worker'
 import {
   VISUAL_MODEL,
-  modelDirectory as visualModelDirectory,
   modelState as visualModelState,
 } from '@/lib/search/visual/model'
 import { countWaiting } from '@/lib/search/visual/queue'
@@ -30,12 +30,12 @@ import {
   CHUNK_TEMP_DIR,
   LOCAL_MULTIPART_DIR,
   classifyStorageDeletionRow,
+  managedLocalModels,
 } from './references'
 import { type StoredStorageScan, readLastProbe, readStoredScan } from './store'
 import {
   type AttentionItem,
   type BlockedStorageDeletionItem,
-  type DiskBreakdown,
   type HygieneSummary,
   type MaintenanceSnapshot,
   type QueueStatus,
@@ -43,13 +43,38 @@ import {
   STALE_WRITE_PENDING_MS,
   type StorageScanReport,
   type SystemCheck,
-  type TableSizeStat,
   type TempUploadArtifact,
-  type UnusedModelInfo,
 } from './types'
 
 const execFileAsync = promisify(execFile)
 const DIR_SIZE_CACHE_MS = 30_000
+type SqlCount = bigint | number
+const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n} ${n === 1 ? one : many}`
+
+async function readStatusQueue(table: 'MailOutbox' | 'WebhookDelivery') {
+  const [row] = await prisma.$queryRaw<
+    {
+      pending: SqlCount
+      processing: SqlCount
+      failed: SqlCount
+      oldest: Date | null
+    }[]
+  >`
+    SELECT
+      COUNT(*) FILTER (WHERE status = 'pending') AS pending,
+      COUNT(*) FILTER (WHERE status = 'processing') AS processing,
+      COUNT(*) FILTER (WHERE status = 'failed') AS failed,
+      MIN("createdAt") FILTER (WHERE status = 'pending') AS oldest
+    FROM ${Prisma.raw(`"${table}"`)}
+  `
+  return {
+    pending: Number(row?.pending ?? 0),
+    processing: Number(row?.processing ?? 0),
+    failed: Number(row?.failed ?? 0),
+    oldestPendingAt: row?.oldest ? new Date(row.oldest).toISOString() : null,
+  }
+}
 
 export interface MaintenanceViewer {
   canRun: boolean
@@ -162,58 +187,32 @@ export function formatScanForViewer(
   viewer: MaintenanceViewer
 ): StorageScanReport | null {
   if (!scan) return null
+  const { target: _target, ...rest } = scan
   return {
-    scanId: scan.scanId,
-    scannedAt: scan.scannedAt,
-    expiresAt: scan.expiresAt,
-    durationMs: scan.durationMs,
-    provider: scan.provider,
-    targetSummary: scan.targetSummary,
-    truncated: scan.truncated,
-    objectsScanned: scan.objectsScanned,
-    referencedObjects: scan.referencedObjects,
-    skippedRecentCount: scan.skippedRecentCount,
-    skippedSymlinks: scan.skippedSymlinks,
-    otherTargetFileCount: scan.otherTargetFileCount,
-    unknownTargetFileCount: scan.unknownTargetFileCount,
-    suspectedUnmount: scan.suspectedUnmount,
-    suspectedRestore: scan.suspectedRestore,
-    restoreReasons: scan.restoreReasons,
-    orphansTotalCount: scan.orphansTotalCount,
-    orphansTotalBytes: scan.orphansTotalBytes,
-    orphans: scan.orphans.map((item) => ({
-      id: item.id,
-      category: item.category,
-      size: item.size,
-      modifiedAt: item.modifiedAt,
-      prefix: viewer.files ? item.prefix : item.category,
-      path: viewer.files ? item.path : null,
-    })),
+    ...rest,
+    orphans: viewer.files
+      ? scan.orphans
+      : scan.orphans.map((item) => ({
+          ...item,
+          prefix: item.category,
+          path: null,
+        })),
     orphanPrefixes: viewer.files ? scan.orphanPrefixes : [],
-    missingCheckSkipped: scan.missingCheckSkipped,
-    missingTotalCount: scan.missingTotalCount,
-    missingFiles: scan.missingFiles.map((file) => ({
-      fileId: file.fileId,
-      sizeMb: file.sizeMb,
-      uploadedAt: file.uploadedAt,
+    missingFiles: scan.missingFiles.map(({ ownerId: _ownerId, ...file }) => ({
+      ...file,
       name: viewer.files ? file.name : null,
       path: viewer.files ? file.path : null,
       ownerLabel: viewer.accounts ? file.ownerLabel : null,
     })),
-    tempArtifactsTotalCount: scan.tempArtifactsTotalCount,
-    tempArtifactsTotalBytes: scan.tempArtifactsTotalBytes,
-    tempArtifacts: scan.tempArtifacts.map((artifact, index) => ({
-      id: viewer.files ? artifact.id : `redacted-${index}`,
-      kind: artifact.kind,
-      size: artifact.size,
-      modifiedAt: artifact.modifiedAt,
-      label: viewer.files ? artifact.label : redactedTempLabels[artifact.kind],
-    })),
-    s3MultipartSupported: scan.s3MultipartSupported,
-    s3MultipartTruncated: scan.s3MultipartTruncated,
+    tempArtifacts: viewer.files
+      ? scan.tempArtifacts
+      : scan.tempArtifacts.map((artifact, index) => ({
+          ...artifact,
+          id: `redacted-${index}`,
+          label: redactedTempLabels[artifact.kind],
+        })),
     unrecognizedS3PrefixCount: scan.unrecognizedS3Prefixes.length,
     unrecognizedS3Prefixes: viewer.files ? scan.unrecognizedS3Prefixes : [],
-    delta: scan.delta,
   }
 }
 
@@ -239,11 +238,9 @@ export async function getMaintenanceSnapshot(
     ? {
         ...rawLastProbe,
         error:
-          rawLastProbe.error === null
-            ? null
-            : viewer.canRun
-              ? rawLastProbe.error
-              : 'Storage probe failed.',
+          rawLastProbe.error && !viewer.canRun
+            ? 'Storage probe failed.'
+            : rawLastProbe.error,
       }
     : null
 
@@ -265,24 +262,21 @@ export async function getMaintenanceSnapshot(
         : 'Storage provider could not be initialized.'
   }
 
-  let dbLatencyMs: number | null = null
-  let dbVersion: string | null = null
-  let dbSizeBytes: number | null = null
-  let largestTables: TableSizeStat[] = []
+  const database: MaintenanceSnapshot['systems']['database'] = {
+    latencyMs: null,
+    version: null,
+    sizeBytes: null,
+    largestTables: [],
+  }
   try {
     const dbStart = Date.now()
     const [metaRows, tableRows] = await Promise.all([
-      prisma.$queryRaw<
-        { version: string; size_bytes: bigint | number }[]
-      >`SELECT current_setting('server_version') AS version, pg_database_size(current_database()) AS size_bytes`,
-      prisma.$queryRaw<
-        {
-          name: string
-          total_bytes: bigint | number
-        }[]
-      >`
-        SELECT c.relname AS name,
-               pg_total_relation_size(c.oid) AS total_bytes
+      prisma.$queryRaw<{ version: string; size_bytes: SqlCount }[]>`
+        SELECT current_setting('server_version') AS version,
+               pg_database_size(current_database()) AS size_bytes
+      `,
+      prisma.$queryRaw<{ name: string; total_bytes: SqlCount }[]>`
+        SELECT c.relname AS name, pg_total_relation_size(c.oid) AS total_bytes
         FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = 'r'
@@ -290,12 +284,12 @@ export async function getMaintenanceSnapshot(
         LIMIT 8
       `,
     ])
-    dbLatencyMs = Date.now() - dbStart
+    database.latencyMs = Date.now() - dbStart
     if (metaRows[0]) {
-      dbVersion = metaRows[0].version
-      dbSizeBytes = Number(metaRows[0].size_bytes)
+      database.version = metaRows[0].version
+      database.sizeBytes = Number(metaRows[0].size_bytes)
     }
-    largestTables = tableRows.map((row) => ({
+    database.largestTables = tableRows.map((row) => ({
       name: row.name,
       totalBytes: Number(row.total_bytes),
     }))
@@ -332,23 +326,11 @@ export async function getMaintenanceSnapshot(
 
   const [
     fileAgg,
-    exportBytesAgg,
+    exportRows,
     storageDeletionBuckets,
-    expiryScheduledCount,
-    expiryOverdueCount,
-    expiryFailedCount,
-    expiryOldestOverdue,
-    mailPendingCount,
-    mailProcessingCount,
-    mailFailedCount,
-    mailOldestPending,
-    webhookPendingCount,
-    webhookProcessingCount,
-    webhookFailedCount,
-    webhookOldestPending,
-    exportActiveCount,
-    exportFailedCount,
-    exportExpiredCount,
+    expiryRows,
+    mailQueue,
+    webhookQueue,
     searchQueuedCount,
     searchFailedCount,
     ocrTagsPendingCount,
@@ -356,8 +338,22 @@ export async function getMaintenanceSnapshot(
     visualIndexStats,
     quotaDriftSummary,
   ] = await Promise.all([
-    prisma.file.aggregate({ _sum: { size: true }, _count: true }),
-    prisma.dataExport.aggregate({ _sum: { size: true } }),
+    prisma.file.aggregate({ _sum: { size: true } }),
+    prisma.$queryRaw<
+      {
+        bytes: SqlCount
+        active: SqlCount
+        failed: SqlCount
+        expired: SqlCount
+      }[]
+    >`
+      SELECT
+        COALESCE(SUM(size), 0) AS bytes,
+        COUNT(*) FILTER (WHERE status IN ('queued', 'running')) AS active,
+        COUNT(*) FILTER (WHERE status = 'failed') AS failed,
+        COUNT(*) FILTER (WHERE "expiresAt" <= ${utc(now)}) AS expired
+      FROM "DataExport"
+    `,
     prisma.$queryRaw<
       {
         status: string
@@ -365,8 +361,8 @@ export async function getMaintenanceSnapshot(
         write_pending: boolean
         target_text: string
         is_stale_write: boolean
-        total_count: bigint | number
-        failed_count: bigint | number
+        total_count: SqlCount
+        failed_count: SqlCount
         oldest_created_at: Date | null
       }[]
     >`
@@ -382,71 +378,40 @@ export async function getMaintenanceSnapshot(
       FROM "StorageDeletion"
       GROUP BY 1, 2, 3, 4, 5
     `,
-    prisma.event.count({
-      where: {
-        type: { in: ['file.schedule-expiration', 'file.expired'] },
-        status: 'SCHEDULED',
-        scheduledAt: { gt: now },
-      },
-    }),
-    prisma.event.count({
-      where: {
-        type: { in: ['file.schedule-expiration', 'file.expired'] },
-        OR: [
-          { status: 'PENDING' },
-          { status: 'SCHEDULED', scheduledAt: { lte: now } },
-        ],
-      },
-    }),
-    prisma.event.count({
-      where: {
-        type: { in: ['file.schedule-expiration', 'file.expired'] },
-        status: 'FAILED',
-      },
-    }),
-    prisma.event.findFirst({
-      where: {
-        type: { in: ['file.schedule-expiration', 'file.expired'] },
-        OR: [
-          { status: 'PENDING' },
-          { status: 'SCHEDULED', scheduledAt: { lte: now } },
-        ],
-      },
-      orderBy: { scheduledAt: 'asc' },
-      select: { scheduledAt: true, createdAt: true },
-    }),
-    prisma.mailOutbox.count({ where: { status: 'pending' } }),
-    prisma.mailOutbox.count({ where: { status: 'processing' } }),
-    prisma.mailOutbox.count({ where: { status: 'failed' } }),
-    prisma.mailOutbox.findFirst({
-      where: { status: 'pending' },
-      orderBy: { createdAt: 'asc' },
-      select: { createdAt: true },
-    }),
-    prisma.webhookDelivery.count({ where: { status: 'pending' } }),
-    prisma.webhookDelivery.count({ where: { status: 'processing' } }),
-    prisma.webhookDelivery.count({ where: { status: 'failed' } }),
-    prisma.webhookDelivery.findFirst({
-      where: { status: 'pending' },
-      orderBy: { createdAt: 'asc' },
-      select: { createdAt: true },
-    }),
-    prisma.dataExport.count({
-      where: { status: { in: ['queued', 'running'] } },
-    }),
-    prisma.dataExport.count({ where: { status: 'failed' } }),
-    prisma.dataExport.count({
-      where: { expiresAt: { lte: now } },
-    }),
+    prisma.$queryRaw<
+      {
+        scheduled: SqlCount
+        overdue: SqlCount
+        failed: SqlCount
+        oldest: Date | null
+      }[]
+    >`
+      SELECT
+        COUNT(*) FILTER (WHERE status = 'SCHEDULED' AND "scheduledAt" > ${utc(now)}) AS scheduled,
+        COUNT(*) FILTER (WHERE status = 'PENDING' OR (status = 'SCHEDULED' AND "scheduledAt" <= ${utc(now)})) AS overdue,
+        COUNT(*) FILTER (WHERE status = 'FAILED') AS failed,
+        (
+          SELECT COALESCE("scheduledAt", "createdAt")
+          FROM "Event"
+          WHERE type IN ('file.schedule-expiration', 'file.expired')
+            AND (status = 'PENDING' OR (status = 'SCHEDULED' AND "scheduledAt" <= ${utc(now)}))
+          ORDER BY "scheduledAt" ASC
+          LIMIT 1
+        ) AS oldest
+      FROM "Event"
+      WHERE type IN ('file.schedule-expiration', 'file.expired')
+    `,
+    readStatusQueue('MailOutbox'),
+    readStatusQueue('WebhookDelivery'),
     countWaiting(config.settings.general),
     prisma.searchIndexFailure.count({ where: { gaveUpAt: { not: null } } }),
     prisma.file.count({ where: { ocrTagsPendingAt: { not: null } } }),
     prisma.$queryRaw<
       {
-        cached_count: bigint | number
-        cached_bytes: bigint | number
-        failed_count: bigint | number
-        stale_count: bigint | number
+        cached_count: SqlCount
+        cached_bytes: SqlCount
+        failed_count: SqlCount
+        stale_count: SqlCount
       }[]
     >`
       SELECT
@@ -458,11 +423,7 @@ export async function getMaintenanceSnapshot(
       JOIN "File" f ON f.id = vf."fileId"
     `,
     prisma.$queryRaw<
-      {
-        row_count: bigint | number
-        total_bytes: bigint | number
-        outdated_count: bigint | number
-      }[]
+      { row_count: SqlCount; total_bytes: SqlCount; outdated_count: SqlCount }[]
     >`
       SELECT
         COUNT(*) AS row_count,
@@ -471,7 +432,7 @@ export async function getMaintenanceSnapshot(
       FROM "FileVisualIndex"
     `,
     prisma.$queryRaw<
-      { drifted_users: bigint | number; total_delta_mb: number | null }[]
+      { drifted_users: SqlCount; total_delta_mb: number | null }[]
     >`
       SELECT
         COUNT(*) AS drifted_users,
@@ -486,6 +447,15 @@ export async function getMaintenanceSnapshot(
          OR u."storageUsed" < 0
     `,
   ])
+
+  const exportRow = exportRows[0]
+  const exportActiveCount = Number(exportRow?.active ?? 0)
+  const exportFailedCount = Number(exportRow?.failed ?? 0)
+  const exportExpiredCount = Number(exportRow?.expired ?? 0)
+  const expiryRow = expiryRows[0]
+  const expiryScheduledCount = Number(expiryRow?.scheduled ?? 0)
+  const expiryOverdueCount = Number(expiryRow?.overdue ?? 0)
+  const expiryFailedCount = Number(expiryRow?.failed ?? 0)
 
   // Classify aggregated StorageDeletion buckets in PostgreSQL (totals unbounded; UI sample capped at 50).
   let sdPending = 0
@@ -604,48 +574,47 @@ export async function getMaintenanceSnapshot(
   }
 
   // Unused local ML models (only when feature is disabled and model is in local default dir).
-  const unusedModels: UnusedModelInfo[] = []
-  const ocrDir = ocrModelDirectory()
-  if (!config.settings.general.ocr.enabled && !ocrDir.provided) {
-    const bytes = await measureDirectoryBytes(ocrDir.path)
-    if (bytes > 0) {
-      unusedModels.push({
-        id: OCR_MODEL.id,
-        name: OCR_MODEL.name,
-        purpose: 'OCR text recognition',
-        bytes,
-      })
-    }
-  }
-  const visualDir = visualModelDirectory()
-  if (!config.settings.general.visualSearch.enabled && !visualDir.provided) {
-    const bytes = await measureDirectoryBytes(visualDir.path)
-    if (bytes > 0) {
-      unusedModels.push({
-        id: VISUAL_MODEL.id,
-        name: VISUAL_MODEL.name,
-        purpose: 'Visual search',
-        bytes,
-      })
-    }
-  }
+  const models = managedLocalModels(config.settings.general).map(
+    (model, i) => ({
+      ...model,
+      state: i === 0 ? ocrState : visualState,
+    })
+  )
+  const unusedModels = (
+    await Promise.all(
+      models
+        .filter((model) => !model.enabled && !model.dir.provided)
+        .map(async ({ id, name, purpose, dir }) => {
+          const bytes = await measureDirectoryBytes(dir.path)
+          return bytes > 0 ? { id, name, purpose, bytes } : null
+        })
+    )
+  ).filter((item): item is NonNullable<typeof item> => item !== null)
 
   const workerMap = new Map(
     getIntervalWorkerStatuses().map((status) => [status.key, status])
   )
   const makeQueue = (
-    base: Omit<
-      QueueStatus,
-      | 'workerRegistered'
-      | 'workerRunning'
-      | 'lastRunAt'
-      | 'lastSucceededAt'
-      | 'lastFailedAt'
-    >
+    id: QueueStatus['id'],
+    label: string,
+    counts: {
+      pending: number
+      failed: number
+      processing?: number
+      blocked?: number
+      oldestPendingAt?: string | null
+      note?: string
+    }
   ): QueueStatus => {
-    const telemetry = workerMap.get(base.workerKey)
+    const telemetry = workerMap.get(id)
     return {
-      ...base,
+      id,
+      label,
+      workerKey: id,
+      processing: 0,
+      blocked: 0,
+      oldestPendingAt: null,
+      ...counts,
       workerRegistered: Boolean(telemetry),
       workerRunning: telemetry?.running ?? false,
       lastRunAt: telemetry?.lastFinishedAt ?? telemetry?.lastStartedAt ?? null,
@@ -655,76 +624,37 @@ export async function getMaintenanceSnapshot(
   }
 
   const queues: QueueStatus[] = [
-    makeQueue({
-      id: 'storage-deletion',
-      label: 'Storage cleanup',
-      workerKey: 'storage-deletion',
+    makeQueue('storage-deletion', 'Storage cleanup', {
       pending: sdPending,
       processing: sdProcessing,
       failed: sdFailed,
       blocked: sdBlockedTotal,
       oldestPendingAt: sdOldestPendingAt,
     }),
-    makeQueue({
-      id: 'file-expiry',
-      label: 'File expiration',
-      workerKey: 'file-expiry',
+    makeQueue('file-expiry', 'File expiration', {
       pending: expiryOverdueCount,
-      processing: 0,
       failed: expiryFailedCount,
-      blocked: 0,
-      oldestPendingAt:
-        expiryOldestOverdue?.scheduledAt?.toISOString() ??
-        expiryOldestOverdue?.createdAt.toISOString() ??
-        null,
+      oldestPendingAt: expiryRow?.oldest
+        ? new Date(expiryRow.oldest).toISOString()
+        : null,
       note:
         expiryScheduledCount > 0
           ? `${expiryScheduledCount} scheduled`
           : undefined,
     }),
-    makeQueue({
-      id: 'mail',
-      label: 'Email outbox',
-      workerKey: 'mail',
-      pending: mailPendingCount,
-      processing: mailProcessingCount,
-      failed: mailFailedCount,
-      blocked: 0,
-      oldestPendingAt: mailOldestPending?.createdAt.toISOString() ?? null,
-    }),
-    makeQueue({
-      id: 'webhooks',
-      label: 'Webhook deliveries',
-      workerKey: 'webhooks',
-      pending: webhookPendingCount,
-      processing: webhookProcessingCount,
-      failed: webhookFailedCount,
-      blocked: 0,
-      oldestPendingAt: webhookOldestPending?.createdAt.toISOString() ?? null,
-    }),
-    makeQueue({
-      id: 'data-exports',
-      label: 'Account exports',
-      workerKey: 'data-exports',
+    makeQueue('mail', 'Email outbox', mailQueue),
+    makeQueue('webhooks', 'Webhook deliveries', webhookQueue),
+    makeQueue('data-exports', 'Account exports', {
       pending: exportActiveCount + exportExpiredCount,
-      processing: 0,
       failed: exportFailedCount,
-      blocked: 0,
-      oldestPendingAt: null,
       note:
         exportExpiredCount > 0
           ? `${exportExpiredCount} expired awaiting cleanup`
           : undefined,
     }),
-    makeQueue({
-      id: 'search-index',
-      label: 'Search & OCR indexing',
-      workerKey: 'search-index',
+    makeQueue('search-index', 'Search & OCR indexing', {
       pending: searchQueuedCount + ocrTagsPendingCount,
-      processing: 0,
       failed: searchFailedCount,
-      blocked: 0,
-      oldestPendingAt: null,
       note:
         ocrTagsPendingCount > 0
           ? `${ocrTagsPendingCount} pending OCR tag retries`
@@ -738,42 +668,41 @@ export async function getMaintenanceSnapshot(
   const auditRetention = auditRetentionSetting(
     process.env.FLARE_AUDIT_RETENTION_DAYS
   )
+  const probeFailed = Boolean(lastProbe && !lastProbe.ok)
+  const lowLocalDisk = Boolean(
+    localDiskFreeBytes !== null &&
+    localDiskTotalBytes &&
+    localDiskFreeBytes / localDiskTotalBytes < 0.1
+  )
+  const activeModels = models.filter((model) => model.enabled)
 
   const checks: SystemCheck[] = [
     {
       id: 'database',
       label: 'PostgreSQL',
       status: 'ok',
-      summary: `Connected${dbLatencyMs === null ? '' : ` · ${dbLatencyMs} ms`}${dbVersion ? ` · v${dbVersion}` : ''}`,
-      latencyMs: dbLatencyMs ?? undefined,
+      summary: `Connected${database.latencyMs === null ? '' : ` · ${database.latencyMs} ms`}${database.version ? ` · v${database.version}` : ''}`,
+      latencyMs: database.latencyMs ?? undefined,
     },
     {
       id: 'storage',
       label: 'Storage backend',
-      status: storageConfigError
-        ? 'error'
-        : lastProbe && !lastProbe.ok
+      status:
+        storageConfigError || probeFailed
           ? 'error'
-          : localDiskFreeBytes !== null &&
-              localDiskTotalBytes !== null &&
-              localDiskTotalBytes > 0 &&
-              localDiskFreeBytes / localDiskTotalBytes < 0.1
+          : lowLocalDisk
             ? 'warning'
             : 'ok',
-      summary: storageConfigError
-        ? storageConfigError
-        : lastProbe && !lastProbe.ok
+      summary:
+        storageConfigError ??
+        (probeFailed
           ? `${storageTargetSummary} · Last probe failed`
-          : storageTargetSummary,
-      detail:
-        lastProbe && !lastProbe.ok
-          ? (lastProbe.error ?? 'Write/read probe failed.')
-          : localDiskFreeBytes !== null &&
-              localDiskTotalBytes !== null &&
-              localDiskTotalBytes > 0 &&
-              localDiskFreeBytes / localDiskTotalBytes < 0.1
-            ? 'Less than 10% free space remains on the local storage volume.'
-            : undefined,
+          : storageTargetSummary),
+      detail: probeFailed
+        ? (lastProbe?.error ?? 'Write/read probe failed.')
+        : lowLocalDisk
+          ? 'Less than 10% free space remains on the local storage volume.'
+          : undefined,
     },
     {
       id: 'ffmpeg',
@@ -798,26 +727,19 @@ export async function getMaintenanceSnapshot(
     {
       id: 'models',
       label: 'Search & OCR models',
-      status:
-        (config.settings.general.ocr.enabled && ocrState.status === 'failed') ||
-        (config.settings.general.visualSearch.enabled &&
-          visualState.status === 'failed')
-          ? 'error'
-          : !config.settings.general.ocr.enabled &&
-              !config.settings.general.visualSearch.enabled
-            ? 'info'
-            : 'ok',
+      status: activeModels.some((model) => model.state.status === 'failed')
+        ? 'error'
+        : activeModels.length === 0
+          ? 'info'
+          : 'ok',
       summary:
-        !config.settings.general.ocr.enabled &&
-        !config.settings.general.visualSearch.enabled
+        activeModels.length === 0
           ? 'Disabled in General settings'
-          : [
-              config.settings.general.ocr.enabled &&
-                `OCR: ${ocrState.status === 'missing' ? 'downloads on first use' : ocrState.status}`,
-              config.settings.general.visualSearch.enabled &&
-                `Visual: ${visualState.status === 'missing' ? 'downloads on first use' : visualState.status}`,
-            ]
-              .filter(Boolean)
+          : activeModels
+              .map(
+                ({ label, state }) =>
+                  `${label}: ${state.status === 'missing' ? 'downloads on first use' : state.status}`
+              )
               .join(' · '),
     },
     {
@@ -825,13 +747,13 @@ export async function getMaintenanceSnapshot(
       label: 'Outgoing email (SMTP)',
       status: !emailConfig.enabled
         ? 'info'
-        : mailFailedCount > 0
+        : mailQueue.failed > 0
           ? 'warning'
           : 'ok',
       summary: !emailConfig.enabled
         ? 'Disabled'
-        : mailFailedCount > 0
-          ? `Enabled · ${mailFailedCount} failed in outbox`
+        : mailQueue.failed > 0
+          ? `Enabled · ${mailQueue.failed} failed in outbox`
           : 'Enabled',
     },
     {
@@ -893,9 +815,9 @@ export async function getMaintenanceSnapshot(
     unusedModels,
   }
 
-  const disk: DiskBreakdown = {
+  const disk: MaintenanceSnapshot['systems']['disk'] = {
     trackedFilesBytes: Math.round(mbToBytes(fileAgg._sum.size ?? 0)),
-    dataExportsBytes: Number(exportBytesAgg._sum.size ?? 0),
+    dataExportsBytes: Number(exportRow?.bytes ?? 0),
     modelsBytes,
     tempUploadsBytes: chunkTempBytes + multipartBytes,
     orphansBytes:
@@ -923,142 +845,133 @@ export async function getMaintenanceSnapshot(
   }
 
   // Build ranked attention items (errors first, then warnings).
-  const attention: AttentionItem[] = []
-  if (storageConfigError || (lastProbe && !lastProbe.ok)) {
-    attention.push({
-      id: 'storage-error',
-      severity: 'error',
-      title: storageConfigError
-        ? 'Storage configuration is invalid'
-        : 'Last storage health probe failed',
-      detail:
-        storageConfigError ??
-        lastProbe?.error ??
-        'Write/read probe could not complete.',
-      target: 'systems',
-      actionLabel: 'Test storage',
-      quickAction: 'probe-storage',
-    })
-  }
-  if (lastScan?.suspectedUnmount) {
-    attention.push({
-      id: 'suspected-unmount',
-      severity: 'error',
-      title: 'Storage may be unmounted or pointed at the wrong bucket',
-      detail:
-        'The last scan found most files missing. Destructive cleanup is blocked until storage is verified.',
-      target: 'storage-scan',
-      actionLabel: 'Review scan',
-    })
-  } else if (lastScan && lastScan.missingTotalCount > 0) {
-    attention.push({
-      id: 'missing-files',
-      severity: 'error',
-      title: `${lastScan.missingTotalCount} ${lastScan.missingTotalCount === 1 ? 'file is' : 'files are'} missing from storage`,
-      detail: 'Flare found the database records but couldn’t find the files.',
-      target: 'storage-scan',
-      actionLabel: 'Review',
-      quickAction:
-        lastScan.missingFiles.length > 0 ? 'review-missing' : undefined,
-    })
-  }
-  if (sdBlockedTotal > 0) {
-    attention.push({
-      id: 'blocked-deletions',
+  const queueWarning = (
+    count: number,
+    id: string,
+    title: string,
+    detail: string
+  ): AttentionItem | false =>
+    count > 0 && {
+      id,
       severity: 'warning',
-      title: `${sdBlockedTotal} blocked storage ${sdBlockedTotal === 1 ? 'deletion' : 'deletions'}`,
-      detail: 'Check where these files were stored before dismissing jobs.',
+      title,
+      detail,
       target: 'queues',
       actionLabel: 'Inspect queue',
-    })
-  }
-  if (lastScan && lastScan.orphansTotalCount > 0) {
-    attention.push({
-      id: 'orphans',
-      severity: 'warning',
-      title: `${lastScan.orphansTotalCount} orphaned ${lastScan.orphansTotalCount === 1 ? 'object' : 'objects'} found`,
-      detail: 'No database record points to these older objects.',
-      target: 'storage-scan',
-      actionLabel: lastScan.orphans.length > 0 ? 'Review' : 'View scan',
-      quickAction: lastScan.orphans.length > 0 ? 'review-orphans' : undefined,
-    })
-  }
-  if (lastScan && lastScan.tempArtifactsTotalCount > 0) {
-    attention.push({
-      id: 'temp-artifacts',
-      severity: 'warning',
-      title: `${lastScan.tempArtifactsTotalCount} abandoned upload ${lastScan.tempArtifactsTotalCount === 1 ? 'artifact' : 'artifacts'}`,
-      detail:
-        'Expired chunk sessions or unfinished multipart uploads can be removed.',
-      target: 'storage-scan',
-      actionLabel: 'Clean up',
-      quickAction: 'clean-temp',
-    })
-  }
-  if (driftedUsers > 0) {
-    attention.push({
-      id: 'quota-drift',
-      severity: 'warning',
-      title: `${driftedUsers} ${driftedUsers === 1 ? 'account has' : 'accounts have'} drifted storage usage`,
-      detail: `Recorded usage differs from actual files by ${hygiene.quotaDrift.totalDeltaMb.toFixed(2)} MB.`,
-      target: 'storage-scan',
-      actionLabel: 'Recalculate quotas',
-      quickAction: 'recalculate-quotas',
-    })
-  }
-  if (mailFailedCount > 0) {
-    attention.push({
-      id: 'mail-failed',
-      severity: 'warning',
-      title: `${mailFailedCount} failed ${mailFailedCount === 1 ? 'email' : 'emails'} in outbox`,
-      detail: 'Check SMTP settings or retry delivery.',
-      target: 'queues',
-      actionLabel: 'Inspect queue',
-    })
-  }
-  if (webhookFailedCount > 0) {
-    attention.push({
-      id: 'webhooks-failed',
-      severity: 'warning',
-      title: `${webhookFailedCount} failed webhook ${webhookFailedCount === 1 ? 'delivery' : 'deliveries'}`,
-      detail: 'Deliveries exhausted retries and can be requeued.',
-      target: 'queues',
-      actionLabel: 'Inspect queue',
-    })
-  }
-  if (expiryFailedCount > 0) {
-    attention.push({
-      id: 'expiry-failed',
-      severity: 'warning',
-      title: `${expiryFailedCount} failed file expiration ${expiryFailedCount === 1 ? 'job' : 'jobs'}`,
-      detail: 'Scheduled expirations hit an error and can be retried.',
-      target: 'queues',
-      actionLabel: 'Inspect queue',
-    })
-  }
-  if (hygiene.videoFrames.failedCount > 0 && ffmpeg.available) {
-    attention.push({
-      id: 'failed-video-frames',
-      severity: 'warning',
-      title: `${hygiene.videoFrames.failedCount} ${hygiene.videoFrames.failedCount === 1 ? 'video' : 'videos'} previously failed thumbnail generation`,
-      detail:
-        'ffmpeg is available now; clear failed markers to retry on demand.',
-      target: 'hygiene',
-      actionLabel: 'Retry failed videos',
-      quickAction: 'retry-video-frames',
-    })
-  }
-  if (secretWarnings.length > 0 || corsWarningList.length > 0) {
-    attention.push({
-      id: 'env-warnings',
-      severity: 'warning',
-      title: 'Runtime configuration warnings',
-      detail:
-        secretWarnings[0] ?? corsWarningList[0] ?? 'Check runtime settings.',
-      target: 'systems',
-      actionLabel: 'View checks',
-    })
-  }
+    }
+
+  const attention = (
+    [
+      (storageConfigError || probeFailed) && {
+        id: 'storage-error',
+        severity: 'error',
+        title: storageConfigError
+          ? 'Storage configuration is invalid'
+          : 'Last storage health probe failed',
+        detail:
+          storageConfigError ??
+          lastProbe?.error ??
+          'Write/read probe could not complete.',
+        target: 'systems',
+        actionLabel: 'Test storage',
+        quickAction: 'probe-storage',
+      },
+      lastScan?.suspectedUnmount
+        ? {
+            id: 'suspected-unmount',
+            severity: 'error',
+            title: 'Storage may be unmounted or pointed at the wrong bucket',
+            detail:
+              'The last scan found most files missing. Destructive cleanup is blocked until storage is verified.',
+            target: 'storage-scan',
+            actionLabel: 'Review scan',
+          }
+        : Boolean(lastScan && lastScan.missingTotalCount > 0) && {
+            id: 'missing-files',
+            severity: 'error',
+            title: `${plural(lastScan!.missingTotalCount, 'file is', 'files are')} missing from storage`,
+            detail:
+              'Flare found the database records but couldn’t find the files.',
+            target: 'storage-scan',
+            actionLabel: 'Review',
+            quickAction:
+              lastScan!.missingFiles.length > 0 ? 'review-missing' : undefined,
+          },
+      queueWarning(
+        sdBlockedTotal,
+        'blocked-deletions',
+        `${sdBlockedTotal} blocked storage ${sdBlockedTotal === 1 ? 'deletion' : 'deletions'}`,
+        'Check where these files were stored before dismissing jobs.'
+      ),
+      Boolean(lastScan && lastScan.orphansTotalCount > 0) && {
+        id: 'orphans',
+        severity: 'warning',
+        title: `${lastScan!.orphansTotalCount} orphaned ${lastScan!.orphansTotalCount === 1 ? 'object' : 'objects'} found`,
+        detail: 'No database record points to these older objects.',
+        target: 'storage-scan',
+        actionLabel: lastScan!.orphans.length > 0 ? 'Review' : 'View scan',
+        quickAction:
+          lastScan!.orphans.length > 0 ? 'review-orphans' : undefined,
+      },
+      Boolean(lastScan && lastScan.tempArtifactsTotalCount > 0) && {
+        id: 'temp-artifacts',
+        severity: 'warning',
+        title: `${lastScan!.tempArtifactsTotalCount} abandoned upload ${lastScan!.tempArtifactsTotalCount === 1 ? 'artifact' : 'artifacts'}`,
+        detail:
+          'Expired chunk sessions or unfinished multipart uploads can be removed.',
+        target: 'storage-scan',
+        actionLabel: 'Clean up',
+        quickAction: 'clean-temp',
+      },
+      driftedUsers > 0 && {
+        id: 'quota-drift',
+        severity: 'warning',
+        title: `${plural(driftedUsers, 'account has', 'accounts have')} drifted storage usage`,
+        detail: `Recorded usage differs from actual files by ${hygiene.quotaDrift.totalDeltaMb.toFixed(2)} MB.`,
+        target: 'storage-scan',
+        actionLabel: 'Recalculate quotas',
+        quickAction: 'recalculate-quotas',
+      },
+      queueWarning(
+        mailQueue.failed,
+        'mail-failed',
+        `${mailQueue.failed} failed ${mailQueue.failed === 1 ? 'email' : 'emails'} in outbox`,
+        'Check SMTP settings or retry delivery.'
+      ),
+      queueWarning(
+        webhookQueue.failed,
+        'webhooks-failed',
+        `${webhookQueue.failed} failed webhook ${webhookQueue.failed === 1 ? 'delivery' : 'deliveries'}`,
+        'Deliveries exhausted retries and can be requeued.'
+      ),
+      queueWarning(
+        expiryFailedCount,
+        'expiry-failed',
+        `${expiryFailedCount} failed file expiration ${expiryFailedCount === 1 ? 'job' : 'jobs'}`,
+        'Scheduled expirations hit an error and can be retried.'
+      ),
+      hygiene.videoFrames.failedCount > 0 &&
+        ffmpeg.available && {
+          id: 'failed-video-frames',
+          severity: 'warning',
+          title: `${plural(hygiene.videoFrames.failedCount, 'video')} previously failed thumbnail generation`,
+          detail:
+            'ffmpeg is available now; clear failed markers to retry on demand.',
+          target: 'hygiene',
+          actionLabel: 'Retry failed videos',
+          quickAction: 'retry-video-frames',
+        },
+      (secretWarnings.length > 0 || corsWarningList.length > 0) && {
+        id: 'env-warnings',
+        severity: 'warning',
+        title: 'Runtime configuration warnings',
+        detail:
+          secretWarnings[0] ?? corsWarningList[0] ?? 'Check runtime settings.',
+        target: 'systems',
+        actionLabel: 'View checks',
+      },
+    ] as (AttentionItem | false)[]
+  ).filter((item): item is AttentionItem => Boolean(item))
 
   return {
     checkedAt: now.toISOString(),
@@ -1066,18 +979,7 @@ export async function getMaintenanceSnapshot(
     storageProvider: storageProviderKind,
     storageTargetSummary,
     attention,
-    systems: {
-      checks,
-      database: {
-        latencyMs: dbLatencyMs,
-        version: dbVersion,
-        sizeBytes: dbSizeBytes,
-        largestTables,
-      },
-      disk,
-      lastProbe,
-      runtime,
-    },
+    systems: { checks, database, disk, lastProbe, runtime },
     queues,
     blockedStorageDeletions,
     hygiene,

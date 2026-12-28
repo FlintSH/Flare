@@ -1,9 +1,14 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { lstat, readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { type FlareConfig, getConfig } from '@/lib/config'
 import { faviconVersion } from '@/lib/customization/favicon'
 import { prisma } from '@/lib/database/prisma'
+import { OCR_MODEL, ocrModelDirectory } from '@/lib/ocr/model'
+import {
+  VISUAL_MODEL,
+  modelDirectory as visualModelDirectory,
+} from '@/lib/search/visual/model'
 import { safeJoin, validateStoragePath } from '@/lib/security/paths'
 import {
   type StorageTarget,
@@ -17,16 +22,72 @@ import type { BlockedStorageDeletionItem, OrphanCategory } from './types'
 
 export const CHUNK_TEMP_DIR = join(process.cwd(), 'tmp', 'uploads')
 export const LOCAL_MULTIPART_DIR = join(process.cwd(), 'uploads', '.parts')
+export const LOCAL_MULTIPART_DIR_PATTERN = /^local-[A-Za-z0-9-]+$/
+
+export function matchesStorageTarget(
+  rawTarget: unknown,
+  expected: StorageTarget
+): boolean {
+  const parsed = parseStorageTarget(rawTarget)
+  return parsed !== null && sameStorageTarget(parsed, expected)
+}
+
+export function managedLocalModels(
+  general: FlareConfig['settings']['general']
+) {
+  return [
+    {
+      id: OCR_MODEL.id,
+      name: OCR_MODEL.name,
+      label: 'OCR',
+      purpose: 'OCR text recognition',
+      enabled: general.ocr.enabled,
+      dir: ocrModelDirectory(),
+    },
+    {
+      id: VISUAL_MODEL.id,
+      name: VISUAL_MODEL.name,
+      label: 'Visual',
+      purpose: 'Visual search',
+      enabled: general.visualSearch.enabled,
+      dir: visualModelDirectory(),
+    },
+  ]
+}
+
+export async function inspectLocalMultipartDir(name: string) {
+  const fullDir = safeJoin(LOCAL_MULTIPART_DIR, name)
+  const info = await lstat(fullDir)
+  if (!info.isDirectory() || info.isSymbolicLink()) return null
+  const partNames = await readdir(fullDir)
+  const partInfos = await Promise.all(
+    partNames.map((part) => lstat(join(fullDir, part)).catch(() => null))
+  )
+  let size = 0
+  let newestMtimeMs = info.mtimeMs
+  for (const part of partInfos) {
+    if (!part || part.isSymbolicLink() || !part.isFile()) continue
+    size += part.size
+    if (part.mtimeMs > newestMtimeMs) newestMtimeMs = part.mtimeMs
+  }
+  return { fullDir, size, newestMtimeMs }
+}
+
+function protectedFaviconPaths(favicon: string | null | undefined): string[] {
+  if (!favicon) return []
+  const version = faviconVersion(favicon)
+  return version
+    ? ['uploads/favicon.png', `uploads/favicons/${version}.png`]
+    : ['uploads/favicon.png']
+}
 
 export function normalizeCanonicalPath(raw: string): string | null {
   try {
     const trimmed = raw.trim().replace(/^\/+/, '')
     if (!trimmed) return null
-    const prefixed = trimmed.startsWith('uploads/')
+    const prefixed = /^(?:uploads|public)\//.test(trimmed)
       ? trimmed
-      : trimmed.startsWith('public/')
-        ? trimmed
-        : `uploads/${trimmed}`
+      : `uploads/${trimmed}`
     return validateStoragePath(prefixed)
   } catch {
     return null
@@ -208,10 +269,8 @@ export async function collectProtectedReferences(
   const knownUrlIds = new Set<string>()
   const activeUploadIds = new Set<string>()
 
-  const matchesActiveTarget = (rawTarget: unknown): boolean => {
-    const parsed = parseStorageTarget(rawTarget)
-    return parsed !== null && sameStorageTarget(parsed, activeTarget)
-  }
+  const matchesActiveTarget = (rawTarget: unknown) =>
+    matchesStorageTarget(rawTarget, activeTarget)
 
   const add = (
     candidate: string | null | undefined,
@@ -237,17 +296,12 @@ export async function collectProtectedReferences(
     add(user.avatarStoragePath)
     // Legacy avatar paths derived from `User.image` (e.g. `/api/avatars/<file>` or S3 URL).
     if (user.image) {
-      const apiMatch = /\/api\/avatars\/([\w\-.]+)$/.exec(user.image)
-      if (apiMatch?.[1]) add(`uploads/avatars/${apiMatch[1]}`)
-      else if (
-        user.image.startsWith('http://') ||
-        user.image.startsWith('https://')
-      ) {
-        const avatarMatch = /\/avatars\/([\w\-.]+)$/.exec(
-          URL.parse(user.image)?.pathname ?? ''
-        )
-        if (avatarMatch?.[1]) add(`uploads/avatars/${avatarMatch[1]}`)
-      }
+      const match =
+        /\/api\/avatars\/([\w\-.]+)$/.exec(user.image) ??
+        (/^https?:\/\//.test(user.image)
+          ? /\/avatars\/([\w\-.]+)$/.exec(URL.parse(user.image)?.pathname ?? '')
+          : null)
+      if (match?.[1]) add(`uploads/avatars/${match[1]}`)
     }
   }
 
@@ -256,12 +310,8 @@ export async function collectProtectedReferences(
     add(row.path, { recordPrefix: matchesActiveTarget(row.target) })
   }
 
-  const savedFavicon = config.settings.appearance.favicon
-  if (savedFavicon) {
-    add('uploads/favicon.png')
-    const version = faviconVersion(savedFavicon)
-    if (version) add(`uploads/favicons/${version}.png`)
-  }
+  for (const path of protectedFaviconPaths(config.settings.appearance.favicon))
+    add(path)
 
   for (const session of chunkSessions) {
     add(session.fileKey, {
@@ -287,10 +337,9 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
   const canonical = normalizeCanonicalPath(path)
   if (!canonical) return true
   if (
-    canonical === 'uploads/.models' ||
-    canonical.startsWith('uploads/.models/') ||
-    canonical === 'uploads/.flare-health' ||
-    canonical.startsWith('uploads/.flare-health/')
+    ['uploads/.models', 'uploads/.flare-health'].some(
+      (prefix) => canonical === prefix || canonical.startsWith(`${prefix}/`)
+    )
   ) {
     return true
   }
@@ -337,21 +386,9 @@ export async function isPathReferencedNow(path: string): Promise<boolean> {
     if (avatarHit) return true
   }
 
-  if (
-    canonical === 'uploads/favicon.png' ||
-    canonical.startsWith('uploads/favicons/')
-  ) {
-    const savedFavicon = config.settings.appearance.favicon
-    if (savedFavicon) {
-      if (canonical === 'uploads/favicon.png') return true
-      const version = faviconVersion(savedFavicon)
-      if (version && canonical === `uploads/favicons/${version}.png`) {
-        return true
-      }
-    }
-  }
-
-  return false
+  return protectedFaviconPaths(config.settings.appearance.favicon).includes(
+    canonical
+  )
 }
 
 type SavedStorageConfig = FlareConfig['settings']['general']['storage']

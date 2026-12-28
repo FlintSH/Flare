@@ -7,22 +7,14 @@ import { getConfig } from '@/lib/config'
 import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 import { retryMail } from '@/lib/email/outbox'
+import { readBoundedStream } from '@/lib/files/stream-guard'
 import { clearVideoPosterMemoryCache } from '@/lib/files/video-poster'
 import { HttpError } from '@/lib/http/errors'
 import { IntegrationError, retryDelivery } from '@/lib/integrations/service'
-import { OCR_MODEL, ocrModelDirectory } from '@/lib/ocr/model'
-import {
-  VISUAL_MODEL,
-  modelDirectory as visualModelDirectory,
-} from '@/lib/search/visual/model'
 import { safeJoin, validateStoragePath } from '@/lib/security/paths'
 import { getStorageProvider } from '@/lib/storage'
 import { isMissingObject } from '@/lib/storage/missing'
-import {
-  type StorageTarget,
-  parseStorageTarget,
-  sameStorageTarget,
-} from '@/lib/storage/targets'
+import { type StorageTarget, sameStorageTarget } from '@/lib/storage/targets'
 import type { StorageObjectInfo } from '@/lib/storage/types'
 import { sweepExpiredSessions } from '@/lib/uploads/chunks'
 import { removeAbandonedSpools } from '@/lib/users/export-archive'
@@ -34,10 +26,14 @@ import {
 } from './health'
 import {
   LOCAL_MULTIPART_DIR,
+  LOCAL_MULTIPART_DIR_PATTERN,
   TEMP_ASSEMBLY_PATTERN,
   classifyStorageDeletionRow,
   collectProtectedReferences,
+  inspectLocalMultipartDir,
   isPathReferencedNow,
+  managedLocalModels,
+  matchesStorageTarget,
 } from './references'
 import type { MaintenanceActionInput } from './schema'
 import {
@@ -67,21 +63,56 @@ type ActionOutcome = Omit<MaintenanceActionResult, 'action' | 'snapshot'> & {
   details: AuditInput['details']
 }
 
-async function streamToBuffer(
-  stream: NodeJS.ReadableStream,
-  maxBytes = 16_384
-): Promise<Buffer> {
-  const chunks: Buffer[] = []
-  let total = 0
-  for await (const chunk of stream) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-    total += buf.length
-    if (total > maxBytes) {
-      throw new Error('Health probe returned unexpected size')
-    }
-    chunks.push(buf)
+const FILE_SELECT = {
+  id: true,
+  userId: true,
+  path: true,
+  storageTarget: true,
+} as const
+
+interface TimedBatchControls {
+  done: (reclaimed?: number) => void
+  skip: (reason: string) => void
+  fail: () => void
+}
+
+async function runTimedBatch<T>(
+  items: readonly T[],
+  step: (item: T, ctl: TimedBatchControls) => Promise<void>
+) {
+  let affected = 0
+  let skipped = 0
+  let failed = 0
+  let reclaimedBytes = 0
+  const skipReasons = new Set<string>()
+  const deadline = Date.now() + BATCH_DEADLINE_MS
+  const ctl: TimedBatchControls = {
+    done: (bytes = 0) => {
+      affected++
+      reclaimedBytes += bytes
+    },
+    skip: (reason) => {
+      skipped++
+      skipReasons.add(reason)
+    },
+    fail: () => {
+      failed++
+    },
   }
-  return Buffer.concat(chunks)
+  for (const item of items) {
+    if (Date.now() >= deadline) {
+      ctl.skip(TIME_LIMIT_REACHED)
+      continue
+    }
+    await step(item, ctl)
+  }
+  return {
+    affected,
+    skipped,
+    failed,
+    reclaimedBytes,
+    skipReasons: [...skipReasons],
+  }
 }
 
 async function runStorageProbe(): Promise<ActionOutcome> {
@@ -101,7 +132,8 @@ async function runStorageProbe(): Promise<ActionOutcome> {
 
     const readStart = Date.now()
     const stream = await storage.getFileStream(probePath)
-    const received = await streamToBuffer(stream)
+    const received = await readBoundedStream(stream, { maxBytes: 16_384 })
+    if (!received) throw new Error('Health probe returned unexpected size')
     readMs = Date.now() - readStart
     if (!received.equals(payload)) {
       throw new Error('Read-back bytes did not match probe payload.')
@@ -142,6 +174,20 @@ async function runStorageProbe(): Promise<ActionOutcome> {
   }
 }
 
+function scanInvalidReason(
+  scan: StoredStorageScan,
+  activeTarget: StorageTarget
+): string | null {
+  if (Date.now() > new Date(scan.expiresAt).getTime())
+    return 'This scan expired. Run a fresh storage scan first.'
+  if (scan.truncated) return 'Cleanup is blocked after an incomplete scan.'
+  if (scan.suspectedUnmount)
+    return 'Cleanup is blocked while storage may be unmounted or pointed at the wrong bucket.'
+  if (!sameStorageTarget(scan.target, activeTarget))
+    return 'Storage configuration changed since this scan. Run a new scan first.'
+  return null
+}
+
 /** The saved scan, if deleting what it found is still safe. */
 async function requireCurrentScan(
   scanId: string,
@@ -153,23 +199,8 @@ async function requireCurrentScan(
       409,
       'This scan is no longer current. Run a fresh storage scan first.'
     )
-  if (Date.now() > new Date(scan.expiresAt).getTime())
-    throw new HttpError(
-      409,
-      'This scan expired. Run a fresh storage scan first.'
-    )
-  if (scan.truncated)
-    throw new HttpError(409, 'Cleanup is blocked after an incomplete scan.')
-  if (scan.suspectedUnmount)
-    throw new HttpError(
-      409,
-      'Cleanup is blocked while storage may be unmounted or pointed at the wrong bucket.'
-    )
-  if (!sameStorageTarget(scan.target, activeTarget))
-    throw new HttpError(
-      409,
-      'Storage configuration changed since this scan. Run a new scan first.'
-    )
+  const reason = scanInvalidReason(scan, activeTarget)
+  if (reason) throw new HttpError(409, reason)
   return scan
 }
 
@@ -191,82 +222,52 @@ async function runDeleteOrphans(
 
   const candidateMap = new Map(scan.orphans.map((item) => [item.id, item]))
   const deletedIds = new Set<string>()
-  let deleted = 0
-  let skipped = 0
-  let failed = 0
-  let reclaimedBytes = 0
-  const skipReasonSet = new Set<string>()
-  const deadline = Date.now() + BATCH_DEADLINE_MS
-
-  for (const id of uniqueIds) {
-    if (Date.now() >= deadline) {
-      skipped++
-      skipReasonSet.add(TIME_LIMIT_REACHED)
-      continue
-    }
+  const {
+    affected: deleted,
+    skipped,
+    failed,
+    reclaimedBytes,
+    skipReasons,
+  } = await runTimedBatch(uniqueIds, async (id, { done, skip, fail }) => {
     const candidate = candidateMap.get(id)
-    if (!candidate) {
-      skipped++
-      skipReasonSet.add('Item no longer in scan results')
-      continue
-    }
+    if (!candidate) return skip('Item no longer in scan results')
     try {
       validateStoragePath(candidate.path)
     } catch {
-      skipped++
-      skipReasonSet.add('Invalid storage path')
-      continue
+      return skip('Invalid storage path')
     }
-
     // Live re-verification before deleting.
-    if (await isPathReferencedNow(candidate.path)) {
-      skipped++
-      skipReasonSet.add('Path became referenced since scan')
-      continue
-    }
+    if (await isPathReferencedNow(candidate.path))
+      return skip('Path became referenced since scan')
 
     let info: StorageObjectInfo | null
     try {
       info = await storage.getObjectInfo(candidate.path)
     } catch {
-      failed++
-      continue
+      return fail()
     }
     if (!info) {
       deletedIds.add(id)
-      skipped++
-      skipReasonSet.add('Already removed from storage')
-      continue
+      return skip('Already removed from storage')
     }
-    if (info.isSymlink) {
-      skipped++
-      skipReasonSet.add('Symlinks are never deleted')
-      continue
-    }
-    if (info.modifiedAt.getTime() > Date.now() - ORPHAN_GRACE_MS) {
-      skipped++
-      skipReasonSet.add('Modified within safety grace window')
-      continue
-    }
+    if (info.isSymlink) return skip('Symlinks are never deleted')
+    if (info.modifiedAt.getTime() > Date.now() - ORPHAN_GRACE_MS)
+      return skip('Modified within safety grace window')
 
     try {
       await storage.deleteFile(candidate.path)
-      if (storage.pruneEmptyDirectories) {
-        await storage.pruneEmptyDirectories(candidate.path).catch(() => {})
-      }
-      deleted++
-      reclaimedBytes += candidate.size
+      await storage.pruneEmptyDirectories?.(candidate.path)?.catch(() => {})
       deletedIds.add(id)
+      done(candidate.size)
     } catch (error) {
       if (isMissingObject(error)) {
         deletedIds.add(id)
-        skipped++
-        skipReasonSet.add('Already removed from storage')
+        skip('Already removed from storage')
       } else {
-        failed++
+        fail()
       }
     }
-  }
+  })
 
   if (deletedIds.size > 0) {
     await updateStoredScan((current) => {
@@ -312,7 +313,7 @@ async function runDeleteOrphans(
     skipped,
     failed,
     reclaimedBytes,
-    skipReasons: [...skipReasonSet],
+    skipReasons,
     summary:
       deleted > 0
         ? `Deleted ${deleted} orphaned ${deleted === 1 ? 'object' : 'objects'}${skipped ? `, ${skipped} skipped` : ''}${failed ? `, ${failed} failed` : ''}.`
@@ -358,40 +359,30 @@ async function runCleanTempUploads(): Promise<ActionOutcome> {
     )
   }
   if (Date.now() >= deadline) skipReasonSet.add(TIME_LIMIT_REACHED)
+  const pastDeadline = () => {
+    if (Date.now() < deadline) return false
+    skipped++
+    skipReasonSet.add(TIME_LIMIT_REACHED)
+    return true
+  }
 
   // 2. Clean orphaned local multipart directories (> 24h & unreferenced).
   if (storage.kind === 'local' && unreadableSessions === 0) {
     const dirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
     for (const name of dirs) {
-      if (Date.now() >= deadline) {
-        skipped++
-        skipReasonSet.add(TIME_LIMIT_REACHED)
-        break
-      }
-      if (!/^local-[A-Za-z0-9-]+$/.test(name)) continue
-      if (activeUploadIds.has(name)) continue
+      if (pastDeadline()) break
+      if (!LOCAL_MULTIPART_DIR_PATTERN.test(name) || activeUploadIds.has(name))
+        continue
       try {
-        const fullDir = safeJoin(LOCAL_MULTIPART_DIR, name)
-        const info = await lstat(fullDir)
-        if (!info.isDirectory() || info.isSymbolicLink()) continue
-        let newest = info.mtimeMs
-        let dirBytes = 0
-        const partNames = await readdir(fullDir)
-        const partInfos = await Promise.all(
-          partNames.map((part) => lstat(join(fullDir, part)).catch(() => null))
-        )
-        for (const partInfo of partInfos) {
-          if (!partInfo || partInfo.isSymbolicLink()) continue
-          dirBytes += partInfo.size
-          if (partInfo.mtimeMs > newest) newest = partInfo.mtimeMs
-        }
-        if (newest > cutoffMs) {
+        const dir = await inspectLocalMultipartDir(name)
+        if (!dir) continue
+        if (dir.newestMtimeMs > cutoffMs) {
           skipped++
           continue
         }
-        await rm(fullDir, { recursive: true, force: true })
+        await rm(dir.fullDir, { recursive: true, force: true })
         cleaned++
-        reclaimedBytes += dirBytes
+        reclaimedBytes += dir.size
         cleanedArtifactIds.add(`local-mp:${name}`)
       } catch {
         failed++
@@ -401,23 +392,12 @@ async function runCleanTempUploads(): Promise<ActionOutcome> {
 
   // 3. Clean stale Flare `.tmp` files recorded in a current, matching, non-unmounted scan.
   const scan = await readStoredScan()
-  const scanMatchesActive =
-    scan !== null &&
-    Date.now() <= new Date(scan.expiresAt).getTime() &&
-    !scan.truncated &&
-    !scan.suspectedUnmount &&
-    sameStorageTarget(scan.target, activeTarget)
-
-  if (scan && scanMatchesActive) {
+  if (scan && !scanInvalidReason(scan, activeTarget)) {
     const tmpItems = scan.tempArtifacts.filter(
       (item) => item.kind === 'temp_file'
     )
     for (const item of tmpItems) {
-      if (Date.now() >= deadline) {
-        skipped++
-        skipReasonSet.add(TIME_LIMIT_REACHED)
-        break
-      }
+      if (pastDeadline()) break
       const path = item.label
       if (!TEMP_ASSEMBLY_PATTERN.test(path)) {
         skipped++
@@ -465,11 +445,7 @@ async function runCleanTempUploads(): Promise<ActionOutcome> {
         )
       }
       for (const upload of mp.uploads) {
-        if (Date.now() >= deadline) {
-          skipped++
-          skipReasonSet.add(TIME_LIMIT_REACHED)
-          break
-        }
+        if (pastDeadline()) break
         if (activeUploadIds.has(upload.uploadId)) continue
         if (upload.initiatedAt.getTime() > cutoffMs) {
           skipped++
@@ -548,62 +524,34 @@ async function runRemoveMissingFiles(
     scan.missingFiles.map((file) => [file.fileId, file])
   )
 
-  let removed = 0
-  let skipped = 0
-  let failed = 0
   const removedIds = new Set<string>()
-  const skipReasonSet = new Set<string>()
-  const deadline = Date.now() + BATCH_DEADLINE_MS
-
-  for (const fileId of uniqueIds) {
-    if (Date.now() >= deadline) {
-      skipped++
-      skipReasonSet.add(TIME_LIMIT_REACHED)
-      continue
-    }
+  const {
+    affected: removed,
+    skipped,
+    failed,
+    skipReasons,
+  } = await runTimedBatch(uniqueIds, async (fileId, { done, skip, fail }) => {
     const scannedFile = allowedMap.get(fileId)
-    if (!scannedFile) {
-      skipped++
-      skipReasonSet.add('Record not in scan results')
-      continue
-    }
+    if (!scannedFile) return skip('Record not in scan results')
     const file = await prisma.file.findUnique({
       where: { id: fileId },
-      select: { id: true, userId: true, path: true, storageTarget: true },
+      select: FILE_SELECT,
     })
     if (!file) {
       removedIds.add(fileId)
-      skipped++
-      skipReasonSet.add('Record already removed')
-      continue
+      return skip('Record already removed')
     }
-
     // Never guess unknown provenance: require explicit matching recorded target.
-    const recordedTarget = parseStorageTarget(file.storageTarget)
-    if (!recordedTarget || !sameStorageTarget(recordedTarget, activeTarget)) {
-      skipped++
-      skipReasonSet.add(
-        'File has unknown or different storage target provenance'
-      )
-      continue
-    }
-    if (file.path !== scannedFile.path || file.userId !== scannedFile.ownerId) {
-      skipped++
-      skipReasonSet.add('File record changed since scan')
-      continue
-    }
+    if (!matchesStorageTarget(file.storageTarget, activeTarget))
+      return skip('File has unknown or different storage target provenance')
+    if (file.path !== scannedFile.path || file.userId !== scannedFile.ownerId)
+      return skip('File record changed since scan')
 
     try {
-      if ((await activeStorage.getObjectInfo(file.path)) !== null) {
-        skipped++
-        skipReasonSet.add('Object is now present in storage')
-        continue
-      }
+      if ((await activeStorage.getObjectInfo(file.path)) !== null)
+        return skip('Object is now present in storage')
     } catch (error) {
-      if (!isMissingObject(error)) {
-        failed++
-        continue
-      }
+      if (!isMissingObject(error)) return fail()
     }
 
     try {
@@ -611,23 +559,15 @@ async function runRemoveMissingFiles(
         await lockUserRow(tx, file.userId)
         const stillThere = await tx.file.findUnique({
           where: { id: file.id },
-          select: {
-            id: true,
-            userId: true,
-            path: true,
-            storageTarget: true,
-          },
+          select: FILE_SELECT,
         })
-        if (!stillThere) return false
-        const currentTarget = parseStorageTarget(stillThere.storageTarget)
         if (
+          !stillThere ||
           stillThere.userId !== file.userId ||
           stillThere.path !== file.path ||
-          !currentTarget ||
-          !sameStorageTarget(currentTarget, activeTarget)
-        ) {
+          !matchesStorageTarget(stillThere.storageTarget, activeTarget)
+        )
           return false
-        }
         await tx.event.deleteMany({
           where: {
             type: { in: ['file.schedule-expiration', 'file.expired'] },
@@ -647,7 +587,7 @@ async function runRemoveMissingFiles(
         return true
       })
       if (didDelete) {
-        removed++
+        done()
         removedIds.add(fileId)
         await recordAudit({
           category: 'files',
@@ -655,19 +595,15 @@ async function runRemoveMissingFiles(
           targetType: 'file',
           targetId: file.id,
           targetName: scannedFile.name,
-          details: {
-            scanId: scan.scanId,
-            ownerId: file.userId,
-          },
+          details: { scanId: scan.scanId, ownerId: file.userId },
         })
       } else {
-        skipped++
-        skipReasonSet.add('File record changed during removal')
+        skip('File record changed during removal')
       }
     } catch {
-      failed++
+      fail()
     }
-  }
+  })
 
   if (removedIds.size > 0) {
     await updateStoredScan((current) => {
@@ -691,7 +627,7 @@ async function runRemoveMissingFiles(
     affected: removed,
     skipped,
     failed,
-    skipReasons: [...skipReasonSet],
+    skipReasons,
     summary: `Removed ${removed} missing-file ${removed === 1 ? 'record' : 'records'}${skipped ? `, ${skipped} skipped` : ''}${failed ? `, ${failed} failed` : ''}.`,
     details: { scanId: scan.scanId, removed, skipped, failed },
   }
@@ -759,8 +695,7 @@ async function runRetryQueue(
   let skipped = 0
 
   if (queue === 'storage-deletion') {
-    const config = await getConfig()
-    const storageSettings = config.settings.general.storage
+    const storageSettings = (await getConfig()).settings.general.storage
     const staleWriteBefore = new Date(now.getTime() - STALE_WRITE_PENDING_MS)
     // Only retry jobs that actually failed previously (`attempts > 0 && lastError != null`)
     // and whose storage target is currently reachable; never advance intentional
@@ -785,12 +720,11 @@ async function runRetryQueue(
     })
     const eligibleIds: string[] = []
     for (const row of candidates) {
-      const disposition = classifyStorageDeletionRow(
-        row,
-        storageSettings,
-        staleWriteBefore
+      if (
+        classifyStorageDeletionRow(row, storageSettings, staleWriteBefore)
+          .kind === 'reachable'
       )
-      if (disposition.kind === 'reachable') eligibleIds.push(row.id)
+        eligibleIds.push(row.id)
       else skipped++
     }
     if (eligibleIds.length > 0) {
@@ -891,7 +825,6 @@ async function runDismissStorageDeletions(
     where: { id: { in: ids } },
     select: {
       id: true,
-      path: true,
       provider: true,
       target: true,
       status: true,
@@ -905,31 +838,19 @@ async function runDismissStorageDeletions(
   let skipped = 0
 
   for (const row of rows) {
-    // Never dismiss a job currently held under an active lease.
-    if (
+    // Never dismiss a job under an active lease, reachable, or stale `writePending` avatar intent.
+    const activeLease =
       row.status === 'processing' &&
-      row.leaseUntil &&
-      row.leaseUntil.getTime() > now.getTime()
-    ) {
-      skipped++
-      continue
-    }
-    const disposition = classifyStorageDeletionRow(
-      row,
-      storageSettings,
-      staleBefore
+      Boolean(row.leaseUntil && row.leaseUntil.getTime() > now.getTime())
+    const disposition = activeLease
+      ? null
+      : classifyStorageDeletionRow(row, storageSettings, staleBefore)
+    if (
+      disposition?.kind === 'blocked' &&
+      disposition.reason !== 'stale_write_pending'
     )
-    if (disposition.kind !== 'blocked') {
-      skipped++
-      continue
-    }
-    // Stale `writePending` avatar intents stay inspection-only in the live UI:
-    // releasing them safely requires stopping writers first per the operator handbook.
-    if (disposition.reason === 'stale_write_pending') {
-      skipped++
-      continue
-    }
-    dismissIds.push(row.id)
+      dismissIds.push(row.id)
+    else skipped++
   }
 
   const dismissed =
@@ -992,15 +913,7 @@ async function runClearVideoFrames(
 }
 
 async function runDeleteUnusedModels(): Promise<ActionOutcome> {
-  const { ocr, visualSearch } = (await getConfig()).settings.general
-  const candidates = [
-    { id: OCR_MODEL.id, enabled: ocr.enabled, dir: ocrModelDirectory() },
-    {
-      id: VISUAL_MODEL.id,
-      enabled: visualSearch.enabled,
-      dir: visualModelDirectory(),
-    },
-  ]
+  const candidates = managedLocalModels((await getConfig()).settings.general)
 
   let removed = 0
   let skipped = 0
@@ -1015,11 +928,6 @@ async function runDeleteUnusedModels(): Promise<ActionOutcome> {
     )
     try {
       await lstat(targetPath)
-    } catch {
-      skipped++
-      continue
-    }
-    try {
       await rm(targetPath, { recursive: true, force: true })
       removed++
     } catch {

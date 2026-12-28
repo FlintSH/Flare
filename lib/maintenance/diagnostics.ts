@@ -9,29 +9,27 @@ import { getMaintenanceSnapshot } from './health'
  */
 export async function buildRedactedDiagnostics() {
   const [snapshot, config] = await Promise.all([
-    getMaintenanceSnapshot({
-      canRun: false,
-      accounts: false,
-      files: false,
-    }),
+    getMaintenanceSnapshot({ canRun: false, accounts: false, files: false }),
     getConfig(),
   ])
 
-  const general = config.settings.general
+  const { general } = config.settings
+  const { checks, database, disk, lastProbe, runtime } = snapshot.systems
+  const { lastScan } = snapshot
   return {
     generatedAt: new Date().toISOString(),
     flare: {
-      version: snapshot.systems.runtime.flareVersion,
-      commit: snapshot.systems.runtime.commit,
-      nodeVersion: snapshot.systems.runtime.nodeVersion,
-      uptimeSeconds: snapshot.systems.runtime.uptimeSeconds,
+      version: runtime.flareVersion,
+      commit: runtime.commit,
+      nodeVersion: runtime.nodeVersion,
+      uptimeSeconds: runtime.uptimeSeconds,
       memory: {
-        rssBytes: snapshot.systems.runtime.rssBytes,
-        heapUsedBytes: snapshot.systems.runtime.heapUsedBytes,
-        heapTotalBytes: snapshot.systems.runtime.heapTotalBytes,
+        rssBytes: runtime.rssBytes,
+        heapUsedBytes: runtime.heapUsedBytes,
+        heapTotalBytes: runtime.heapTotalBytes,
       },
-      publicOriginConfigured: Boolean(snapshot.systems.runtime.publicOrigin),
-      auditRetentionDays: snapshot.systems.runtime.auditRetentionDays,
+      publicOriginConfigured: Boolean(runtime.publicOrigin),
+      auditRetentionDays: runtime.auditRetentionDays,
     },
     features: {
       storageProvider: general.storage.provider,
@@ -42,12 +40,12 @@ export async function buildRedactedDiagnostics() {
       visualSearchEnabled: general.visualSearch.enabled,
       quotasEnabled: general.storage.quotas.enabled,
     },
-    checks: snapshot.systems.checks.map((check) => ({
+    checks: checks.map((check) => ({
       id: check.id,
       status: check.status,
       summary:
         check.id === 'public-origin'
-          ? snapshot.systems.runtime.publicOrigin
+          ? runtime.publicOrigin
             ? 'Configured'
             : 'Not configured'
           : check.id === 'storage'
@@ -56,58 +54,47 @@ export async function buildRedactedDiagnostics() {
       latencyMs: check.latencyMs ?? null,
     })),
     database: {
-      latencyMs: snapshot.systems.database.latencyMs,
-      version: snapshot.systems.database.version,
-      sizeBytes: snapshot.systems.database.sizeBytes,
-      largestTables: snapshot.systems.database.largestTables,
+      latencyMs: database.latencyMs,
+      version: database.version,
+      sizeBytes: database.sizeBytes,
+      largestTables: database.largestTables,
     },
-    disk: snapshot.systems.disk,
-    lastProbe: snapshot.systems.lastProbe
+    disk,
+    lastProbe: lastProbe
       ? {
-          ok: snapshot.systems.lastProbe.ok,
-          checkedAt: snapshot.systems.lastProbe.checkedAt,
-          writeMs: snapshot.systems.lastProbe.writeMs,
-          readMs: snapshot.systems.lastProbe.readMs,
-          deleteMs: snapshot.systems.lastProbe.deleteMs,
-          totalMs: snapshot.systems.lastProbe.totalMs,
+          ok: lastProbe.ok,
+          checkedAt: lastProbe.checkedAt,
+          writeMs: lastProbe.writeMs,
+          readMs: lastProbe.readMs,
+          deleteMs: lastProbe.deleteMs,
+          totalMs: lastProbe.totalMs,
         }
       : null,
-    queues: snapshot.queues.map((q) => ({
-      id: q.id,
-      pending: q.pending,
-      processing: q.processing,
-      failed: q.failed,
-      blocked: q.blocked,
-      oldestPendingAt: q.oldestPendingAt,
-      workerRegistered: q.workerRegistered,
-      workerRunning: q.workerRunning,
-      lastRunAt: q.lastRunAt,
-      lastSucceededAt: q.lastSucceededAt,
-      lastFailedAt: q.lastFailedAt,
-    })),
+    queues: snapshot.queues.map(
+      ({ label: _label, workerKey: _workerKey, note: _note, ...q }) => q
+    ),
     hygiene: snapshot.hygiene,
-    lastScan: snapshot.lastScan
+    lastScan: lastScan
       ? {
-          scannedAt: snapshot.lastScan.scannedAt,
-          durationMs: snapshot.lastScan.durationMs,
-          provider: snapshot.lastScan.provider,
-          truncated: snapshot.lastScan.truncated,
-          objectsScanned: snapshot.lastScan.objectsScanned,
-          referencedObjects: snapshot.lastScan.referencedObjects,
-          skippedRecentCount: snapshot.lastScan.skippedRecentCount,
-          skippedSymlinks: snapshot.lastScan.skippedSymlinks,
-          otherTargetFileCount: snapshot.lastScan.otherTargetFileCount,
-          unknownTargetFileCount: snapshot.lastScan.unknownTargetFileCount,
-          suspectedUnmount: snapshot.lastScan.suspectedUnmount,
-          suspectedRestore: snapshot.lastScan.suspectedRestore,
-          orphansTotalCount: snapshot.lastScan.orphansTotalCount,
-          orphansTotalBytes: snapshot.lastScan.orphansTotalBytes,
-          missingCheckSkipped: snapshot.lastScan.missingCheckSkipped,
-          missingTotalCount: snapshot.lastScan.missingTotalCount,
-          tempArtifactsTotalCount: snapshot.lastScan.tempArtifactsTotalCount,
-          tempArtifactsTotalBytes: snapshot.lastScan.tempArtifactsTotalBytes,
-          unrecognizedS3PrefixCount:
-            snapshot.lastScan.unrecognizedS3PrefixCount,
+          scannedAt: lastScan.scannedAt,
+          durationMs: lastScan.durationMs,
+          provider: lastScan.provider,
+          truncated: lastScan.truncated,
+          objectsScanned: lastScan.objectsScanned,
+          referencedObjects: lastScan.referencedObjects,
+          skippedRecentCount: lastScan.skippedRecentCount,
+          skippedSymlinks: lastScan.skippedSymlinks,
+          otherTargetFileCount: lastScan.otherTargetFileCount,
+          unknownTargetFileCount: lastScan.unknownTargetFileCount,
+          suspectedUnmount: lastScan.suspectedUnmount,
+          suspectedRestore: lastScan.suspectedRestore,
+          orphansTotalCount: lastScan.orphansTotalCount,
+          orphansTotalBytes: lastScan.orphansTotalBytes,
+          missingCheckSkipped: lastScan.missingCheckSkipped,
+          missingTotalCount: lastScan.missingTotalCount,
+          tempArtifactsTotalCount: lastScan.tempArtifactsTotalCount,
+          tempArtifactsTotalBytes: lastScan.tempArtifactsTotalBytes,
+          unrecognizedS3PrefixCount: lastScan.unrecognizedS3PrefixCount,
         }
       : null,
   }

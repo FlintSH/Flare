@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir } from 'node:fs/promises'
 
 import { recordAudit } from '@/lib/audit'
 import { getConfig } from '@/lib/config'
@@ -16,8 +15,10 @@ import { CHUNK_SESSION_TTL_MS } from '@/lib/uploads/chunks'
 import { formatStorageTargetSummary } from './health'
 import {
   LOCAL_MULTIPART_DIR,
+  LOCAL_MULTIPART_DIR_PATTERN,
   classifyStoragePath,
   collectProtectedReferences,
+  inspectLocalMultipartDir,
   normalizeCanonicalPath,
 } from './references'
 import {
@@ -33,30 +34,6 @@ const MAX_STORED_ORPHANS = 2000
 const MAX_STORED_MISSING = 500
 const MAX_STORED_TEMP = 500
 const FILE_PAGE = 5_000
-
-async function measureDirSummary(
-  dir: string
-): Promise<{ size: number; newestMtimeMs: number }> {
-  let size = 0
-  let newestMtimeMs = 0
-  let entries: string[]
-  try {
-    entries = await readdir(dir)
-  } catch {
-    return { size: 0, newestMtimeMs: 0 }
-  }
-  for (const name of entries) {
-    try {
-      const info = await lstat(join(dir, name))
-      if (info.isSymbolicLink() || !info.isFile()) continue
-      size += info.size
-      if (info.mtimeMs > newestMtimeMs) newestMtimeMs = info.mtimeMs
-    } catch {
-      /* Ignore concurrently removed part. */
-    }
-  }
-  return { size, newestMtimeMs }
-}
 
 /**
  * Compares every file record with the listed paths: which objects belong to a
@@ -289,24 +266,18 @@ export async function runStorageIntegrityScan(): Promise<StoredStorageScan> {
   if (storage.kind === 'local') {
     const mpDirs = await readdir(LOCAL_MULTIPART_DIR).catch(() => [])
     for (const dirName of mpDirs) {
-      if (!/^local-[A-Za-z0-9-]+$/.test(dirName)) continue
-      if (trackedLocalUploadIds.has(dirName)) continue
-      const fullDir = join(LOCAL_MULTIPART_DIR, dirName)
-      let dirInfo: Awaited<ReturnType<typeof lstat>>
-      try {
-        dirInfo = await lstat(fullDir)
-      } catch {
+      if (
+        !LOCAL_MULTIPART_DIR_PATTERN.test(dirName) ||
+        trackedLocalUploadIds.has(dirName)
+      )
         continue
-      }
-      if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) continue
-      const summary = await measureDirSummary(fullDir)
-      const newest = Math.max(dirInfo.mtimeMs, summary.newestMtimeMs)
-      if (newest > cutoffMs) continue
+      const summary = await inspectLocalMultipartDir(dirName).catch(() => null)
+      if (!summary || summary.newestMtimeMs > cutoffMs) continue
       addTempArtifact({
         id: `local-mp:${dirName}`,
         kind: 'orphaned_multipart_dir',
         size: summary.size,
-        modifiedAt: new Date(newest).toISOString(),
+        modifiedAt: new Date(summary.newestMtimeMs).toISOString(),
         label: `Abandoned local upload parts (${dirName})`,
       })
     }
