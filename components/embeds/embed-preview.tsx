@@ -3,10 +3,13 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
 import type { AppearanceDocument } from '@/lib/customization/schema'
-import { type EmbedCard, renderEmbedCard } from '@/lib/embeds/card'
+import {
+  type EmbedCard,
+  type EmbedFile,
+  renderEmbedCard,
+} from '@/lib/embeds/card'
 import {
   type EmbedCardTemplates,
-  type EmbedLayout,
   type EmbedMode,
   embedLayout,
 } from '@/lib/embeds/defaults'
@@ -14,7 +17,10 @@ import { cn } from '@/lib/utils'
 
 import { SamplePicture, SampleVideo } from './sample-media'
 
-type SampleMedia = 'image' | 'video' | null
+type Sample = Pick<EmbedFile, 'name' | 'size' | 'mimeType'> & {
+  label: string
+  media: 'image' | 'video' | null
+}
 
 const SAMPLES = {
   image: {
@@ -38,28 +44,14 @@ const SAMPLES = {
     mimeType: 'application/pdf',
     media: null,
   },
-} as const satisfies Record<
-  string,
-  {
-    label: string
-    name: string
-    size: string
-    mimeType: string
-    media: SampleMedia
-  }
->
+} as const satisfies Record<string, Sample>
+
 type SampleKind = keyof typeof SAMPLES
 const SAMPLE_KINDS = Object.keys(SAMPLES) as SampleKind[]
 
 const captionClassName = 'text-xs font-medium text-muted-foreground'
 
-function Media({
-  media,
-  className,
-}: {
-  media: SampleMedia
-  className?: string
-}) {
+function renderSampleMedia(media: Sample['media'], className: string) {
   if (media === 'image') return <SamplePicture className={className} />
   if (media === 'video') return <SampleVideo className={className} />
   return null
@@ -67,23 +59,23 @@ function Media({
 
 /** What a chat app puts under the pasted link. */
 function ChatEmbed({
-  layout,
+  mode,
   card,
   media,
 }: {
-  layout: EmbedLayout
+  mode: EmbedMode
   card: EmbedCard
-  media: SampleMedia
+  media: Sample['media']
 }) {
-  if (layout === 'media')
-    return <Media media={media} className="h-40 max-w-sm" />
+  const layout = embedLayout(mode, media, true)
+  if (layout === 'media') return renderSampleMedia(media, 'h-40 max-w-sm')
   if (layout === 'player')
     return (
       <div className="max-w-sm space-y-1.5">
         <p className="break-words text-sm font-medium text-info">
           {card.title}
         </p>
-        <Media media={media} className="h-40" />
+        {renderSampleMedia(media, 'h-40')}
       </div>
     )
   return (
@@ -111,9 +103,7 @@ function ChatEmbed({
           </p>
         )}
         {media && (
-          <div className="pt-2">
-            <Media media={media} className="h-36" />
-          </div>
+          <div className="pt-2">{renderSampleMedia(media, 'h-36')}</div>
         )}
       </div>
     </div>
@@ -139,17 +129,10 @@ export function EmbedPreview({
   const [kind, setKind] = useState<SampleKind>('image')
   // One upload date for as long as the preview is open.
   const [uploadedAt] = useState(() => new Date())
-  const sample = SAMPLES[kind]
+  const { name, size, mimeType, media } = SAMPLES[kind]
   const card = renderEmbedCard(
     templates,
-    {
-      name: sample.name,
-      size: sample.size,
-      mimeType: sample.mimeType,
-      uploader,
-      uploadedAt,
-      views: 128,
-    },
+    { name, size, mimeType, uploader, uploadedAt, views: 128 },
     appearance
   )
   const host = `${appearance.brand.name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'your'}.example`
@@ -192,20 +175,16 @@ export function EmbedPreview({
               <span className="text-xs text-muted-foreground">now</span>
             </p>
             <p className="break-all text-sm text-info">
-              https://{host}/a1b2c/{sample.name}
+              https://{host}/a1b2c/{name}
             </p>
-            <ChatEmbed
-              layout={embedLayout(mode, sample.media, true)}
-              card={card}
-              media={sample.media}
-            />
+            <ChatEmbed mode={mode} card={card} media={media} />
           </div>
         </div>
       </figure>
       <figure className="space-y-2">
         <figcaption className={captionClassName}>As a link card</figcaption>
         <div className="max-w-sm overflow-hidden rounded-xl border bg-card">
-          <Media media={sample.media} className="h-36 rounded-none" />
+          {renderSampleMedia(media, 'h-36 rounded-none')}
           <div className="space-y-1 p-3">
             <p className="line-clamp-2 break-words text-sm font-medium">
               {card.title}

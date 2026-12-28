@@ -112,6 +112,79 @@ export function SetupAppearance({
       .finally(() => setSaving(false))
   }
 
+  const editor = document && (
+    <div className="grid items-start gap-6 lg:grid-cols-[1fr_0.9fr]">
+      <div className="min-w-0 space-y-6">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-name`}>Instance name</Label>
+          <Input
+            id={`${id}-name`}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Flare"
+            required
+            maxLength={60}
+            disabled={locked}
+            autoComplete="organization"
+          />
+          <p className="text-xs text-muted-foreground">
+            Shown on shared files.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-tagline`}>Tagline</Label>
+          <Input
+            id={`${id}-tagline`}
+            value={tagline}
+            onChange={(event) => setTagline(event.target.value)}
+            maxLength={180}
+            disabled={locked}
+          />
+          <p className="text-xs text-muted-foreground">
+            Shown in search results and some link previews.
+          </p>
+        </div>
+        <div className="space-y-3">
+          <Label id={`${id}-presets`}>Choose a starting look</Label>
+          <RadioGroup
+            value={preset}
+            onValueChange={(value) => setPreset(value as SetupAppearancePreset)}
+            disabled={locked}
+            aria-labelledby={`${id}-presets`}
+            className="grid-cols-2 gap-3"
+          >
+            {SETUP_APPEARANCE_PRESETS.map((option) => (
+              <SetupOption
+                key={option.id}
+                id={`${id}-${option.id}`}
+                value={option.id}
+                selected={preset === option.id}
+                visual={
+                  <span
+                    className="flex h-9 items-center gap-1.5 overflow-hidden rounded-md px-3"
+                    style={{ backgroundColor: option.background }}
+                    aria-hidden="true"
+                  >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{ backgroundColor: option.accent }}
+                    />
+                    <span
+                      className="h-1.5 w-10 rounded-full opacity-60"
+                      style={{ backgroundColor: option.accent }}
+                    />
+                  </span>
+                }
+                title={option.name}
+              />
+            ))}
+          </RadioGroup>
+        </div>
+      </div>
+      <AppearancePreview document={document} />
+    </div>
+  )
+
   return (
     <form onSubmit={publish} className="space-y-6">
       <Card className="overflow-hidden">
@@ -141,129 +214,42 @@ export function SetupAppearance({
               Loading your appearance…
             </div>
           )}
-          {document && (
-            <div className="grid items-start gap-6 lg:grid-cols-[1fr_0.9fr]">
-              <AppearanceFields
-                id={id}
-                name={name}
-                onNameChange={setName}
-                tagline={tagline}
-                onTaglineChange={setTagline}
-                preset={preset}
-                onPresetChange={setPreset}
-                locked={locked}
-              />
-              <AppearancePreview document={document} name={name} />
-            </div>
-          )}
+          {editor}
         </CardContent>
       </Card>
-      <AppearanceActions
-        saving={saving}
-        canSave={!!document && !locked && !!name.trim()}
-        onSkip={onSkip}
-      />
+      <SetupActions>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onSkip}
+          disabled={saving}
+          className={setupSecondaryActionClassName}
+        >
+          Set up appearance later
+        </Button>
+        <Button
+          type="submit"
+          disabled={!document || locked || !name.trim()}
+          className={setupPrimaryActionClassName}
+        >
+          {saving ? (
+            <>
+              <Loader2 className="animate-spin" />
+              Saving appearance…
+            </>
+          ) : (
+            <>
+              Save and continue
+              <ArrowRight />
+            </>
+          )}
+        </Button>
+      </SetupActions>
     </form>
   )
 }
 
-function AppearanceFields({
-  id,
-  name,
-  onNameChange,
-  tagline,
-  onTaglineChange,
-  preset,
-  onPresetChange,
-  locked,
-}: {
-  id: string
-  name: string
-  onNameChange: (name: string) => void
-  tagline: string
-  onTaglineChange: (tagline: string) => void
-  preset: SetupAppearancePreset
-  onPresetChange: (preset: SetupAppearancePreset) => void
-  locked: boolean
-}) {
-  return (
-    <div className="min-w-0 space-y-6">
-      <div className="space-y-2">
-        <Label htmlFor={`${id}-name`}>Instance name</Label>
-        <Input
-          id={`${id}-name`}
-          value={name}
-          onChange={(event) => onNameChange(event.target.value)}
-          placeholder="Flare"
-          required
-          maxLength={60}
-          disabled={locked}
-          autoComplete="organization"
-        />
-        <p className="text-xs text-muted-foreground">Shown on shared files.</p>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${id}-tagline`}>Tagline</Label>
-        <Input
-          id={`${id}-tagline`}
-          value={tagline}
-          onChange={(event) => onTaglineChange(event.target.value)}
-          maxLength={180}
-          disabled={locked}
-        />
-        <p className="text-xs text-muted-foreground">
-          Shown in search results and some link previews.
-        </p>
-      </div>
-      <div className="space-y-3">
-        <Label id={`${id}-presets`}>Choose a starting look</Label>
-        <RadioGroup
-          value={preset}
-          onValueChange={(value) =>
-            onPresetChange(value as SetupAppearancePreset)
-          }
-          disabled={locked}
-          aria-labelledby={`${id}-presets`}
-          className="grid-cols-2 gap-3"
-        >
-          {SETUP_APPEARANCE_PRESETS.map((option) => (
-            <SetupOption
-              key={option.id}
-              id={`${id}-${option.id}`}
-              value={option.id}
-              selected={preset === option.id}
-              visual={
-                <span
-                  className="flex h-9 items-center gap-1.5 overflow-hidden rounded-md px-3"
-                  style={{ backgroundColor: option.background }}
-                  aria-hidden="true"
-                >
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ backgroundColor: option.accent }}
-                  />
-                  <span
-                    className="h-1.5 w-10 rounded-full opacity-60"
-                    style={{ backgroundColor: option.accent }}
-                  />
-                </span>
-              }
-              title={option.name}
-            />
-          ))}
-        </RadioGroup>
-      </div>
-    </div>
-  )
-}
-
-function AppearancePreview({
-  document,
-  name,
-}: {
-  document: AppearanceDocument
-  name: string
-}) {
+function AppearancePreview({ document }: { document: AppearanceDocument }) {
   return (
     <div className="min-w-0 space-y-3 lg:sticky lg:top-6">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -290,7 +276,7 @@ function AppearancePreview({
           <div className="flex items-center gap-2.5">
             <Icons.logo className="h-6 w-6 shrink-0" />
             <span className="break-words font-bold min-w-0">
-              {name.trim() || 'Flare'}
+              {document.brand.name.trim() || 'Flare'}
             </span>
           </div>
           <div className="rounded-lg border bg-card p-3">
@@ -314,46 +300,5 @@ function AppearancePreview({
         Settings → Appearance.
       </p>
     </div>
-  )
-}
-
-function AppearanceActions({
-  saving,
-  canSave,
-  onSkip,
-}: {
-  saving: boolean
-  canSave: boolean
-  onSkip: () => void
-}) {
-  return (
-    <SetupActions>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={onSkip}
-        disabled={saving}
-        className={setupSecondaryActionClassName}
-      >
-        Set up appearance later
-      </Button>
-      <Button
-        type="submit"
-        disabled={!canSave}
-        className={setupPrimaryActionClassName}
-      >
-        {saving ? (
-          <>
-            <Loader2 className="animate-spin" />
-            Saving appearance…
-          </>
-        ) : (
-          <>
-            Save and continue
-            <ArrowRight />
-          </>
-        )}
-      </Button>
-    </SetupActions>
   )
 }
