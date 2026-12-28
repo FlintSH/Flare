@@ -301,6 +301,18 @@ function clearRequestConfigRow() {
 }
 
 /**
+ * The cached, already-validated `"Config"` `(id, xmin)` revision, or `null`
+ * before settings have been loaded and parsed. Callers that combine a live
+ * revision check with a conditional write can match against this revision to
+ * guarantee invalid saved settings never trigger side effects.
+ */
+export function cachedConfigRevision(): ConfigRevision | null {
+  return cache.row?.parsed?.success
+    ? { id: cache.row.id, xmin: cache.row.xmin }
+    : null
+}
+
+/**
  * Records a live `"Config"` `(id, xmin)` already observed in the current
  * request's database snapshot, so later `getConfig()` / `getEmailConfig()`
  * calls in the same request reuse the cached row without a second query.

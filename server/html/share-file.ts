@@ -12,7 +12,11 @@ import {
 import { buttonVariants } from '@/components/ui/button-variants'
 
 import { recordAudit, recordAuditRead } from '@/lib/audit'
-import { getConfig } from '@/lib/config'
+import {
+  getConfig,
+  noteRequestConfigRevision,
+  withConfigRevision,
+} from '@/lib/config'
 import { resolveShareStyle } from '@/lib/customization/defaults'
 import type { AppearanceDocument, ShareStyle } from '@/lib/customization/schema'
 import {
@@ -20,11 +24,16 @@ import {
   FILE_PASSWORD_TITLE,
   showsShareFooter,
 } from '@/lib/customization/sharing'
+import type { PersonalEmbed } from '@/lib/embeds/defaults'
 import { embedHeadHtml } from '@/lib/embeds/document'
 import { embedFileFields, fileEmbed } from '@/lib/embeds/file-embed'
 import { requestOrigin } from '@/lib/embeds/origin'
 import { ownerEmbed } from '@/lib/embeds/owner'
-import { checkPageAccess, countView, findFile } from '@/lib/files/delivery'
+import {
+  checkPageAccess,
+  countView,
+  findShareFileWithViewCount,
+} from '@/lib/files/delivery'
 import {
   expiresSoon,
   expiryNotice,
@@ -44,8 +53,12 @@ import {
 } from '@/lib/files/urls'
 import { readyVideoPoster } from '@/lib/files/video-poster'
 import { sharedFolderBackLink } from '@/lib/folders/shared'
-import { acceptsEncoding, compressResponse } from '@/lib/http/compression'
-import { htmlResponse } from '@/lib/http/document'
+import {
+  acceptsEncoding,
+  gzipBytes,
+  worthCompressing,
+} from '@/lib/http/compression'
+import { DOCUMENT_CACHE_CONTROL, htmlResponse } from '@/lib/http/document'
 import { getStorageProvider } from '@/lib/storage'
 import { cn, formatFileSize } from '@/lib/utils'
 
@@ -57,7 +70,7 @@ import {
   getShareIslandEntryUrl,
 } from './manifest'
 import { renderNotFoundPage } from './not-found'
-import { keepPage, reusedPage } from './page-reuse'
+import { keepCompressedPage, reusedPage } from './page-reuse'
 import {
   type PublicBackLinkTarget,
   renderDynamicBackground,
@@ -133,6 +146,144 @@ function stageHeight(style: ShareStyle, showFooter: boolean): string {
     : '[--stage-max:max(16rem,calc(100dvh-17rem))] sm:[--stage-max:max(18rem,calc(100dvh-12rem))]'
 }
 
+const SHARE_META_CLASS = cn(
+  'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground'
+)
+const SHARE_META_COMPACT_CLASS = cn(
+  'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground',
+  'justify-center'
+)
+const ACTION_PRIMARY_TOOLBAR_CLASS = cn(
+  buttonVariants({ variant: 'default', size: 'sm' }),
+  'h-9 min-w-0 flex-1 sm:h-8 sm:flex-none'
+)
+const ACTION_PRIMARY_COMPACT_CLASS = cn(
+  buttonVariants({ variant: 'default', size: 'sm' }),
+  'h-10 w-full'
+)
+const ACTION_SECONDARY_TOOLBAR_CLASS = cn(
+  buttonVariants({ variant: 'outline', size: 'sm' }),
+  'h-9 sm:h-8',
+  'w-9 shrink-0 px-0 sm:w-8 lg:w-auto lg:px-3'
+)
+const ACTION_SECONDARY_COMPACT_CLASS = cn(
+  buttonVariants({ variant: 'outline', size: 'sm' }),
+  'h-9 sm:h-8',
+  'w-full'
+)
+const ACTION_GROUP_TOOLBAR_CLASS = cn(
+  'flex w-full gap-2',
+  'items-center sm:w-auto'
+)
+const ACTION_GROUP_COMPACT_CLASS = cn('flex w-full gap-2', 'flex-col')
+const PDF_CARD_BUTTON_CLASS = cn(
+  buttonVariants({ variant: 'outline', size: 'sm' }),
+  'mt-2'
+)
+const HEADING_COMPACT_CLASS = cn(
+  'break-words font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]',
+  'text-balance text-lg'
+)
+const HEADING_FULL_CLASS = cn(
+  'break-words font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]',
+  'line-clamp-2 text-base sm:text-lg'
+)
+const ICON_COMPACT_CLASS = cn(
+  'flex shrink-0 items-center justify-center border bg-muted/30 text-foreground',
+  'h-14 w-14 rounded-2xl'
+)
+const ICON_FULL_CLASS = cn(
+  'flex shrink-0 items-center justify-center border bg-muted/30 text-foreground',
+  'h-10 w-10 rounded-lg'
+)
+const CARD_SURFACE_CLASS =
+  'rounded-2xl border border-border/60 bg-panel text-card-foreground shadow-sm'
+const COMPACT_PANEL_MINIMAL_CLASS = cn(
+  'flex min-w-0 flex-col items-center gap-5 text-center',
+  'py-2'
+)
+const COMPACT_PANEL_SURFACE_CLASS = cn(
+  CARD_SURFACE_CLASS,
+  'flex min-w-0 flex-col items-center gap-5 text-center',
+  'p-6 sm:p-8'
+)
+const FULL_PANEL_MINIMAL_CLASS = cn('min-w-0')
+const FULL_PANEL_SURFACE_CLASS = cn(
+  CARD_SURFACE_CLASS,
+  'min-w-0',
+  'overflow-hidden'
+)
+const HEADER_ROW_CLASSES: Record<ShareStyle, string> = {
+  framed: cn('flex flex-col gap-3', 'border-b border-border/60 p-4 sm:px-5'),
+  delivery: cn(
+    'flex flex-col gap-3',
+    'border-b border-border/60 p-4 sm:px-5',
+    'sm:p-6'
+  ),
+  minimal: cn('flex flex-col gap-3', 'pb-4'),
+}
+const SHARE_MAIN_WITH_FOOTER_CLASS = cn(
+  'relative z-10 flex min-w-0 flex-1 flex-col pt-5 sm:pt-6'
+)
+const SHARE_MAIN_NO_FOOTER_CLASS = cn(
+  'relative z-10 flex min-w-0 flex-1 flex-col pt-5 sm:pt-6',
+  'pb-5 sm:pb-6'
+)
+const SHARE_COLUMN_COMPACT_CLASS = cn(
+  publicColumnClassName,
+  'flex flex-1 flex-col',
+  'justify-center'
+)
+const SHARE_COLUMN_FULL_CLASS = cn(
+  publicColumnClassName,
+  'flex flex-1 flex-col',
+  'sm:justify-center'
+)
+
+function buildStageContainerClasses(style: ShareStyle) {
+  const fullMaxWidth = style === 'delivery' ? 'max-w-7xl' : 'max-w-5xl'
+  const make = (showFooter: boolean, compact: boolean) =>
+    cn(
+      'mx-auto flex w-full min-w-0 flex-col gap-3',
+      stageHeight(style, showFooter),
+      compact ? 'max-w-md' : fullMaxWidth
+    )
+  return {
+    withFooter: { compact: make(true, true), full: make(true, false) },
+    noFooter: { compact: make(false, true), full: make(false, false) },
+  }
+}
+
+const STAGE_CONTAINER_CLASSES: Record<
+  ShareStyle,
+  ReturnType<typeof buildStageContainerClasses>
+> = {
+  framed: buildStageContainerClasses('framed'),
+  delivery: buildStageContainerClasses('delivery'),
+  minimal: buildStageContainerClasses('minimal'),
+}
+
+function embedCardUsesViews(
+  sharing: AppearanceDocument['sharing'],
+  personal: PersonalEmbed | null
+): boolean {
+  const own = sharing.personalEmbeds ? personal : null
+  if (own?.design === 'custom') {
+    return (
+      own.siteName.includes('views') ||
+      own.author.includes('views') ||
+      own.title.includes('views') ||
+      own.description.includes('views')
+    )
+  }
+  return (
+    sharing.siteNameTemplate.includes('views') ||
+    sharing.authorTemplate.includes('views') ||
+    sharing.titleTemplate.includes('views') ||
+    sharing.descriptionTemplate.includes('views')
+  )
+}
+
 function renderUploaderChip(uploader: {
   name: string
   image?: string
@@ -191,10 +342,7 @@ function renderShareMeta({
     )
   }
 
-  return `<p class="${cn(
-    'flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs tabular-nums text-muted-foreground',
-    compact && 'justify-center'
-  )}">${parts.join('')}</p>`
+  return `<p class="${compact ? SHARE_META_COMPACT_CLASS : SHARE_META_CLASS}">${parts.join('')}</p>`
 }
 
 function renderSecondaryLabel(
@@ -227,15 +375,12 @@ function renderFileActions({
   islandEntryUrl: string | null
 }): string {
   const toolbar = !compact
-  const primaryClass = cn(
-    buttonVariants({ variant: 'default', size: 'sm' }),
-    toolbar ? 'h-9 min-w-0 flex-1 sm:h-8 sm:flex-none' : 'h-10 w-full'
-  )
-  const secondaryClass = cn(
-    buttonVariants({ variant: 'outline', size: 'sm' }),
-    'h-9 sm:h-8',
-    toolbar ? 'w-9 shrink-0 px-0 sm:w-8 lg:w-auto lg:px-3' : 'w-full'
-  )
+  const primaryClass = toolbar
+    ? ACTION_PRIMARY_TOOLBAR_CLASS
+    : ACTION_PRIMARY_COMPACT_CLASS
+  const secondaryClass = toolbar
+    ? ACTION_SECONDARY_TOOLBAR_CLASS
+    : ACTION_SECONDARY_COMPACT_CLASS
 
   const buttons: string[] = []
 
@@ -263,7 +408,7 @@ function renderFileActions({
     `<a href="${escapeAttr(urls.raw)}" target="_blank" rel="noopener noreferrer" data-flare-control="" title="Open original" class="${secondaryClass}">${icon('externalLink')}${renderSecondaryLabel('Open original', toolbar, ' in a new tab')}</a>`
   )
 
-  return `<div class="${cn('flex w-full gap-2', toolbar ? 'items-center sm:w-auto' : 'flex-col')}" role="group" aria-label="File actions">
+  return `<div class="${toolbar ? ACTION_GROUP_TOOLBAR_CLASS : ACTION_GROUP_COMPACT_CLASS}" role="group" aria-label="File actions">
 <a href="${escapeAttr(urls.download)}" download="${escapeAttr(viewerFile.name)}" data-flare-control="" class="${primaryClass}">${icon('download')}Download</a>
 <div class="${toolbar ? 'contents' : 'grid grid-cols-2 gap-2'}">
 ${buttons.join('\n')}
@@ -277,15 +422,11 @@ ${buttons.join('\n')}
  */
 function renderPdfCard(href: string): string {
   // Outline, so Download stays the page's one filled button.
-  const buttonClass = cn(
-    buttonVariants({ variant: 'outline', size: 'sm' }),
-    'mt-2'
-  )
   return `<div class="w-full p-4 sm:p-5" data-flare-pdf-card="">
 <div class="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted px-6 py-10 text-center dark:bg-muted/30">
 ${icon('text', 'mb-1 h-5 w-5 text-muted-foreground')}
 <h2 class="text-balance text-sm font-semibold">Open this PDF in a new tab</h2>
-<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${buttonClass}">${icon('externalLink')}Open PDF<span class="sr-only"> in a new tab</span></a>
+<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer" data-flare-control="" class="${PDF_CARD_BUTTON_CLASS}">${icon('externalLink')}Open PDF<span class="sr-only"> in a new tab</span></a>
 </div>
 </div>`
 }
@@ -483,10 +624,7 @@ function renderShareLayout({
   const delivery = style === 'delivery'
   const minimal = style === 'minimal'
 
-  const headingHtml = `<h1 class="${cn(
-    'break-words font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]',
-    compact ? 'text-balance text-lg' : 'line-clamp-2 text-base sm:text-lg'
-  )}"${compact ? '' : ` title="${escapeAttr(title)}"`}>${escapeHtml(title)}</h1>`
+  const headingHtml = `<h1 class="${compact ? HEADING_COMPACT_CLASS : HEADING_FULL_CLASS}"${compact ? '' : ` title="${escapeAttr(title)}"`}>${escapeHtml(title)}</h1>`
 
   const metaHtml = renderShareMeta({
     sharing,
@@ -496,26 +634,18 @@ function renderShareLayout({
     compact,
   })
 
-  const iconHtml = `<div class="${cn(
-    'flex shrink-0 items-center justify-center border bg-muted/30 text-foreground',
-    compact ? 'h-14 w-14 rounded-2xl' : 'h-10 w-10 rounded-lg'
-  )}">${fileTypeIconSvg(file, compact ? 'h-6 w-6' : 'h-5 w-5')}</div>`
+  const iconHtml = `<div class="${compact ? ICON_COMPACT_CLASS : ICON_FULL_CLASS}">${fileTypeIconSvg(file, compact ? 'h-6 w-6' : 'h-5 w-5')}</div>`
 
   const authorHtml = sharing.showUploader ? renderUploaderChip(uploader) : ''
   const eyebrowHtml = delivery
     ? '<p class="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">A file for you</p>'
     : ''
 
-  const cardSurfaceClass =
-    'rounded-2xl border border-border/60 bg-panel text-card-foreground shadow-sm'
-
   let panelHtml: string
   if (compact) {
-    const wrapperClass = cn(
-      !minimal && cardSurfaceClass,
-      'flex min-w-0 flex-col items-center gap-5 text-center',
-      minimal ? 'py-2' : 'p-6 sm:p-8'
-    )
+    const wrapperClass = minimal
+      ? COMPACT_PANEL_MINIMAL_CLASS
+      : COMPACT_PANEL_SURFACE_CLASS
     panelHtml = `<div class="${wrapperClass}"${minimal ? '' : ' data-flare-surface=""'}>
 ${eyebrowHtml}
 ${iconHtml}
@@ -528,16 +658,10 @@ ${delivery ? authorHtml : ''}
 ${actionsHtml}
 </div>`
   } else {
-    const wrapperClass = cn(
-      !minimal && cardSurfaceClass,
-      'min-w-0',
-      !minimal && 'overflow-hidden'
-    )
-    const headerRowClass = cn(
-      'flex flex-col gap-3',
-      minimal ? 'pb-4' : 'border-b border-border/60 p-4 sm:px-5',
-      delivery && 'sm:p-6'
-    )
+    const wrapperClass = minimal
+      ? FULL_PANEL_MINIMAL_CLASS
+      : FULL_PANEL_SURFACE_CLASS
+    const headerRowClass = HEADER_ROW_CLASSES[style]
     const stageWrapClass = minimal
       ? 'overflow-hidden rounded-2xl border border-border/60 bg-panel shadow-sm'
       : ''
@@ -566,13 +690,17 @@ ${viewerHtml}
     !delivery && authorHtml
       ? `<div class="${publicChipClassName}">${authorHtml}</div>`
       : ''
+  const stageContainerClass =
+    STAGE_CONTAINER_CLASSES[style][showFooter ? 'withFooter' : 'noFooter'][
+      compact ? 'compact' : 'full'
+    ]
 
   return `<div class="relative isolate flex min-h-dvh min-w-0 flex-col" data-share-style="${escapeAttr(style)}">
 ${renderDynamicBackground(appearance)}
 ${renderPublicHeader(appearance, headerTrailing)}
-<main class="${cn('relative z-10 flex min-w-0 flex-1 flex-col pt-5 sm:pt-6', !showFooter && 'pb-5 sm:pb-6')}">
-<div class="${cn(publicColumnClassName, 'flex flex-1 flex-col', compact ? 'justify-center' : 'sm:justify-center')}">
-<div class="${cn('mx-auto flex w-full min-w-0 flex-col gap-3', stageHeight(style, showFooter), compact ? 'max-w-md' : delivery ? 'max-w-7xl' : 'max-w-5xl')}">
+<main class="${showFooter ? SHARE_MAIN_WITH_FOOTER_CLASS : SHARE_MAIN_NO_FOOTER_CLASS}">
+<div class="${compact ? SHARE_COLUMN_COMPACT_CLASS : SHARE_COLUMN_FULL_CLASS}">
+<div class="${stageContainerClass}">
 ${backLink ? renderPublicBackLink(backLink) : ''}
 ${panelHtml}
 </div>
@@ -592,14 +720,17 @@ export async function renderFileSharePage(
   params: { userUrlId: string; filename: string }
 ): Promise<Response> {
   const { userUrlId, filename } = params
-  const url = new URL(request.url)
   // URLSearchParams.get() returns the first value when `password` is repeated.
-  const providedPassword = url.searchParams.get('password') ?? undefined
+  const providedPassword = request.url.includes('?')
+    ? (new URL(request.url).searchParams.get('password') ?? undefined)
+    : undefined
 
-  const [config, file] = await Promise.all([
-    getConfig(),
-    findFile({ userUrlId, filename }, sharedFileFields),
-  ])
+  const { file, configRev, viewCounted } = await findShareFileWithViewCount(
+    { userUrlId, filename },
+    sharedFileFields
+  )
+  if (configRev !== undefined) noteRequestConfigRevision(configRev)
+  const config = await withConfigRevision(configRev, getConfig)
 
   if (!file) {
     return renderNotFoundPage()
@@ -635,38 +766,26 @@ export async function renderFileSharePage(
     return renderNotFoundPage()
   }
 
-  const storage = await getStorageProvider(config).catch(() => null)
-  const signedStorage = storage?.kind === 's3'
-  const type = fileKind(file)
-
-  // The page never waits for ffmpeg: it names a frame made before, and
-  // otherwise starts one for its player.
-  const videoFrame =
-    access.allowed && type.kind === 'video'
-      ? await readyVideoPoster(file)
-      : null
-  const personal = access.allowed
-    ? await ownerEmbed(file, appearance.sharing).catch(() => null)
-    : null
-
-  const embed = fileEmbed({
-    file,
-    ownerId: userUrlId,
-    personal,
-    access,
-    password: providedPassword,
-    origin: requestOrigin(request.headers),
-    appearance,
-    signedStorage,
-    videoFrame,
-    crawler: null,
-  })
-  const embedHead =
-    embed.kind === 'document'
-      ? embedHeadHtml(embed.document, { visitor: true })
-      : ''
+  const origin = requestOrigin(request.headers)
 
   if (!access.allowed) {
+    const embed = fileEmbed({
+      file,
+      ownerId: userUrlId,
+      personal: null,
+      access,
+      password: providedPassword,
+      origin,
+      appearance,
+      signedStorage: false,
+      videoFrame: null,
+      crawler: null,
+    })
+    const embedHead =
+      embed.kind === 'document'
+        ? embedHeadHtml(embed.document, { visitor: true })
+        : ''
+
     const promptBody = renderPublicState({
       appearance,
       iconHtml: icon('lock', 'h-6 w-6'),
@@ -689,24 +808,27 @@ export async function renderFileSharePage(
   }
 
   // Only a visitor who may see the file adds a view; refusals never count.
-  await countView(file.id)
+  // Start counting immediately if not already counted in the lookup query.
+  const counted = viewCounted ? null : countView(file.id)
 
-  const compact = isCompactKind(type.kind)
-  const viewerFile = buildShareViewerFile(file, appearance)
-  const urls = fileUrls(
-    { id: viewerFile.id, urlPath: viewerFile.urlPath },
-    { password: providedPassword }
-  )
+  const type = fileKind(file)
+  const referer = request.headers.get('referer')
+  const [storage, videoFrame, personal, backLink] = await Promise.all([
+    getStorageProvider(config).catch(() => null),
+    // The page never waits for ffmpeg: it names a frame made before, and
+    // otherwise starts one for its player.
+    type.kind === 'video' ? readyVideoPoster(file) : null,
+    ownerEmbed(file, appearance.sharing).catch(() => null),
+    referer && file.folderId && file.visibility === 'PUBLIC'
+      ? sharedFolderBackLink(file, referer)
+      : null,
+  ])
+  const signedStorage = storage?.kind === 's3'
 
-  const backLink = await sharedFolderBackLink(
-    file,
-    request.headers.get('referer')
-  )
-
-  // This request passed the access check and was counted. A public page that
-  // would come out the same as last time is sent again. Everything drawn below
-  // that isn't in the settings must be in this key.
-  const { views: _shownInEmbedHead, ...drawnFile } = file
+  // This request passed the access check and is being counted. A public page
+  // that would come out the same as last time is sent again before rendering
+  // embeds or markup. Everything drawn below that isn't in the settings must
+  // be in this key.
   const expiresAt = recordedExpiry(file.uploadOptions)
   const key =
     request.method === 'GET' &&
@@ -715,15 +837,55 @@ export async function renderFileSharePage(
     providedPassword === undefined &&
     acceptsEncoding(request.headers.get('accept-encoding'), 'gzip')
       ? JSON.stringify([
-          embedHead,
-          drawnFile,
+          origin,
+          userUrlId,
+          file.id,
+          file.name,
+          file.urlPath,
+          file.mimeType,
+          file.size,
+          file.uploadedAt,
+          file.uploadOptions,
+          file.folderId,
+          file.user.name,
+          file.user.image,
+          personal,
+          embedCardUsesViews(appearance.sharing, personal) ? file.views : 0,
           signedStorage,
+          videoFrame,
           backLink,
           expiresAt && [expiryNotice(expiresAt), expiresSoon(expiresAt)],
         ])
       : null
-  const reused = key && reusedPage(config, key)
-  if (reused) return reused
+  const reused = key ? reusedPage(config, key) : null
+  if (reused) {
+    if (counted) await counted
+    return reused
+  }
+
+  const embed = fileEmbed({
+    file,
+    ownerId: userUrlId,
+    personal,
+    access,
+    password: providedPassword,
+    origin,
+    appearance,
+    signedStorage,
+    videoFrame,
+    crawler: null,
+  })
+  const embedHead =
+    embed.kind === 'document'
+      ? embedHeadHtml(embed.document, { visitor: true })
+      : ''
+
+  const compact = isCompactKind(type.kind)
+  const viewerFile = buildShareViewerFile(file, appearance)
+  const urls = fileUrls(
+    { id: viewerFile.id, urlPath: viewerFile.urlPath },
+    { password: providedPassword }
+  )
 
   const requiresIsland = needsShareIsland(type.kind)
   const islandAssets = requiresIsland ? getShareIslandAssets() : null
@@ -785,7 +947,26 @@ export async function renderFileSharePage(
 
   // The back link above depends on the Referer for a file in a folder.
   const vary = file.folderId ? `${SHARE_PAGE_VARY}, Referer` : SHARE_PAGE_VARY
-  const response = htmlResponse(html, { headers: { Vary: vary } })
-  if (!key) return response
-  return keepPage(config, key, await compressResponse(request, response))
+  if (!key) {
+    const response = htmlResponse(html, { headers: { Vary: vary } })
+    if (counted) await counted
+    return response
+  }
+
+  const raw = Buffer.from(html, 'utf8')
+  const headers = new Headers({
+    Vary: `${vary}, Accept-Encoding`,
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': DOCUMENT_CACHE_CONTROL,
+    'Content-Length': String(raw.byteLength),
+  })
+  if (!worthCompressing(raw.byteLength)) {
+    if (counted) await counted
+    return new Response(raw, { headers })
+  }
+  const gzipped = await gzipBytes(raw)
+  headers.set('Content-Encoding', 'gzip')
+  headers.set('Content-Length', String(gzipped.byteLength))
+  if (counted) await counted
+  return keepCompressedPage(config, key, gzipped, headers)
 }

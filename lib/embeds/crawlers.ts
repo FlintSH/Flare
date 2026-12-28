@@ -33,9 +33,14 @@ const CRAWLERS: readonly Crawler[] = [
   },
 ]
 
+const ANY_CRAWLER = new RegExp(
+  CRAWLERS.map((crawler) => `(?:${crawler.pattern.source})`).join('|'),
+  'i'
+)
+
 export function identifyCrawler(
   userAgent: string | null | undefined
 ): Crawler | null {
-  if (!userAgent) return null
+  if (!userAgent || !ANY_CRAWLER.test(userAgent)) return null
   return CRAWLERS.find((crawler) => crawler.pattern.test(userAgent)) ?? null
 }

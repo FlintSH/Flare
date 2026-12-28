@@ -30,10 +30,13 @@ export const personalEmbedSchema = z.strictObject({
 
 /** The embed choice saved in an account's preferences; the default if unreadable. */
 export function readPersonalEmbed(preferences: unknown): PersonalEmbed {
-  const record =
-    preferences && typeof preferences === 'object'
-      ? (preferences as Record<string, unknown>)
-      : {}
-  const result = personalEmbedSchema.safeParse(record.embed ?? {})
+  if (!preferences || typeof preferences !== 'object') {
+    return DEFAULT_PERSONAL_EMBED
+  }
+  const embed = (preferences as Record<string, unknown>).embed
+  if (!embed || typeof embed !== 'object' || Array.isArray(embed)) {
+    return DEFAULT_PERSONAL_EMBED
+  }
+  const result = personalEmbedSchema.safeParse(embed)
   return result.success ? result.data : DEFAULT_PERSONAL_EMBED
 }

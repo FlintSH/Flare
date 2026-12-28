@@ -5,7 +5,11 @@ import type { Readable } from 'node:stream'
 
 import { setAuditOutcome, setAuditTarget } from '@/lib/audit'
 import { getAccessSession } from '@/lib/auth'
-import { noteRequestConfigRevision } from '@/lib/config'
+import {
+  type ConfigRevision,
+  cachedConfigRevision,
+  noteRequestConfigRevision,
+} from '@/lib/config'
 import { countFile } from '@/lib/database/counts'
 import { type DirectQuery, viaDirectPool } from '@/lib/database/pg'
 import { prisma } from '@/lib/database/prisma'
@@ -281,6 +285,128 @@ export async function findFile<S extends Prisma.FileSelect>(
   select: S
 ): Promise<Found<S> | null> {
   return findFileInternal(locator, select, false)
+}
+
+/**
+ * Loads a public share page's file together with the live `"Config"` revision
+ * and, when the file is unambiguously public, unpassworded, non-expiring, and
+ * uncontended against a validated cached config revision, atomically records
+ * the view in the same PostgreSQL round-trip. Falls back to `findFile` (with
+ * `viewCounted: false`) for vanity IDs, spaces in filenames, locked rows, or
+ * non-direct-pool environments.
+ */
+export async function findShareFileWithViewCount<S extends Prisma.FileSelect>(
+  locator: { userUrlId: string; filename: string },
+  select: S
+): Promise<{
+  file: Found<S> | null
+  configRev: ConfigRevision | null | undefined
+  viewCounted: boolean
+}> {
+  const columns = buildScalarSelectSql(select)
+  const names = withDashes(locator.filename)
+  if (!columns || names.length !== 1) {
+    const file = await findFileInternal(locator, select, true)
+    return { file, configRev: undefined, viewCounted: false }
+  }
+  const cached = cachedConfigRevision()
+  const directPath = `/${locator.userUrlId}/${names[0]}`
+  return viaDirectPool<{
+    file: Found<S> | null
+    configRev: ConfigRevision | null | undefined
+    viewCounted: boolean
+  }>(
+    async (query) => {
+      const [row] = await query<
+        Found<S> & {
+          __cfgId: string | null
+          __cfgXmin: string | null
+          __viewCounted: boolean
+          id?: string | null
+        }
+      >(
+        `WITH cfg AS (
+           SELECT "id", xmin::text AS "xmin"
+           FROM "Config" WHERE "key" = 'flare_config'
+         ),
+         found AS (
+           SELECT ${columns}
+           FROM "File" f
+           WHERE f."urlPath" = $1
+           LIMIT 1
+         ),
+         eligible AS (
+           SELECT f."id"
+           FROM "File" f
+           JOIN found ON found."id" = f."id"
+           JOIN cfg ON cfg."id" = $2 AND cfg."xmin" = $3
+           WHERE $4::boolean
+             AND f."visibility" = 'PUBLIC'
+             AND COALESCE(f."password", '') = ''
+             AND (
+               f."uploadOptions"->>'expiresAt' IS NULL
+               OR f."uploadOptions"->>'lastAppliedExpiryEvent' IS NOT NULL
+             )
+           FOR NO KEY UPDATE OF f SKIP LOCKED
+         ),
+         sync_off AS MATERIALIZED (
+           SELECT set_config('synchronous_commit', 'off', true)
+           WHERE EXISTS (SELECT 1 FROM eligible)
+         ),
+         bumped AS (
+           UPDATE "File" t
+           SET "views" = LEAST(t."views"::bigint + 1, 2147483647)
+           FROM eligible, sync_off
+           WHERE t."id" = eligible."id"
+           RETURNING t."id"
+         )
+         SELECT cfg."id" AS "__cfgId",
+                cfg."xmin" AS "__cfgXmin",
+                EXISTS (SELECT 1 FROM bumped) AS "__viewCounted",
+                found.*
+         FROM (SELECT 1) AS _
+         LEFT JOIN cfg ON true
+         LEFT JOIN found ON true`,
+        [directPath, cached?.id ?? '', cached?.xmin ?? '', Boolean(cached)]
+      )
+      const configRev =
+        row?.__cfgId && row.__cfgXmin
+          ? { id: row.__cfgId, xmin: row.__cfgXmin }
+          : null
+      if (row?.id) {
+        const {
+          __cfgId: _cfgId,
+          __cfgXmin: _cfgXmin,
+          __viewCounted,
+          ...file
+        } = row
+        return {
+          file: file as unknown as Found<S>,
+          configRev,
+          viewCounted: Boolean(__viewCounted),
+        }
+      }
+      // Vanity ID fallback: reuse the live config revision already read above.
+      const rows = await query(
+        `SELECT ${columns}
+         FROM "User" u
+         INNER JOIN "File" f ON f."urlPath" = '/' || u."urlId" || '/' || $2
+         WHERE u."vanityId" = $1
+         LIMIT 1`,
+        [locator.userUrlId, names[0]]
+      )
+      return {
+        file: (rows[0] as Found<S> | undefined) ?? null,
+        configRev,
+        viewCounted: false,
+      }
+    },
+    async () => ({
+      file: await findFileWithPrisma(locator, select),
+      configRev: undefined,
+      viewCounted: false,
+    })
+  )
 }
 
 async function findFileWithPrisma<S extends Prisma.FileSelect>(

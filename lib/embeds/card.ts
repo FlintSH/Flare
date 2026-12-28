@@ -34,14 +34,35 @@ export function renderEmbedCard(
   file: EmbedFile,
   { brand, sharing }: Pick<AppearanceDocument, 'brand' | 'sharing'>
 ): EmbedCard {
-  const uploaded = new Date(file.uploadedAt)
+  const needsDate =
+    templates.siteName.includes('date') ||
+    templates.author.includes('date') ||
+    templates.title.includes('date') ||
+    templates.description.includes('date')
+  const needsViews =
+    templates.siteName.includes('views') ||
+    templates.author.includes('views') ||
+    templates.title.includes('views') ||
+    templates.description.includes('views')
+
+  let formattedDate = ''
+  if (needsDate) {
+    const uploaded =
+      file.uploadedAt instanceof Date
+        ? file.uploadedAt
+        : new Date(file.uploadedAt)
+    if (!Number.isNaN(uploaded.getTime())) {
+      formattedDate = date.format(uploaded)
+    }
+  }
+
   const values: EmbedValues = {
     filename: sharing.showFilename ? file.name : '',
     size: sharing.showSize ? file.size : '',
     type: fileTypeLabel(file.mimeType),
     uploader: sharing.showUploader ? file.uploader : '',
-    date: Number.isNaN(uploaded.getTime()) ? '' : date.format(uploaded),
-    views: count.format(file.views),
+    date: formattedDate,
+    views: needsViews ? count.format(file.views) : '',
     instanceName: brand.name,
   }
   const line = (key: keyof typeof EMBED_LIMITS, fields = values) =>

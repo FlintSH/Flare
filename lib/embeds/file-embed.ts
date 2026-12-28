@@ -89,21 +89,24 @@ export type FileEmbed =
 
 function media(
   { file, appearance, signedStorage, videoFrame }: FileEmbedRequest,
-  urls: ReturnType<typeof fileUrls>,
+  password: string | null | undefined,
   origin: string
 ): EmbedMedia | null {
   const { kind } = fileKind(file)
-  if (kind === 'image' && IMAGE_TYPES.has(file.mimeType))
+  if (kind === 'image' && IMAGE_TYPES.has(file.mimeType)) {
+    const urls = fileUrls(file, { origin, password })
     return {
       kind: 'image',
       url: urls.raw,
       type: file.mimeType,
       alt: embedFileLabel(file, appearance.sharing),
     }
-  // A signed storage URL would expire inside a preview an app keeps; the
-  // media address signs a new one each time it is asked.
-  const stream = signedStorage ? urls.media : urls.raw
-  if (kind === 'video' && VIDEO_TYPES.has(file.mimeType))
+  }
+  if (kind === 'video' && VIDEO_TYPES.has(file.mimeType)) {
+    const urls = fileUrls(file, { origin, password })
+    // A signed storage URL would expire inside a preview an app keeps; the
+    // media address signs a new one each time it is asked.
+    const stream = signedStorage ? urls.media : urls.raw
     return {
       kind: 'video',
       url: stream,
@@ -119,8 +122,12 @@ function media(
           }
         : { poster: `${origin}${VIDEO_POSTER_PATH}`, ...GENERIC_POSTER_SIZE }),
     }
-  if (kind === 'audio')
+  }
+  if (kind === 'audio') {
+    const urls = fileUrls(file, { origin, password })
+    const stream = signedStorage ? urls.media : urls.raw
     return { kind: 'audio', url: stream, type: file.mimeType }
+  }
   return null
 }
 
@@ -205,7 +212,7 @@ export function fileEmbed(request: FileEmbedRequest): FileEmbed {
   }
 
   const { mode, card } = fileEmbedCard(file, appearance, personal)
-  const shown = media(request, fileUrls(file, { origin, password }), origin)
+  const shown = media(request, password, origin)
   const layout = embedLayout(
     mode,
     shown?.kind ?? null,
