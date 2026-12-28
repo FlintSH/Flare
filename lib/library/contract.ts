@@ -45,16 +45,11 @@ export type SortOption = (typeof SORT_OPTIONS)[number]['value']
 export const DEFAULT_SORT = SORT_OPTIONS[0].value
 
 /** The library order a `sortBy` value names; anything else is the default. */
-export function librarySort(sortBy: string | null) {
-  return (
-    SORT_OPTIONS.find((option) => option.value === sortBy) ?? SORT_OPTIONS[0]
-  )
-}
+export const librarySort = (sortBy: string | null) =>
+  SORT_OPTIONS.find((option) => option.value === sortBy) ?? SORT_OPTIONS[0]
 
 /** Upload-date orders are the ones that can be grouped by date and scrubbed. */
-export function isDateOrder(sort: FileSort): boolean {
-  return sort.field === 'uploadedAt'
-}
+export const isDateOrder = (sort: FileSort) => sort.field === 'uploadedAt'
 
 export const GROUP_OPTIONS = [
   { value: 'none', label: 'None' },
@@ -64,9 +59,8 @@ export const GROUP_OPTIONS = [
 ] as const
 export type FileGrouping = (typeof GROUP_OPTIONS)[number]['value']
 
-export function isGrouping(value: string | null): value is FileGrouping {
-  return GROUP_OPTIONS.some((option) => option.value === value)
-}
+export const isGrouping = (value: string | null): value is FileGrouping =>
+  GROUP_OPTIONS.some((option) => option.value === value)
 
 /** Each filter matches a stored visibility, or a password. */
 export const VISIBILITY_FILTERS = [
@@ -139,28 +133,30 @@ export function readLibraryFilters(params: URLSearchParams): LibraryFilters {
   }
 }
 
-function buildParams(entries: [string, string | null | undefined | false][]) {
-  const params = new URLSearchParams()
+function buildParams(
+  entries: [string, string | null | undefined | false][],
+  init?: Record<string, string>
+) {
+  const params = new URLSearchParams(init)
   for (const [key, value] of entries) if (value) params.set(key, value)
   return params
 }
 
 /** The address query for a view, leaving out every default. */
-export function libraryQuery(filters: LibraryFilters): string {
-  return buildParams([
-    ['folder', filters.folder],
-    ['tag', filters.tag],
-    ['groupBy', filters.groupBy !== 'none' && filters.groupBy],
-    ['search', filters.search],
-    ['types', filters.types.join(',')],
-    ['dateFrom', filters.dateFrom],
-    ['dateTo', filters.dateTo],
-    ['visibility', filters.visibility.join(',')],
-    ['sortBy', filters.sortBy !== DEFAULT_SORT && filters.sortBy],
-    ['page', filters.page !== 1 && String(filters.page)],
-    ['limit', filters.limit !== DEFAULT_PAGE_SIZE && String(filters.limit)],
+export const libraryQuery = (f: LibraryFilters) =>
+  buildParams([
+    ['folder', f.folder],
+    ['tag', f.tag],
+    ['groupBy', f.groupBy !== 'none' && f.groupBy],
+    ['search', f.search],
+    ['types', f.types.join(',')],
+    ['dateFrom', f.dateFrom],
+    ['dateTo', f.dateTo],
+    ['visibility', f.visibility.join(',')],
+    ['sortBy', f.sortBy !== DEFAULT_SORT && f.sortBy],
+    ['page', f.page !== 1 && String(f.page)],
+    ['limit', f.limit !== DEFAULT_PAGE_SIZE && String(f.limit)],
   ]).toString()
-}
 
 /** The library showing a view; anything left out takes its default. */
 export function libraryHref(view: Partial<LibraryFilters> = {}): string {
@@ -171,34 +167,28 @@ export function libraryHref(view: Partial<LibraryFilters> = {}): string {
   return query ? `/dashboard?${query}` : '/dashboard'
 }
 
-export function uploadHref(folder: string | null = null): string {
-  return folder
+export const uploadHref = (folder: string | null = null) =>
+  folder
     ? `/dashboard/upload?${new URLSearchParams({ folder })}`
     : '/dashboard/upload'
-}
 
 /** The folder new files from a library or upload address go into; null is Unfiled. */
-export function folderDestination(folder: string | null): string | null {
-  return folder && folder !== UNFILED ? folder : null
-}
+export const folderDestination = (folder: string | null) =>
+  folder && folder !== UNFILED ? folder : null
 
 /** The list API parameters that choose a view's files and their order. */
-export function listQuery(filters: LibraryFilters): URLSearchParams {
-  const params = new URLSearchParams({
-    search: filters.search,
-    sortBy: filters.sortBy,
-  })
-  for (const [key, value] of [
-    ['folder', filters.folder],
-    ['tag', filters.tag],
-    ['types', filters.types.join(',')],
-    ['dateFrom', filters.dateFrom],
-    ['dateTo', filters.dateTo],
-    ['visibility', filters.visibility.join(',')],
-  ] as const)
-    if (value) params.set(key, value)
-  return params
-}
+export const listQuery = (f: LibraryFilters) =>
+  buildParams(
+    [
+      ['folder', f.folder],
+      ['tag', f.tag],
+      ['types', f.types.join(',')],
+      ['dateFrom', f.dateFrom],
+      ['dateTo', f.dateTo],
+      ['visibility', f.visibility.join(',')],
+    ],
+    { search: f.search, sortBy: f.sortBy }
+  )
 
 /** A span of upload dates in `GET /api/files/timeline`. */
 export interface FileTimelineBucket {
@@ -243,19 +233,15 @@ export function timelineWindow(
   query.set('snapshot', timeline.snapshot)
   if (bucket.from && bucket.to) {
     // A date in the address may be unreadable: the bucket's own stands then.
-    const from = Date.parse(bucket.from)
-    const to = Date.parse(bucket.to) - 1
+    const clamp = (fn: typeof Math.max, bound: number, value: string | null) =>
+      new Date(fn(bound, Date.parse(value ?? '') || bound)).toISOString()
     query.set(
       'dateFrom',
-      new Date(
-        Math.max(from, Date.parse(filters.dateFrom ?? '') || from)
-      ).toISOString()
+      clamp(Math.max, Date.parse(bucket.from), filters.dateFrom)
     )
     query.set(
       'dateTo',
-      new Date(
-        Math.min(to, Date.parse(filters.dateTo ?? '') || to)
-      ).toISOString()
+      clamp(Math.min, Date.parse(bucket.to) - 1, filters.dateTo)
     )
   }
   return {

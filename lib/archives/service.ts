@@ -122,25 +122,6 @@ async function ownedFile(actor: ArchiveActor, id: string) {
   return file
 }
 
-async function inspect(
-  actor: ArchiveActor,
-  id: string,
-  operation: ArchiveOperation
-) {
-  const file = await ownedFile(actor, id)
-  const { name } = archiveFormat(file)
-  const source = await stageArchiveSource(
-    file,
-    operation,
-    ARCHIVE_LIMITS.archiveBytes
-  )
-  const manifest = await readArchive(source.diskPath, name, {
-    signal: operation.signal,
-    directory: operation.directory,
-  })
-  return { file, manifest }
-}
-
 type ListingOptions = {
   gzip?: boolean
   progress: boolean
@@ -288,32 +269,14 @@ async function lockPublication(
     },
     select: sourceSelect,
   })
+  const byId = new Map(current.map((file) => [file.id, file]))
   if (
-    current.length !== sources.length ||
-    sources.some(
-      (file) =>
-        !current.some(
-          (fresh) => fresh.id === file.id && sameArchiveSource(fresh, file)
-        )
-    )
+    sources.some((file) => {
+      const fresh = byId.get(file.id)
+      return !fresh || !sameArchiveSource(fresh, file)
+    })
   )
     throw sourceChanged()
-}
-
-function privateOptions(folderId: string | null) {
-  return mergeUploadOptions(
-    {},
-    {},
-    {
-      profileId: null,
-      folderId,
-      visibility: 'PRIVATE',
-      password: null,
-      expiration: 'DISABLED',
-      expiresAt: null,
-      tagIds: [],
-    }
-  )
 }
 
 /** Confirm owner access again when serving a read took noticeable time. */
@@ -388,7 +351,19 @@ async function archiveOptions(
             ...(input.profileId && { profileId: input.profileId }),
             ...((input.folderId || !fixes) && { folderId: input.folderId }),
           })
-        : privateOptions(input.folderId)
+        : mergeUploadOptions(
+            {},
+            {},
+            {
+              profileId: null,
+              folderId: input.folderId,
+              visibility: 'PRIVATE',
+              password: null,
+              expiration: 'DISABLED',
+              expiresAt: null,
+              tagIds: [],
+            }
+          )
   } catch (error) {
     if (
       (input.profileRevision || input.profileEffectiveRevision) &&
@@ -410,18 +385,18 @@ async function archiveOptions(
   return options
 }
 
-const TEXT_TYPES = new Map([
-  ['.md', 'text/markdown'],
-  ['.markdown', 'text/markdown'],
-  ['.csv', 'text/csv'],
-  ['.json', 'application/json'],
-  ['.xml', 'application/xml'],
-  ['.html', 'text/html'],
-  ['.htm', 'text/html'],
-  ['.css', 'text/css'],
-  ['.js', 'text/javascript'],
-  ['.mjs', 'text/javascript'],
-])
+const TEXT_TYPES: Record<string, string> = {
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.csv': 'text/csv',
+  '.json': 'application/json',
+  '.xml': 'application/xml',
+  '.html': 'text/html',
+  '.htm': 'text/html',
+  '.css': 'text/css',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+}
 
 /** The start of a staged file, as much as `prepareUpload` reads back. */
 async function readHead(diskPath: string) {
@@ -438,11 +413,12 @@ async function readHead(diskPath: string) {
 async function sniffType(head: Buffer, name: string) {
   const detected = await fileTypeFromBuffer(head)
   if (detected) return detected.mime
-  const type = TEXT_TYPES.get(extname(name).toLowerCase())
-  if (type) return type
-  return isTextKind(fileKind({ name, mimeType: '' }).kind)
-    ? 'text/plain'
-    : 'application/octet-stream'
+  return (
+    TEXT_TYPES[extname(name).toLowerCase()] ??
+    (isTextKind(fileKind({ name, mimeType: '' }).kind)
+      ? 'text/plain'
+      : 'application/octet-stream')
+  )
 }
 
 type UploadOutput = (
@@ -564,22 +540,14 @@ async function cleanupWritten(
 }
 
 function plannedDirectories(manifest: ArchiveManifest) {
-  const directories = new Map<string, { name: string; parentPath: string }>()
+  const paths = new Set<string>()
   for (const entry of manifest.entries) {
     const parts = entry.path.split('/')
     const count = entry.type === 'directory' ? parts.length : parts.length - 1
-    for (let index = 0; index < count; index++) {
-      const path = parts.slice(0, index + 1).join('/')
-      directories.set(path, {
-        name: parts[index],
-        parentPath: parts.slice(0, index).join('/'),
-      })
-    }
+    for (let i = 1; i <= count; i++) paths.add(parts.slice(0, i).join('/'))
   }
-  return [...directories.entries()].sort(
-    ([left], [right]) =>
-      left.split('/').length - right.split('/').length ||
-      left.localeCompare(right)
+  return [...paths].sort(
+    (a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b)
   )
 }
 
@@ -591,7 +559,17 @@ export async function extractArchive(
 ) {
   const options = await archiveOptions(actor, input)
   const parentId = options.folderId ?? null
-  const { file: source, manifest } = await inspect(actor, id, operation)
+  const source = await ownedFile(actor, id)
+  const stagedSource = await stageArchiveSource(
+    source,
+    operation,
+    ARCHIVE_LIMITS.archiveBytes
+  )
+  const manifest = await readArchive(
+    stagedSource.diskPath,
+    archiveFormat(source).name,
+    { signal: operation.signal, directory: operation.directory }
+  )
   const directories = plannedDirectories(manifest)
   const fileEntries = manifest.entries.filter((entry) => entry.type === 'file')
   await preflightCapacity(
@@ -629,14 +607,17 @@ export async function extractArchive(
             { id: true }
           )
           const folderIds = new Map([['', wrapper.id]])
-          for (const [path, directory] of directories) {
+          for (const path of directories) {
             operation.signal.throwIfAborted()
+            const slash = path.lastIndexOf('/')
             const folder = await insertFolder(
               tx,
               actor.user.id,
               {
-                name: directory.name,
-                parentId: folderIds.get(directory.parentPath)!,
+                name: path.slice(slash + 1),
+                parentId: folderIds.get(
+                  slash === -1 ? '' : path.slice(0, slash)
+                )!,
               },
               { id: true }
             )
@@ -645,12 +626,14 @@ export async function extractArchive(
           const files = []
           for (const [path, upload] of prepared) {
             operation.signal.throwIfAborted()
-            const parentPath = path.split('/').slice(0, -1).join('/')
+            const slash = path.lastIndexOf('/')
             const file = await publishPreparedUpload({
               ...upload,
               options: {
                 ...upload.options,
-                folderId: folderIds.get(parentPath)!,
+                folderId: folderIds.get(
+                  slash === -1 ? '' : path.slice(0, slash)
+                )!,
               },
               transaction: tx,
             })

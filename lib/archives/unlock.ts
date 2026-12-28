@@ -38,10 +38,6 @@ function signature(fileId: string, passwordHash: string, expires: number) {
     .digest('base64url')
 }
 
-export function archiveUnlockPath(fileId: string) {
-  return `/api/files/${encodeURIComponent(fileId)}/archive/share`
-}
-
 export function createArchiveUnlock(
   fileId: string,
   passwordHash: string,
@@ -52,7 +48,7 @@ export function createArchiveUnlock(
   const value = `v1.${expires}.${signature(fileId, passwordHash, expires)}`
   return [
     `${ARCHIVE_UNLOCK_COOKIE}=${value}`,
-    `Path=${archiveUnlockPath(fileId)}`,
+    `Path=/api/files/${encodeURIComponent(fileId)}/archive/share`,
     `Max-Age=${ARCHIVE_UNLOCK_SECONDS}`,
     'HttpOnly',
     'SameSite=Strict',
@@ -60,10 +56,9 @@ export function createArchiveUnlock(
   ].join('; ')
 }
 
-export function readArchiveUnlock(request: Request) {
-  const cookies = parseCookieHeader(request.headers.get('cookie'))
-  return cookies.get(ARCHIVE_UNLOCK_COOKIE) ?? null
-}
+export const readArchiveUnlock = (request: Request) =>
+  parseCookieHeader(request.headers.get('cookie')).get(ARCHIVE_UNLOCK_COOKIE) ??
+  null
 
 export function verifyArchiveUnlock(
   value: string | null,

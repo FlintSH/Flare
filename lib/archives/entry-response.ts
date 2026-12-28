@@ -18,29 +18,17 @@ import {
 } from './stream-slice'
 
 /** Media a browser may render inline from an archive; never active documents. */
-const INLINE_MEDIA: Record<string, string> = {
-  'image/png': 'image/png',
+const INLINE_ALIASES: Record<string, string> = {
   'image/apng': 'image/png',
-  'image/jpeg': 'image/jpeg',
-  'image/gif': 'image/gif',
-  'image/webp': 'image/webp',
-  'image/avif': 'image/avif',
-  'image/bmp': 'image/bmp',
-  'image/x-icon': 'image/x-icon',
-  'video/mp4': 'video/mp4',
   'video/x-m4v': 'video/mp4',
-  'video/quicktime': 'video/quicktime',
-  'video/webm': 'video/webm',
   'video/matroska': 'video/x-matroska',
-  'video/ogg': 'video/ogg',
-  'audio/mpeg': 'audio/mpeg',
-  'audio/mp4': 'audio/mp4',
   'audio/x-m4a': 'audio/mp4',
-  'audio/aac': 'audio/aac',
-  'audio/wav': 'audio/wav',
-  'audio/ogg': 'audio/ogg',
-  'audio/flac': 'audio/flac',
 }
+const INLINE_MEDIA = new Set(
+  'image/png image/jpeg image/gif image/webp image/avif image/bmp image/x-icon video/mp4 video/quicktime video/webm video/ogg audio/mpeg audio/mp4 audio/aac audio/wav audio/ogg audio/flac'.split(
+    ' '
+  )
+)
 
 /** One satisfiable byte range with an exclusive end, or null to send the whole entry. */
 export function parseByteRange(
@@ -69,7 +57,10 @@ export async function entryMediaType(
         )
       )
     : undefined
-  entry.mediaType = (detected && INLINE_MEDIA[detected.mime]) || null
+  const mime = detected?.mime
+  entry.mediaType = mime
+    ? (INLINE_ALIASES[mime] ?? (INLINE_MEDIA.has(mime) ? mime : null))
+    : null
   return entry.mediaType
 }
 
@@ -226,11 +217,8 @@ export async function entryResponse(options: {
     signal.addEventListener('abort', onAbort, { once: true })
     // Listen only after the web stream owns the reader, so this listener
     // never starts the flow itself.
-    let idle = setTimeout(onAbort, IDLE_ENTRY_STREAM_MS)
-    const active = () => {
-      clearTimeout(idle)
-      idle = setTimeout(onAbort, IDLE_ENTRY_STREAM_MS)
-    }
+    const idle = setTimeout(onAbort, IDLE_ENTRY_STREAM_MS)
+    const active = () => idle.refresh()
     stream.on('data', active)
     stream.on(SLICE_PROGRESS, active)
     const done = () => {

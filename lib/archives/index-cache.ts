@@ -1,4 +1,5 @@
 import type { StorageProvider } from '@/lib/storage'
+import { untilAborted } from '@/lib/storage/unanswered'
 
 import { ArchiveIndex } from './archive-index'
 import { type ByteSource, openByteSource } from './byte-source'
@@ -9,7 +10,7 @@ import {
   type ArchiveFormat,
   archiveBasename,
 } from './shared'
-import { ARCHIVE_IDLE_MS, rejectOnAbort, storageStalled } from './stream-slice'
+import { ARCHIVE_IDLE_MS, storageStalled } from './stream-slice'
 import {
   ChunkTarInput,
   type ScanContext,
@@ -237,7 +238,7 @@ async function runJob(job: IndexJob, watchdog: NodeJS.Timeout) {
       ARCHIVE_BROWSE_LIMITS.scanMs + ARCHIVE_IDLE_MS
     )
     // An aborted job gives up its slot even if a storage call ignores it.
-    const index = await Promise.race([
+    const index = await untilAborted(
       (async () => {
         const source = await openByteSource(job.ref.storage, job.ref.path, {
           signal,
@@ -253,8 +254,8 @@ async function runJob(job: IndexJob, watchdog: NodeJS.Timeout) {
           await source.close().catch(() => {})
         }
       })(),
-      rejectOnAbort(signal),
-    ])
+      signal
+    )
     if (!job.dropped && !signal.aborted) remember(job.ref.key, index)
   } catch (error) {
     job.error = signal.aborted ? signal.reason : error
@@ -274,10 +275,10 @@ function startJob(ref: ArchiveSourceRef, requester: string) {
       'Flare is reading several archives right now. Try again shortly.',
       429
     )
-  let started = 0
-  for (const other of jobs.values())
-    if (other.requester === requester) started++
-  if (started >= ARCHIVE_INDEX_JOBS_PER_REQUESTER)
+  if (
+    [...jobs.values()].filter((other) => other.requester === requester)
+      .length >= ARCHIVE_INDEX_JOBS_PER_REQUESTER
+  )
     throw new ArchiveError(
       'You’re opening several archives at once. Wait for one to finish loading, then try again.',
       429
