@@ -15,24 +15,30 @@ import Image from '@/components/shared/image'
 import { Button } from '@/components/ui/button'
 
 import { LINK_FORMAT_NAMES, type LinkFormat } from '@/lib/uploads/link-formats'
-import type { TrayFile } from '@/lib/uploads/tray'
+import type { TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
 import { fileExtension, progressOf } from './tray-display'
 import { useLazyPreview } from './use-lazy-preview'
 
-/** One listed file and what can be done with it. */
-export type UploadRowProps = {
-  file: TrayFile
-  liveFile: File | null
+/** Both the dock and the upload page act on the same live tray entries. */
+export function trayRow(tray: UploadTray, file: TrayFile) {
+  const { key } = file
+  return {
+    file,
+    liveFile: tray.fileFor(key),
+    onPause: () => tray.pause(key),
+    onResume: () => tray.resume(key),
+    onCancel: () => tray.cancel(key),
+    onRetry: () => tray.retry(key),
+    onRemove: () => tray.remove(key),
+  }
+}
+
+export type UploadRowProps = ReturnType<typeof trayRow> & {
   format: LinkFormat
   copied: boolean
   onCopy: (format: LinkFormat) => void
-  onPause: () => void
-  onResume: () => void
-  onCancel: () => void
-  onRetry: () => void
-  onRemove: () => void
 }
 
 /** The dock and the Upload list share the thumbnail, controls and progress. */

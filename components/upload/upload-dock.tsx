@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react'
 
-import { Button } from '@/components/ui/button'
+import { Button, type ButtonProps } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 
 import { copyText } from '@/lib/client/clipboard'
@@ -34,8 +34,8 @@ import {
   type FolderScanActivity,
   folderScanActivity,
 } from '@/lib/uploads/activity'
-import { type LinkFormat, formatLink } from '@/lib/uploads/link-formats'
-import type { PauseState, TrayFile } from '@/lib/uploads/tray'
+import type { LinkFormat } from '@/lib/uploads/link-formats'
+import type { PauseState, TrayFile, UploadTray } from '@/lib/uploads/tray'
 import { cn } from '@/lib/utils'
 
 import { toastError } from '@/hooks/toast-error'
@@ -58,8 +58,9 @@ import {
   isDockVisible,
 } from './dock-state'
 import { useLinkFormat } from './link-format'
+import { trayLinks } from './tray-display'
 import { UploadDockList } from './upload-dock-rows'
-import { ProgressRail, type UploadRowProps } from './upload-row'
+import { ProgressRail, type UploadRowProps, trayRow } from './upload-row'
 
 const UPLOAD_PATH = '/dashboard/upload'
 
@@ -104,9 +105,8 @@ function useDockOffset(
 function useDockClipboard(format: LinkFormat, done: readonly TrayFile[]) {
   const [copiedKeys, setCopiedKeys] = useState<ReadonlySet<number>>(new Set())
   const [copiedRows, setCopiedRows] = useState<readonly TrayFile[] | null>(null)
-  const copyTimers = useRef<
-    Map<number | 'batch', ReturnType<typeof setTimeout>>
-  >(new Map())
+  type CopyKey = number | 'batch'
+  const copyTimers = useRef(new Map<CopyKey, ReturnType<typeof setTimeout>>())
 
   useEffect(() => {
     const timers = copyTimers.current
@@ -116,26 +116,28 @@ function useDockClipboard(format: LinkFormat, done: readonly TrayFile[]) {
     }
   }, [])
 
+  const clearLater = (key: CopyKey, clear: () => void) => {
+    const timers = copyTimers.current
+    const previous = timers.get(key)
+    if (previous) clearTimeout(previous)
+    const timer = setTimeout(() => {
+      timers.delete(key)
+      clear()
+    }, 1600)
+    timers.set(key, timer)
+  }
+
   const copyFile = async (file: TrayFile) => {
     if (!file.result) return
-    const text = formatLink(format, {
-      link: file.result.link,
-      name: file.result.name,
-      type: file.type,
-    })
-    if (await copyText(text)) {
+    if (await copyText(trayLinks([file], format))) {
       setCopiedKeys((prev) => new Set(prev).add(file.key))
-      const existing = copyTimers.current.get(file.key)
-      if (existing) clearTimeout(existing)
-      const timer = setTimeout(() => {
-        copyTimers.current.delete(file.key)
+      clearLater(file.key, () =>
         setCopiedKeys((prev) => {
           const next = new Set(prev)
           next.delete(file.key)
           return next
         })
-      }, 1600)
-      copyTimers.current.set(file.key, timer)
+      )
     } else {
       toastError('Couldn’t copy the link', 'Open the file to copy its address.')
     }
@@ -143,24 +145,9 @@ function useDockClipboard(format: LinkFormat, done: readonly TrayFile[]) {
 
   const copyAll = async () => {
     if (!done.length) return
-    const text = done
-      .map((item) =>
-        formatLink(format, {
-          link: item.result!.link,
-          name: item.result!.name,
-          type: item.type,
-        })
-      )
-      .join('\n')
-    if (await copyText(text)) {
+    if (await copyText(trayLinks(done, format))) {
       setCopiedRows(done)
-      const existing = copyTimers.current.get('batch')
-      if (existing) clearTimeout(existing)
-      const timer = setTimeout(() => {
-        copyTimers.current.delete('batch')
-        setCopiedRows(null)
-      }, 1600)
-      copyTimers.current.set('batch', timer)
+      clearLater('batch', () => setCopiedRows(null))
     } else {
       toastError(
         done.length === 1
@@ -172,6 +159,16 @@ function useDockClipboard(format: LinkFormat, done: readonly TrayFile[]) {
   }
 
   return { copiedKeys, copiedBatch: copiedRows === done, copyFile, copyAll }
+}
+
+/** Batch controls available in both the collapsed and expanded dock. */
+type DockControls = {
+  summary: BatchSummary
+  scan: FolderScanActivity
+  pause: PauseState
+  tray: UploadTray
+  copiedBatch: boolean
+  onCopyAll: () => void
 }
 
 /**
@@ -286,17 +283,26 @@ export function UploadDock() {
     }
   }
 
+  const controls = {
+    summary,
+    scan,
+    pause,
+    tray,
+    copiedBatch,
+    onCopyAll: copyAll,
+  }
+  const showFilter =
+    !scan &&
+    summary.failedCount > 0 &&
+    summary.newest.length > summary.failedCount
+  const onFilterChange = (mode: DockFilter) =>
+    setFilterState({ mode, activity: activityId })
+
   const rowProps = (file: TrayFile): UploadRowProps => ({
-    file,
-    liveFile: tray.fileFor(file.key),
+    ...trayRow(tray, file),
     format,
     copied: copiedKeys.has(file.key),
     onCopy: () => void copyFile(file),
-    onPause: () => tray.pause(file.key),
-    onResume: () => tray.resume(file.key),
-    onCancel: () => tray.cancel(file.key),
-    onRetry: () => tray.retry(file.key),
-    onRemove: () => tray.remove(file.key),
   })
 
   return (
@@ -306,18 +312,12 @@ export function UploadDock() {
       className="fixed inset-x-3 bottom-3 z-40 overflow-hidden rounded-xl border border-border/80 bg-overlay text-popover-foreground shadow-xl shadow-black/20 dark:shadow-black/60 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[388px]"
     >
       <DockHeader
+        {...controls}
         heading={heading}
-        summary={summary}
-        pause={pause}
-        scan={scan}
         collapsed={collapsed}
         showCollapsedRail={collapsed && showProgressBar}
         percent={progress.percent}
         queuePaused={queuePaused}
-        copiedBatch={copiedBatch}
-        onCopyAll={copyAll}
-        onPauseAll={() => tray.pauseAll()}
-        onResumeAll={() => tray.resumeAll()}
         onToggleCollapse={() => setUserCollapsed(!collapsed)}
         onClose={handleClose}
       />
@@ -332,24 +332,51 @@ export function UploadDock() {
       )}
 
       {!collapsed && (
-        <DockBody
-          summary={summary}
-          scan={scan}
-          pause={pause}
-          progress={progress}
-          showProgressBar={showProgressBar}
-          filter={filter}
-          rows={rows}
-          rowProps={rowProps}
-          canViewFiles={canViewFiles}
-          copiedBatch={copiedBatch}
-          onFilterChange={(mode) =>
-            setFilterState({ mode, activity: activityId })
-          }
-          onCancelScan={() => scan?.cancel()}
-          onRetryFailed={() => tray.retryFailed()}
-          onCopyAll={copyAll}
-        />
+        <>
+          {showProgressBar && (
+            <div className="border-t border-border/50 px-3 py-2">
+              <Progress
+                value={progress.percent}
+                aria-label="Overall upload progress"
+                className="h-1"
+              />
+              <p className="mt-1.5 flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+                <span className="text-pretty">{progress.metrics}</span>
+                <span className="shrink-0">{progress.percent}%</span>
+              </p>
+            </div>
+          )}
+
+          {showFilter && (
+            <div className="flex items-center gap-1 border-t border-border/50 px-3 py-1.5">
+              <FilterChip
+                active={filter === 'all'}
+                onClick={() => onFilterChange('all')}
+              >
+                All {summary.newest.length.toLocaleString('en-US')}
+              </FilterChip>
+              <FilterChip
+                active={filter === 'failed'}
+                destructive
+                onClick={() => onFilterChange('failed')}
+              >
+                Failed {summary.failedCount.toLocaleString('en-US')}
+              </FilterChip>
+            </div>
+          )}
+
+          {!scan && (
+            <div className="border-t border-border/50">
+              <UploadDockList
+                files={rows}
+                canViewFiles={canViewFiles}
+                rowProps={rowProps}
+              />
+            </div>
+          )}
+
+          <DockFooter {...controls} canViewFiles={canViewFiles} />
+        </>
       )}
 
       <p className="sr-only" aria-live="polite">
@@ -357,100 +384,6 @@ export function UploadDock() {
         {heading.detail ? `, ${heading.detail}` : ''}
       </p>
     </section>
-  )
-}
-
-function DockBody({
-  summary,
-  scan,
-  pause,
-  progress,
-  showProgressBar,
-  filter,
-  rows,
-  rowProps,
-  canViewFiles,
-  copiedBatch,
-  onFilterChange,
-  onCancelScan,
-  onRetryFailed,
-  onCopyAll,
-}: {
-  summary: BatchSummary
-  scan: FolderScanActivity
-  pause: PauseState
-  progress: { readonly percent: number; readonly metrics: string }
-  showProgressBar: boolean
-  filter: DockFilter
-  rows: readonly TrayFile[]
-  rowProps: (file: TrayFile) => UploadRowProps
-  canViewFiles: boolean
-  copiedBatch: boolean
-  onFilterChange: (mode: DockFilter) => void
-  onCancelScan: () => void
-  onRetryFailed: () => void
-  onCopyAll: () => void
-}) {
-  const showFilter =
-    !scan &&
-    summary.failedCount > 0 &&
-    summary.newest.length > summary.failedCount
-
-  return (
-    <>
-      {showProgressBar && (
-        <div className="border-t border-border/50 px-3 py-2">
-          <Progress
-            value={progress.percent}
-            aria-label="Overall upload progress"
-            className="h-1"
-          />
-          <p className="mt-1.5 flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
-            <span className="text-pretty">{progress.metrics}</span>
-            <span className="shrink-0">{progress.percent}%</span>
-          </p>
-        </div>
-      )}
-
-      {showFilter && (
-        <div className="flex items-center gap-1 border-t border-border/50 px-3 py-1.5">
-          <FilterChip
-            active={filter === 'all'}
-            onClick={() => onFilterChange('all')}
-          >
-            All {summary.newest.length.toLocaleString('en-US')}
-          </FilterChip>
-          <FilterChip
-            active={filter === 'failed'}
-            destructive
-            onClick={() => onFilterChange('failed')}
-          >
-            Failed {summary.failedCount.toLocaleString('en-US')}
-          </FilterChip>
-        </div>
-      )}
-
-      {!scan && (
-        <div className="border-t border-border/50">
-          <UploadDockList
-            files={rows}
-            canViewFiles={canViewFiles}
-            rowProps={rowProps}
-          />
-        </div>
-      )}
-
-      <DockFooter
-        summary={summary}
-        scan={scan}
-        pause={pause}
-        canViewFiles={canViewFiles}
-        copiedBatch={copiedBatch}
-        onCancelScan={onCancelScan}
-        onRetryFailed={onRetryFailed}
-        onCopyAll={onCopyAll}
-      />
-    </>
   )
 }
 
@@ -510,35 +443,46 @@ function DockHeader({
   summary,
   pause,
   scan,
+  tray,
   collapsed,
   showCollapsedRail,
   percent,
   queuePaused,
   copiedBatch,
   onCopyAll,
-  onPauseAll,
-  onResumeAll,
   onToggleCollapse,
   onClose,
-}: {
+}: DockControls & {
   heading: DockHeading
-  summary: BatchSummary
-  pause: PauseState
-  scan: FolderScanActivity
   collapsed: boolean
   showCollapsedRail: boolean
   percent: number
   queuePaused: boolean
-  copiedBatch: boolean
-  onCopyAll: () => void
-  onPauseAll: () => void
-  onResumeAll: () => void
   onToggleCollapse: () => void
   onClose: () => void
 }) {
   const quickCopy = collapsed && canCopyCollapsed(summary, heading)
   const showPause = !scan && summary.canPause && pause.kind === 'none'
   const showResume = !scan && queuePaused && pause.kind !== 'offline'
+
+  const control = (
+    Icon: typeof X,
+    label: string,
+    title: string,
+    onClick: () => void
+  ) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
+      aria-label={label}
+      title={title}
+      onClick={onClick}
+    >
+      <Icon className={Icon === X ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
+    </Button>
+  )
 
   return (
     <div className="relative flex items-center justify-between gap-2 bg-muted/40 px-3 py-1 sm:py-2.5">
@@ -573,49 +517,29 @@ function DockHeader({
                 : 'Copy links'}
           </Button>
         )}
-        {showPause && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
-            aria-label="Pause all uploads"
-            title="Pause all"
-            onClick={onPauseAll}
-          >
-            <Pause className="h-3.5 w-3.5" />
-          </Button>
-        )}
-        {showResume && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
-            aria-label="Resume all uploads"
-            title="Resume all"
-            onClick={onResumeAll}
-          >
-            <Play className="h-3.5 w-3.5" />
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:text-foreground max-sm:size-11"
-          aria-label="Close uploads panel"
-          title="Close"
-          onClick={onClose}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+        {showPause &&
+          control(Pause, 'Pause all uploads', 'Pause all', () =>
+            tray.pauseAll()
+          )}
+        {showResume &&
+          control(Play, 'Resume all uploads', 'Resume all', () =>
+            tray.resumeAll()
+          )}
+        {control(X, 'Close uploads panel', 'Close', onClose)}
       </div>
 
       {showCollapsedRail && (
         <ProgressRail percent={percent} paused={queuePaused} />
       )}
     </div>
+  )
+}
+
+function DockAction(
+  props: Pick<ButtonProps, 'variant' | 'onClick' | 'children'>
+) {
+  return (
+    <Button type="button" size="sm" className="h-7 px-2 text-xs" {...props} />
   )
 }
 
@@ -642,24 +566,12 @@ function DockCancelConfirm({
     <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-destructive/10 px-3 py-2 text-xs">
       <span className="font-medium text-foreground">{prompt}</span>
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          onClick={onKeep}
-        >
+        <DockAction variant="ghost" onClick={onKeep}>
           Keep going
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          onClick={onCancelAll}
-        >
+        </DockAction>
+        <DockAction variant="destructive" onClick={onCancelAll}>
           {confirmLabel}
-        </Button>
+        </DockAction>
       </div>
     </div>
   )
@@ -698,33 +610,17 @@ function DockFooter({
   summary,
   scan,
   pause,
+  tray,
   canViewFiles,
   copiedBatch,
-  onCancelScan,
-  onRetryFailed,
   onCopyAll,
-}: {
-  summary: BatchSummary
-  scan: FolderScanActivity
-  pause: PauseState
-  canViewFiles: boolean
-  copiedBatch: boolean
-  onCancelScan: () => void
-  onRetryFailed: () => void
-  onCopyAll: () => void
-}) {
+}: DockControls & { canViewFiles: boolean }) {
   if (scan) {
     return (
       <div className="flex items-center justify-end border-t border-border/50 bg-muted/20 px-3 py-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          onClick={onCancelScan}
-        >
+        <DockAction variant="ghost" onClick={() => scan.cancel()}>
           Cancel scan
-        </Button>
+        </DockAction>
       </div>
     )
   }
@@ -754,16 +650,10 @@ function DockFooter({
         {summary.retryableFailedCount > 0 &&
           summary.newest.length > 1 &&
           pause.kind !== 'error' && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 px-2 text-xs"
-              onClick={onRetryFailed}
-            >
+            <DockAction variant="outline" onClick={() => tray.retryFailed()}>
               <RotateCw className="h-3 w-3" />
               Retry
-            </Button>
+            </DockAction>
           )}
         {summary.done.length > 0 && (
           <Button

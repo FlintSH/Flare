@@ -35,8 +35,9 @@ import {
   BatchActions,
   BatchToolbar,
 } from './batch-toolbar'
+import { textFileName } from './tray-display'
 import { type TrayItemProps, TrayTile } from './tray-tile'
-import { textFileName } from './use-upload-form'
+import { trayRow } from './upload-row'
 import { VirtualTrayList } from './virtual-tray-list'
 
 /** The library's card grid, a little denser. */
@@ -78,16 +79,10 @@ export function BatchSection({
       Boolean(file.result?.id) &&
       file.outcome?.visibility === 'PUBLIC'
     return {
-      file,
-      liveFile: tray.fileFor(file.key),
+      ...trayRow(tray, file),
       format,
       copied: actions.copied.has(file.key),
       onCopy: (as) => void actions.copy([file], as),
-      onPause: () => tray.pause(file.key),
-      onResume: () => tray.resume(file.key),
-      onCancel: () => tray.cancel(file.key),
-      onRetry: () => tray.retry(file.key),
-      onRemove: () => tray.remove(file.key),
       onDelete:
         canDelete && file.result?.id ? () => onRequestDelete(file) : undefined,
       onMakePrivate: canPrivate
