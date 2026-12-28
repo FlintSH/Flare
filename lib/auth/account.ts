@@ -138,7 +138,7 @@ export function signInCteSql(
            c."id" AS "configId", c.xmin::text AS "configXmin"
          FROM "User" u JOIN "BrowserSession" s ON s."userId" = u."id"
          LEFT JOIN "Config" c ON c."key" = 'flare_config'
-         WHERE u."id" = ${userParam} AND s."id" = ${sessionParam} AND s."sessionVersion" = ${versionParam} AND s."revokedAt" IS NULL
+         WHERE u."id" = ${userParam} AND u."sessionVersion" = ${versionParam} AND s."id" = ${sessionParam} AND s."sessionVersion" = ${versionParam} AND s."revokedAt" IS NULL
            AND s."expiresAt" > (NOW() AT TIME ZONE 'UTC')`
 }
 

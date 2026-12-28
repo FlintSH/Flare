@@ -24,6 +24,19 @@ import { SecurityError, lockSecurityUser } from './shared'
 
 export type SecurityProof = { password?: string; code?: string }
 
+// Memoizes a verified password proof on the request's Session object so routes
+// that check identity before rate limiting don't run bcrypt a second time inside
+// the service for the same unmodified user and password.
+const verifiedPasswordProofs = new WeakMap<
+  Session,
+  {
+    userId: string
+    sessionVersion: number
+    passwordHash: string
+    password: string
+  }
+>()
+
 /** Whether the session signed in with `method` within the proof window; a sign-in time ahead of the clock never counts. */
 export function recentAuthentication(session: Session, method: string) {
   const age = Date.now() - (session.user.authTime || 0)
@@ -118,11 +131,25 @@ export async function assertFreshIdentity(
   )
     return
   if (user.password) {
-    if (
-      !proof.password ||
-      !(await verifyPassword(proof.password, user.password))
-    )
+    if (!proof.password)
       throw new SecurityError('Confirm your current password to continue.')
+    const cached = verifiedPasswordProofs.get(session)
+    const alreadyVerified =
+      cached !== undefined &&
+      cached.userId === user.id &&
+      cached.sessionVersion === user.sessionVersion &&
+      cached.passwordHash === user.password &&
+      cached.password === proof.password
+    if (!alreadyVerified) {
+      if (!(await verifyPassword(proof.password, user.password)))
+        throw new SecurityError('Confirm your current password to continue.')
+      verifiedPasswordProofs.set(session, {
+        userId: user.id,
+        sessionVersion: user.sessionVersion,
+        passwordHash: user.password,
+        password: proof.password,
+      })
+    }
     if (options.secondFactor)
       await consumeSecondFactor(options.tx, user, proof.code)
     return
