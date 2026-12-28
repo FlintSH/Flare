@@ -119,6 +119,21 @@ beforeEach(() => {
 afterEach(auditSettled)
 
 describe('guarded web stream and bounded reader lifecycle', () => {
+  // Keep the real stream and its next ticks. A busy worker can otherwise
+  // spend the entire idle period waiting to deliver the first chunk.
+  function controlIdleClock() {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  }
+
+  async function expectIdleTimeout(body: Readable, idleMs: number) {
+    await vi.advanceTimersByTimeAsync(idleMs - 1)
+    expect(body.destroyed).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(body.destroyed).toBe(true)
+    // Let another idle period pass before checking for duplicate releases.
+    await vi.advanceTimersByTimeAsync(2 * idleMs)
+  }
+
   it('delivers every chunk to a delayed reader without dropping bytes', async () => {
     let closed = 0
     const body = Readable.from([
@@ -142,6 +157,7 @@ describe('guarded web stream and bounded reader lifecycle', () => {
   })
 
   it('destroys an unread stream after the idle timeout and releases its slot once', async () => {
+    controlIdleClock()
     let closed = 0
     const body = new Readable({ read() {} })
     body.pause()
@@ -149,8 +165,7 @@ describe('guarded web stream and bounded reader lifecycle', () => {
       idleMs: 30,
       onClose: () => closed++,
     })
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    expect(body.destroyed).toBe(true)
+    await expectIdleTimeout(body, 30)
     expect(closed).toBe(1)
     void web
   })
@@ -204,6 +219,7 @@ describe('guarded web stream and bounded reader lifecycle', () => {
   })
 
   it('destroys a stream immediately when a paused client stops pulling', async () => {
+    controlIdleClock()
     let closed = 0
     const body = new Readable({
       read() {
@@ -218,8 +234,7 @@ describe('guarded web stream and bounded reader lifecycle', () => {
     const reader = web.getReader()
     const first = await reader.read()
     expect(first.done).toBe(false)
-    await new Promise((resolve) => setTimeout(resolve, 80))
-    expect(body.destroyed).toBe(true)
+    await expectIdleTimeout(body, 35)
     expect(closed).toBe(1)
   })
 
