@@ -308,6 +308,12 @@ describe('POST /api/users', () => {
       ['role-a']
     )
   })
+
+  it('rejects a name containing a null byte before opening a transaction', async () => {
+    const response = await POST(json({ ...created, name: 'Bad\0Name' }, 'POST'))
+    expect(response.status).toBe(400)
+    expect(mocks.db.$transaction).not.toHaveBeenCalled()
+  })
 })
 
 describe('PUT /api/users', () => {

@@ -265,6 +265,22 @@ suite('account security against disposable PostgreSQL', () => {
     expect(await signIn('TEST@example.invalid')).toBeNull()
   })
 
+  it('rejects sign-in and passkey recovery emails containing null bytes without a database error', async () => {
+    const recovery = await requirePasskey()
+    expect(
+      await authorizeProvider()({
+        email: 'test\0@example.invalid',
+        password: 'correct test password',
+      })
+    ).toBeNull()
+    expect(
+      await authorizeProvider('passkey-recovery')({
+        email: 'test\0@example.invalid',
+        code: recovery.recoveryCodes![0],
+      })
+    ).toBeNull()
+  })
+
   it('blocks OIDC and weak JWT sessions even when a session version matches', async () => {
     const config = await (await import('@/lib/config')).getConfig()
     const issuer = config.settings.general.oidc.issuer.replace(/\/+$/, '')

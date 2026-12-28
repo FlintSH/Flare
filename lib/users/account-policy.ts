@@ -10,6 +10,7 @@ import {
 export const accountNameSchema = z
   .string()
   .min(ACCOUNT_NAME_MIN_LENGTH, 'Username is required')
+  .refine((value) => !value.includes('\0'), 'Use a plain-text name.')
 
 export const accountEmailSchema = z.string().email()
 
