@@ -138,17 +138,6 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     : null
   const visits = new Map<string, PageResource>()
 
-  function remember(id: string, resource: PageResource): PageResource {
-    visits.delete(id)
-    visits.set(id, resource)
-    while (visits.size > REMEMBERED_VISITS) {
-      const oldest = visits.keys().next().value
-      if (oldest === undefined) break
-      visits.delete(oldest)
-    }
-    return resource
-  }
-
   // Another account, new roles or a new email status: nothing read before,
   // no visit and no shell, is shown again, not even by Back. The page on
   // screen stays all the same.
@@ -173,7 +162,7 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
   function known(
     pathname: string,
     dataKey: string,
-    result: PageResult
+    result: PageResult = { data: null, error: null, at: 0 }
   ): PageResource {
     // A dashboard page shown again, or drawn before its data, gets the newest
     // shell: Back to an older visit keeps today's upload settings and limits.
@@ -191,12 +180,6 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
       dataKey,
       promise: settled(current),
     }
-  }
-
-  // Shows a visit's data again, with the newest shell once it has settled.
-  function again(resource: PageResource): PageResource {
-    const value = settledValue(resource)
-    return value ? known(resource.pathname, resource.dataKey, value) : resource
   }
 
   // Applies what the server says about the session to this tab's session.
@@ -249,54 +232,46 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     }
   }
 
-  // A visit's data that can be shown again: same account, same page, and
-  // not a failed read (those are tried again).
-  function reusable(
-    resource: PageResource | undefined,
-    pathname: string
-  ): resource is PageResource {
-    if (!resource || resource.account !== context.account) return false
-    if (resource.pathname !== pathname) return false
-    const value = settledValue(resource)
-    return !value || (!value.error && !value.accountChanged)
+  // Back and Forward reopen a visit even if the page wrote a new search
+  // to the address. A link can reuse the current page only for the same key.
+  function revisit(id: string, pathname: string, dataKey?: string) {
+    const resource = visits.get(id)
+    if (!resource || resource.account !== context.account) return
+    if (resource.pathname !== pathname) return
+    if (dataKey !== undefined && resource.dataKey !== dataKey) return
+
+    // Keep an in-flight read, retry failures and show settled data again
+    // with the newest shell.
+    const result = settledValue(resource)
+    if (!result) return resource
+    if (result.error || result.accountChanged) return
+    return known(pathname, resource.dataKey, result)
   }
 
-  function prepare(input: PrepareVisitInput): PageResource {
+  function resourceFor(input: PrepareVisitInput): PageResource {
     const pathname = normalizePathname(input.location.pathname)
     const search = routeDataSearch(pathname, input.location.search)
     const dataKey = `${pathname}${search}`
 
     // Unknown addresses are answered by the view itself.
-    if (!isKnownSpaRoute(pathname)) {
-      return remember(
-        input.id,
-        known(pathname, dataKey, { data: null, error: null, at: 0 })
-      )
-    }
+    if (!isKnownSpaRoute(pathname)) return known(pathname, dataKey)
 
+    let previous: PageResource | undefined
     switch (input.kind) {
       // The document's address, whose data came with it.
       case 'initial':
-        return remember(
-          input.id,
-          known(pathname, dataKey, { data: bootstrap, error: null, at: 0 })
-        )
+        return known(pathname, dataKey, { data: bootstrap, error: null, at: 0 })
       case 'refresh':
-        return remember(input.id, load(pathname, search, dataKey))
-      case 'traverse': {
-        const shown = visits.get(input.id)
-        if (reusable(shown, pathname)) return remember(input.id, again(shown))
+        return load(pathname, search, dataKey)
+      case 'traverse':
+        previous = revisit(input.id, pathname)
         break
-      }
       case 'push':
-      case 'replace': {
-        const previous = visits.get(input.previous?.id ?? '')
-        if (reusable(previous, pathname) && previous.dataKey === dataKey) {
-          return remember(input.id, again(previous))
-        }
+      case 'replace':
+        previous = revisit(input.previous?.id ?? '', pathname, dataKey)
         break
-      }
     }
+    if (previous) return previous
 
     // Load code alongside the data, even on a click without hover. The
     // route loader reuses any import already started by a prefetch.
@@ -305,36 +280,38 @@ export function createPageData(bootstrap: SpaBootstrapPayload) {
     if (prefetch?.data) {
       const result = { data: prefetch.data, error: null, at: prefetch.at }
       noteShell(context.account, result)
-      return remember(input.id, known(pathname, dataKey, result))
+      return known(pathname, dataKey, result)
     }
     const shell = newestShell()?.shell ?? null
-    if (
-      isClientImmediateRoute(
-        pathname,
-        search,
-        shell !== null,
-        shell?.saved != null,
-        context.userId !== null
-      )
-    ) {
-      // Drawn at once, but the server is still asked (a prefetch on its way
-      // answers it): a session that ended elsewhere then leads to sign-in
-      // rather than to a page whose reads all fail.
-      load(pathname, search, dataKey, prefetch?.promise)
-      return remember(
-        input.id,
-        known(pathname, dataKey, { data: null, error: null, at: 0 })
-      )
-    }
-
-    return remember(
-      input.id,
-      load(pathname, search, dataKey, prefetch?.promise)
+    const immediate = isClientImmediateRoute(
+      pathname,
+      search,
+      shell !== null,
+      shell?.saved != null,
+      context.userId !== null
     )
+    // Even when drawn at once, the server is still asked (a prefetch on
+    // its way answers it). A session that ended elsewhere then leads to
+    // sign-in rather than to a page whose reads all fail.
+    const pending = load(pathname, search, dataKey, prefetch?.promise)
+    return immediate ? known(pathname, dataKey) : pending
+  }
+
+  function prepare(input: PrepareVisitInput): unknown {
+    const { id } = input
+    const resource = resourceFor(input)
+    visits.delete(id)
+    visits.set(id, resource)
+    while (visits.size > REMEMBERED_VISITS) {
+      const oldest = visits.keys().next().value
+      if (oldest === undefined) break
+      visits.delete(oldest)
+    }
+    return resource
   }
 
   return {
-    prepare: (input: PrepareVisitInput): unknown => prepare(input),
+    prepare,
     /** The session cache identity prefetches are keyed by. */
     identity: () => context.identity,
     /** Keeps the session `prepare` reads for current. */

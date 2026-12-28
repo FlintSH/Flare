@@ -88,44 +88,40 @@ function StandaloneRouteFallback() {
 
 const NO_RESULT: PageResult = { data: null, error: null, at: 0 }
 
+interface RouteProps {
+  path: string
+  data: SpaPageData | null
+  showShareFooter: boolean
+}
+
 function DashboardRouteContent({
-  normalizedPath,
-  pageData,
+  path,
+  data,
   shell,
   userId,
   activeError,
   showShareFooter,
   onRetry,
-}: {
-  normalizedPath: string
-  pageData: SpaPageData | null
+}: RouteProps & {
   shell: DashboardShellData
   userId: string | undefined
   activeError: Error | null
-  showShareFooter: boolean
   onRetry: () => void
 }) {
   if (activeError) {
     return <DashboardErrorFallback onRetry={onRetry} />
   }
 
-  switch (normalizedPath) {
+  switch (path) {
     case '/dashboard':
       return (
-        <DashboardFilesPage
-          data={pageData?.kind === 'dashboard' ? pageData : null}
-        />
+        <DashboardFilesPage data={data?.kind === 'dashboard' ? data : null} />
       )
     case '/dashboard/upload':
-      return pageData?.kind === 'upload' ? (
-        <DashboardUploadPage data={pageData} />
-      ) : (
-        <DashboardRouteFallback />
-      )
+      if (data?.kind === 'upload') return <DashboardUploadPage data={data} />
+      break
     case '/dashboard/paste':
-      if (pageData?.kind === 'paste') {
-        return <DashboardPastePage data={pageData} />
-      }
+      if (data?.kind === 'paste') return <DashboardPastePage data={data} />
       if (shell.saved && userId) {
         return (
           <DashboardPastePage
@@ -133,83 +129,54 @@ function DashboardRouteContent({
           />
         )
       }
-      return <DashboardRouteFallback />
+      break
     case '/dashboard/urls':
       return <DashboardUrlsPage />
     case '/dashboard/profile':
-      return pageData?.kind === 'profile' ? (
-        <DashboardProfilePage data={pageData} />
-      ) : (
-        <DashboardRouteFallback />
-      )
+      if (data?.kind === 'profile') return <DashboardProfilePage data={data} />
+      break
     case '/dashboard/users':
       return <DashboardUsersPage />
     case '/dashboard/roles':
       return <DashboardRolesPage />
     case '/dashboard/audit':
-      return (
-        <DashboardAuditPage
-          data={pageData?.kind === 'audit' ? pageData : null}
-        />
-      )
+      return <DashboardAuditPage data={data?.kind === 'audit' ? data : null} />
     case '/dashboard/settings':
-      return pageData?.kind === 'settings' ? (
-        <DashboardSettingsPage data={pageData} />
-      ) : (
-        <DashboardRouteFallback />
-      )
+      if (data?.kind === 'settings')
+        return <DashboardSettingsPage data={data} />
+      break
     default:
       return <NotFoundPage showFooter={showShareFooter} />
   }
+  return <DashboardRouteFallback />
 }
 
-function StandaloneRouteContent({
-  normalizedPath,
-  pageData,
-  showShareFooter,
-}: {
-  normalizedPath: string
-  pageData: SpaPageData | null
-  showShareFooter: boolean
-}) {
-  switch (normalizedPath) {
+function StandaloneRouteContent({ path, data, showShareFooter }: RouteProps) {
+  switch (path) {
     case '/auth/login':
-      return pageData?.kind === 'login' ? (
-        <AuthLoginPage data={pageData} />
-      ) : (
-        <StandaloneRouteFallback />
-      )
+      if (data?.kind === 'login') return <AuthLoginPage data={data} />
+      break
     case '/auth/register':
-      return pageData?.kind === 'register' ? (
-        <AuthRegisterPage data={pageData} />
-      ) : (
-        <StandaloneRouteFallback />
-      )
+      if (data?.kind === 'register') return <AuthRegisterPage data={data} />
+      break
     case '/auth/forgot-password':
-      return pageData?.kind === 'forgot-password' ? (
-        <AuthForgotPasswordPage data={pageData} />
-      ) : (
-        <StandaloneRouteFallback />
-      )
+      if (data?.kind === 'forgot-password')
+        return <AuthForgotPasswordPage data={data} />
+      break
     case '/auth/reset-password':
       return <AuthResetPasswordPage />
     case '/auth/verify-email':
       return <AuthVerifyEmailPage />
     case '/auth/connect':
-      return pageData?.kind === 'connect' ? (
-        <AuthConnectPage data={pageData} />
-      ) : (
-        <StandaloneRouteFallback />
-      )
+      if (data?.kind === 'connect') return <AuthConnectPage data={data} />
+      break
     case '/setup':
-      return pageData?.kind === 'setup' ? (
-        <SetupPage data={pageData} />
-      ) : (
-        <StandaloneRouteFallback />
-      )
+      if (data?.kind === 'setup') return <SetupPage data={data} />
+      break
     default:
       return <NotFoundPage showFooter={showShareFooter} />
   }
+  return <StandaloneRouteFallback />
 }
 
 function SpaRouterView({
@@ -291,8 +258,6 @@ function SpaRouterView({
     }
   }, [isDashboard, normalizedPath, router, session, sessionStatus])
 
-  const pageData: SpaPageData | null = activeData?.page ?? null
-
   useEffect(() => {
     document.title = activeData?.title ?? appearance.brand.name
   }, [appearance.brand.name, activeData?.title])
@@ -312,11 +277,14 @@ function SpaRouterView({
     revalidate()
   }
 
-  const effectiveShowShareFooter =
-    activeData?.showShareFooter ?? showShareFooter
+  const route: RouteProps = {
+    path: normalizedPath,
+    data: activeData?.page ?? null,
+    showShareFooter: activeData?.showShareFooter ?? showShareFooter,
+  }
 
   if (!knownRoute || activeData?.notFound) {
-    return <NotFoundPage showFooter={effectiveShowShareFooter} />
+    return <NotFoundPage showFooter={route.showShareFooter} />
   }
 
   const waiting = !showsPage || Boolean(activeData?.redirectTo)
@@ -341,12 +309,10 @@ function SpaRouterView({
                 <DashboardRouteFallback />
               ) : (
                 <DashboardRouteContent
-                  normalizedPath={normalizedPath}
-                  pageData={pageData}
+                  {...route}
                   shell={shell}
                   userId={session?.user?.id}
                   activeError={activeError}
-                  showShareFooter={effectiveShowShareFooter}
                   onRetry={handleDataRetry}
                 />
               )}
@@ -367,11 +333,7 @@ function SpaRouterView({
 
   return (
     <Suspense fallback={<StandaloneRouteFallback />}>
-      <StandaloneRouteContent
-        normalizedPath={normalizedPath}
-        pageData={pageData}
-        showShareFooter={effectiveShowShareFooter}
-      />
+      <StandaloneRouteContent {...route} />
     </Suspense>
   )
 }

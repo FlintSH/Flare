@@ -14,60 +14,46 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
 }
 
 const loadDashboardShell = once(() => import('./dashboard-shell'))
-const loadDashboardFiles = once(() => import('./dashboard-files'))
-const loadDashboardUpload = once(() => import('./dashboard-upload'))
-const loadDashboardPaste = once(() => import('./dashboard-paste'))
-const loadDashboardUrls = once(() => import('./dashboard-urls'))
-const loadDashboardProfile = once(() => import('./dashboard-profile'))
-const loadDashboardUsers = once(() => import('./dashboard-users'))
-const loadDashboardRoles = once(() => import('./dashboard-roles'))
-const loadDashboardAudit = once(() => import('./dashboard-audit'))
-const loadDashboardSettings = once(() => import('./dashboard-settings'))
-const loadAuthLogin = once(() => import('./auth-login'))
-const loadAuthRegister = once(() => import('./auth-register'))
-const loadAuthForgotPassword = once(() => import('./auth-forgot-password'))
-const loadAuthResetPassword = once(() => import('./auth-reset-password'))
-const loadAuthVerifyEmail = once(() => import('./auth-verify-email'))
-const loadAuthConnect = once(() => import('./auth-connect'))
-const loadSetup = once(() => import('./setup'))
+const routes = {
+  '/dashboard': once(() => import('./dashboard-files')),
+  '/dashboard/upload': once(() => import('./dashboard-upload')),
+  '/dashboard/paste': once(() => import('./dashboard-paste')),
+  '/dashboard/urls': once(() => import('./dashboard-urls')),
+  '/dashboard/profile': once(() => import('./dashboard-profile')),
+  '/dashboard/users': once(() => import('./dashboard-users')),
+  '/dashboard/roles': once(() => import('./dashboard-roles')),
+  '/dashboard/audit': once(() => import('./dashboard-audit')),
+  '/dashboard/settings': once(() => import('./dashboard-settings')),
+  '/auth/login': once(() => import('./auth-login')),
+  '/auth/register': once(() => import('./auth-register')),
+  '/auth/forgot-password': once(() => import('./auth-forgot-password')),
+  '/auth/reset-password': once(() => import('./auth-reset-password')),
+  '/auth/verify-email': once(() => import('./auth-verify-email')),
+  '/auth/connect': once(() => import('./auth-connect')),
+  '/setup': once(() => import('./setup')),
+}
 
 export const DashboardShell = lazy(loadDashboardShell)
-export const DashboardFilesPage = lazy(loadDashboardFiles)
-export const DashboardUploadPage = lazy(loadDashboardUpload)
-export const DashboardPastePage = lazy(loadDashboardPaste)
-export const DashboardUrlsPage = lazy(loadDashboardUrls)
-export const DashboardProfilePage = lazy(loadDashboardProfile)
-export const DashboardUsersPage = lazy(loadDashboardUsers)
-export const DashboardRolesPage = lazy(loadDashboardRoles)
-export const DashboardAuditPage = lazy(loadDashboardAudit)
-export const DashboardSettingsPage = lazy(loadDashboardSettings)
+export const DashboardFilesPage = lazy(routes['/dashboard'])
+export const DashboardUploadPage = lazy(routes['/dashboard/upload'])
+export const DashboardPastePage = lazy(routes['/dashboard/paste'])
+export const DashboardUrlsPage = lazy(routes['/dashboard/urls'])
+export const DashboardProfilePage = lazy(routes['/dashboard/profile'])
+export const DashboardUsersPage = lazy(routes['/dashboard/users'])
+export const DashboardRolesPage = lazy(routes['/dashboard/roles'])
+export const DashboardAuditPage = lazy(routes['/dashboard/audit'])
+export const DashboardSettingsPage = lazy(routes['/dashboard/settings'])
 
-export const AuthLoginPage = lazy(loadAuthLogin)
-export const AuthRegisterPage = lazy(loadAuthRegister)
-export const AuthForgotPasswordPage = lazy(loadAuthForgotPassword)
-export const AuthResetPasswordPage = lazy(loadAuthResetPassword)
-export const AuthVerifyEmailPage = lazy(loadAuthVerifyEmail)
-export const AuthConnectPage = lazy(loadAuthConnect)
-export const SetupPage = lazy(loadSetup)
+export const AuthLoginPage = lazy(routes['/auth/login'])
+export const AuthRegisterPage = lazy(routes['/auth/register'])
+export const AuthForgotPasswordPage = lazy(routes['/auth/forgot-password'])
+export const AuthResetPasswordPage = lazy(routes['/auth/reset-password'])
+export const AuthVerifyEmailPage = lazy(routes['/auth/verify-email'])
+export const AuthConnectPage = lazy(routes['/auth/connect'])
+export const SetupPage = lazy(routes['/setup'])
 
-const CHUNK_LOADERS: Record<string, () => Promise<unknown>> = {
-  '/dashboard': loadDashboardFiles,
-  '/dashboard/upload': loadDashboardUpload,
-  '/dashboard/paste': loadDashboardPaste,
-  '/dashboard/urls': loadDashboardUrls,
-  '/dashboard/profile': loadDashboardProfile,
-  '/dashboard/users': loadDashboardUsers,
-  '/dashboard/roles': loadDashboardRoles,
-  '/dashboard/audit': loadDashboardAudit,
-  '/dashboard/settings': loadDashboardSettings,
-  '/auth/login': loadAuthLogin,
-  '/auth/register': loadAuthRegister,
-  '/auth/forgot-password': loadAuthForgotPassword,
-  '/auth/reset-password': loadAuthResetPassword,
-  '/auth/verify-email': loadAuthVerifyEmail,
-  '/auth/connect': loadAuthConnect,
-  '/setup': loadSetup,
-}
+// A visit can ask for any path. Keep each page's exact props above.
+const loaders: Partial<Record<string, () => Promise<unknown>>> = routes
 
 export function preloadRouteChunk(
   pathname: string,
@@ -78,7 +64,7 @@ export function preloadRouteChunk(
   if (isDashboardPathname(normalized)) {
     tasks.push(loadDashboardShell().catch(() => {}))
   }
-  const loader = CHUNK_LOADERS[normalized]
+  const loader = loaders[normalized]
   if (loader) {
     tasks.push(loader().catch(() => {}))
   }
@@ -96,6 +82,5 @@ export function isDashboardPathname(pathname: string): boolean {
 }
 
 export function isKnownSpaRoute(pathname: string): boolean {
-  const normalized = normalizePathname(pathname)
-  return normalized in CHUNK_LOADERS
+  return normalizePathname(pathname) in routes
 }
