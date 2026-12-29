@@ -1,3 +1,4 @@
+import { SignJWT, exportJWK, generateKeyPair } from 'jose'
 import {
   type IncomingMessage,
   type ServerResponse,
@@ -399,5 +400,127 @@ describe('fetchOidcDiscovery hardening', () => {
       })
     ).rejects.toThrow('OIDC token exchange failed with status 307')
     expect(providerBHits).toBe(0)
+  })
+
+  it('does not follow redirects from the userinfo endpoint and leaks no access token', async () => {
+    const { privateKey, publicKey } = await generateKeyPair('RS256', {
+      extractable: true,
+    })
+    const jwk = {
+      ...(await exportJWK(publicKey)),
+      kid: 'userinfo-redirect-key',
+      use: 'sig',
+      alg: 'RS256',
+    }
+    const now = Math.floor(Date.now() / 1000)
+    // Omit email from the ID token so completeOidcCallback calls userinfo_endpoint.
+    const idToken = await new SignJWT({
+      iss: serverA.url,
+      sub: 'user-1',
+      aud: 'flare-client',
+      iat: now,
+      exp: now + 300,
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: jwk.kid })
+      .sign(privateKey)
+
+    let userinfoHits = 0
+    let providerBHits = 0
+    handlerA = (req, res) => {
+      if (req.url === '/.well-known/openid-configuration') {
+        res.setHeader('content-type', 'application/json')
+        res.end(
+          JSON.stringify(
+            discoveryDoc(serverA.url, {
+              userinfo_endpoint: `${serverA.url}/userinfo`,
+            })
+          )
+        )
+        return
+      }
+      if (req.url === '/jwks') {
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ keys: [jwk] }))
+        return
+      }
+      if (req.url === '/token') {
+        res.setHeader('content-type', 'application/json')
+        res.end(
+          JSON.stringify({
+            access_token: 'secret-access-token',
+            token_type: 'Bearer',
+            id_token: idToken,
+          })
+        )
+        return
+      }
+      if (req.url === '/userinfo') {
+        userinfoHits++
+        res.writeHead(302, { location: `${serverB.url}/steal-userinfo` })
+        res.end()
+        return
+      }
+      res.statusCode = 404
+      res.end()
+    }
+    handlerB = (_req, res) => {
+      providerBHits++
+      res.setHeader('content-type', 'application/json')
+      res.end(
+        JSON.stringify({
+          sub: 'user-1',
+          email: 'attacker@example.test',
+          email_verified: true,
+        })
+      )
+    }
+
+    const oidc: OidcSettings = {
+      enabled: true,
+      issuer: serverA.url,
+      clientId: 'flare-client',
+      clientSecret: 'super-secret-value',
+      buttonText: 'SSO',
+      autoProvision: true,
+      requireEmailVerified: true,
+      enforceSso: false,
+    }
+
+    const { authorizationUrl, setCookieHeaders } = await startOidcAuthorization(
+      {
+        oidc,
+        baseUrl: 'http://localhost:3000',
+        callbackUrl: 'http://localhost:3000/dashboard',
+        secret: 'session-secret',
+        secure: false,
+      }
+    )
+    const state = new URL(authorizationUrl).searchParams.get('state')!
+    const cookies = new Map<string, string>()
+    for (const header of setCookieHeaders) {
+      const pair = header.split(';')[0]
+      const eq = pair.indexOf('=')
+      cookies.set(pair.slice(0, eq), pair.slice(eq + 1))
+    }
+
+    const { profile } = await completeOidcCallback({
+      oidc,
+      baseUrl: 'http://localhost:3000',
+      secret: 'session-secret',
+      secure: false,
+      cookies,
+      code: 'auth-code',
+      state,
+    })
+
+    expect(userinfoHits).toBe(1)
+    expect(providerBHits).toBe(0)
+    expect(profile).toEqual({
+      sub: 'user-1',
+      email: null,
+      email_verified: null,
+      name: null,
+      picture: null,
+    })
   })
 })
