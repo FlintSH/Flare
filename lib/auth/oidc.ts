@@ -29,11 +29,15 @@ interface OidcDiscoveryDocument {
 const DISCOVERY_TTL_MS = 5 * 60 * 1000
 const TRANSIENT_COOKIE_MAX_AGE = 15 * 60
 const FETCH_TIMEOUT_MS = 10_000
+const MAX_DISCOVERY_REDIRECTS = 3
+const MAX_DISCOVERY_BYTES = 256 * 1024
 // The ID token clock tolerance openid-client applied for next-auth.
 const ID_TOKEN_CLOCK_TOLERANCE_SECONDS = 10
 // A key the provider replaced under the same `kid` fails verification with the
 // cached set. Fetch the set again then, at most once in this period.
 const JWKS_REFETCH_COOLDOWN_MS = 30_000
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 const discoveryCache = new Map<
   string,
@@ -46,40 +50,229 @@ export function clearOidcDiscoveryCache() {
   jwksCache.clear()
 }
 
-function isHttpUrl(value: unknown): value is string {
-  const protocol =
-    typeof value === 'string' ? URL.parse(value)?.protocol : undefined
-  return protocol === 'https:' || protocol === 'http:'
+function isLoopbackHttp(url: URL): boolean {
+  return (
+    process.env.NODE_ENV !== 'production' &&
+    url.protocol === 'http:' &&
+    LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
+  )
+}
+
+function parseOidcIssuer(issuerUrl: string): {
+  normalized: string
+  allowLoopbackHttp: boolean
+} {
+  const normalized = issuerUrl.trim().replace(/\/+$/, '')
+  if (!normalized || /[\s\\\u0000-\u001f\u007f]/.test(normalized)) {
+    throw new Error(
+      'OIDC issuer must be a valid URL without query, fragment or credentials'
+    )
+  }
+  const schemeEnd = normalized.indexOf('://')
+  if (schemeEnd === -1) {
+    throw new Error(
+      'OIDC issuer must be a valid URL without query, fragment or credentials'
+    )
+  }
+  const pathStart = normalized.indexOf('/', schemeEnd + 3)
+  if (
+    pathStart !== -1 &&
+    normalized
+      .slice(pathStart)
+      .split('/')
+      .some((segment) => segment === '.' || segment === '..')
+  ) {
+    throw new Error(
+      'OIDC issuer must be a valid URL without query, fragment or credentials'
+    )
+  }
+  const parsed = URL.parse(normalized)
+  if (
+    !parsed ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(
+      'OIDC issuer must be a valid URL without query, fragment or credentials'
+    )
+  }
+  const allowLoopbackHttp = isLoopbackHttp(parsed)
+  if (parsed.protocol !== 'https:' && !allowLoopbackHttp) {
+    throw new Error(
+      'OIDC issuer must use https (http is only allowed for loopback in development)'
+    )
+  }
+  return { normalized, allowLoopbackHttp }
+}
+
+function isAllowedOidcEndpoint(
+  value: unknown,
+  allowLoopbackHttp: boolean
+): value is string {
+  if (typeof value !== 'string' || /[\s\u0000-\u001f\u007f]/.test(value)) {
+    return false
+  }
+  const parsed = URL.parse(value)
+  if (!parsed || parsed.username || parsed.password || parsed.hash) {
+    return false
+  }
+  if (parsed.protocol === 'https:') return true
+  return allowLoopbackHttp && isLoopbackHttp(parsed)
+}
+
+function matchesConfiguredIssuer(
+  docIssuer: unknown,
+  normalizedIssuer: string
+): docIssuer is string {
+  return (
+    typeof docIssuer === 'string' &&
+    (docIssuer === normalizedIssuer || docIssuer === `${normalizedIssuer}/`)
+  )
+}
+
+async function readJsonBody(
+  response: Response,
+  maxBytes: number,
+  label: string
+): Promise<unknown> {
+  const contentLength = response.headers.get('content-length')
+  if (contentLength !== null) {
+    const declared = Number(contentLength)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {})
+      throw new Error(`${label} response exceeded ${maxBytes} bytes`)
+    }
+  }
+
+  let bytes: Uint8Array
+  if (response.body) {
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new Error(`${label} response exceeded ${maxBytes} bytes`)
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+  } else {
+    const buffer = await response.arrayBuffer()
+    if (buffer.byteLength > maxBytes) {
+      throw new Error(`${label} response exceeded ${maxBytes} bytes`)
+    }
+    bytes = new Uint8Array(buffer)
+  }
+
+  return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+}
+
+async function fetchDiscoveryDocument(
+  initialUrl: string,
+  allowLoopbackHttp: boolean
+): Promise<unknown> {
+  const signal = AbortSignal.timeout(FETCH_TIMEOUT_MS)
+  const initialOrigin = new URL(initialUrl).origin
+  let currentUrl = initialUrl
+  let response: Response
+
+  for (let redirects = 0; ; redirects++) {
+    response = await fetch(currentUrl, {
+      headers: { accept: 'application/json' },
+      redirect: 'manual',
+      signal,
+    })
+    if (!REDIRECT_STATUSES.has(response.status)) break
+
+    await response.body?.cancel().catch(() => {})
+    if (redirects >= MAX_DISCOVERY_REDIRECTS) {
+      throw new Error(
+        `OIDC discovery exceeded ${MAX_DISCOVERY_REDIRECTS} redirects`
+      )
+    }
+    const location = response.headers.get('location')
+    if (!location) {
+      throw new Error('OIDC discovery redirect is missing a Location header')
+    }
+    let nextUrl: URL
+    try {
+      nextUrl = new URL(location, currentUrl)
+    } catch {
+      throw new Error('OIDC discovery redirected to an invalid address')
+    }
+    if (
+      nextUrl.origin !== initialOrigin ||
+      !isAllowedOidcEndpoint(nextUrl.href, allowLoopbackHttp)
+    ) {
+      throw new Error('OIDC discovery redirected to a disallowed address')
+    }
+    currentUrl = nextUrl.href
+  }
+
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
+    throw new Error(`OIDC discovery failed with status ${response.status}`)
+  }
+
+  return readJsonBody(response, MAX_DISCOVERY_BYTES, 'OIDC discovery')
 }
 
 export async function fetchOidcDiscovery(
   issuerUrl: string
 ): Promise<OidcDiscoveryDocument> {
-  const normalized = issuerUrl.replace(/\/+$/, '')
+  const { normalized, allowLoopbackHttp } = parseOidcIssuer(issuerUrl)
   const cached = discoveryCache.get(normalized)
   if (cached && Date.now() < cached.expiresAt) return cached.document
 
-  const response = await fetch(
+  const rawDoc = await fetchDiscoveryDocument(
     `${normalized}/.well-known/openid-configuration`,
-    {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    }
+    allowLoopbackHttp
   )
-  if (!response.ok) {
-    throw new Error(`OIDC discovery failed with status ${response.status}`)
+  if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) {
+    throw new Error('OIDC discovery document must be a JSON object')
   }
-  const doc = (await response.json()) as Partial<OidcDiscoveryDocument>
+  const doc = rawDoc as Partial<OidcDiscoveryDocument>
+  if (!matchesConfiguredIssuer(doc.issuer, normalized)) {
+    throw new Error(
+      `OIDC discovery issuer ${typeof doc.issuer === 'string' ? printable(doc.issuer) : '(missing)'} does not match configured issuer ${normalized}`
+    )
+  }
   // The login page navigates to the authorization endpoint, where a
   // javascript: address would run as a script of Flare's own.
   if (
-    typeof doc.issuer !== 'string' ||
-    !isHttpUrl(doc.authorization_endpoint) ||
-    !isHttpUrl(doc.token_endpoint) ||
-    !isHttpUrl(doc.jwks_uri)
+    !isAllowedOidcEndpoint(doc.authorization_endpoint, allowLoopbackHttp) ||
+    !isAllowedOidcEndpoint(doc.token_endpoint, allowLoopbackHttp) ||
+    !isAllowedOidcEndpoint(doc.jwks_uri, allowLoopbackHttp)
   ) {
     throw new Error(
-      'OIDC discovery document is missing required endpoints, or one is not an http or https address'
+      'OIDC discovery document is missing required endpoints, or one is not an allowed https address'
+    )
+  }
+  const hasUserinfo =
+    doc.userinfo_endpoint !== undefined &&
+    doc.userinfo_endpoint !== null &&
+    doc.userinfo_endpoint !== ''
+  if (
+    hasUserinfo &&
+    !isAllowedOidcEndpoint(doc.userinfo_endpoint, allowLoopbackHttp)
+  ) {
+    throw new Error(
+      'OIDC discovery userinfo_endpoint is not an allowed https address'
     )
   }
   const validated: OidcDiscoveryDocument = {
@@ -87,8 +280,8 @@ export async function fetchOidcDiscovery(
     authorization_endpoint: doc.authorization_endpoint,
     token_endpoint: doc.token_endpoint,
     jwks_uri: doc.jwks_uri,
-    ...(isHttpUrl(doc.userinfo_endpoint)
-      ? { userinfo_endpoint: doc.userinfo_endpoint }
+    ...(hasUserinfo
+      ? { userinfo_endpoint: doc.userinfo_endpoint as string }
       : {}),
     ...(Array.isArray(doc.token_endpoint_auth_methods_supported)
       ? {
@@ -102,6 +295,7 @@ export async function fetchOidcDiscovery(
       ? { authorization_response_iss_parameter_supported: true as const }
       : {}),
   }
+  if (discoveryCache.size > 32) discoveryCache.clear()
   discoveryCache.set(normalized, {
     document: validated,
     expiresAt: Date.now() + DISCOVERY_TTL_MS,
@@ -458,6 +652,7 @@ export async function completeOidcCallback(params: {
     method: 'POST',
     headers,
     body: form.toString(),
+    redirect: 'manual',
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   })
   if (!tokenResponse.ok) {
@@ -497,6 +692,7 @@ export async function completeOidcCallback(params: {
           authorization: `Bearer ${tokens.access_token}`,
           accept: 'application/json',
         },
+        redirect: 'manual',
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
       if (userinfoResponse.ok) {
@@ -515,6 +711,8 @@ export async function completeOidcCallback(params: {
           profile.name = profile.name ?? asStringOrNull(userinfo.name)
           profile.picture = profile.picture ?? asStringOrNull(userinfo.picture)
         }
+      } else {
+        await userinfoResponse.body?.cancel().catch(() => {})
       }
     } catch {
       // Best-effort userinfo enrichment; ID token claims remain authoritative.

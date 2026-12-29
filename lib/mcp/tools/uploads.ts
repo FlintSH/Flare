@@ -10,7 +10,11 @@ import { hasPermission } from '@/lib/permissions/catalog'
 import { uploadLimiter } from '@/lib/security/rate-limit'
 import { listTags } from '@/lib/tags/manage'
 import { uploadCapacity } from '@/lib/uploads/capacity'
-import { PROFILE_TAG_LIMIT, TYPE_CHECK_BYTES } from '@/lib/uploads/defaults'
+import {
+  PROFILE_TAG_LIMIT,
+  TYPE_CHECK_BYTES,
+  definedEntries,
+} from '@/lib/uploads/defaults'
 import { directUpload } from '@/lib/uploads/direct'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
 import {
@@ -21,7 +25,6 @@ import {
 } from '@/lib/uploads/options'
 import {
   type UploadRequestOptions,
-  definedEntries,
   uploadProfileOptionsSchema,
 } from '@/lib/uploads/schema'
 import { isoDateTimeWithOffset } from '@/lib/utils/iso-datetime'

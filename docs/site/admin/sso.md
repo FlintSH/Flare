@@ -27,6 +27,8 @@ Then turn on **Enable OIDC sign-in** in **Settings → Access** and enter the cl
 | Keycloak  | `https://auth.example.com/realms/REALM`        |
 | Google    | `https://accounts.google.com`                  |
 
+Use an `https://` issuer URL. Flare checks that the provider's discovery document (`/.well-known/openid-configuration`) advertises the same `issuer` (allowing a trailing slash) and `https://` endpoints. Plain `http://` is only allowed for loopback addresses in development.
+
 By default, Authentik 2025.10 and later reports every address as unverified, and new people can't get in. Turn off **Require verified email** in Flare, or give Authentik an `email` scope mapping that returns `email_verified` as `True`.
 
 Test it in a private window, with an email address that isn't in Flare yet (so not your administrator's). Turn on **OIDC auto-login** last. The sign-in page then sends everybody straight to your provider, and password resets by email stop working.
@@ -66,3 +68,5 @@ docker compose logs | grep 'SSO sign-in failed:'
 ```
 
 `Missing OIDC verification cookies` can mean that somebody opened Flare at another address than your `NEXTAUTH_URL`.
+
+`OIDC discovery issuer ... does not match configured issuer ...` means the `issuer` field in your provider's `/.well-known/openid-configuration` differs from the **Issuer URL** in Flare. Enter the exact issuer URL your provider advertises.

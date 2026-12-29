@@ -938,7 +938,7 @@ describe.sequential('OIDC protocol and application sign-in', () => {
         ).redirect
       ).toBe('/auth/login?error=OAuthSignin')
       expect(logs.error.mock.calls.map(([line]) => line)).toEqual([
-        'SSO sign-in failed: OIDC discovery document is missing required endpoints, or one is not an http or https address',
+        'SSO sign-in failed: OIDC discovery document is missing required endpoints, or one is not an allowed https address',
       ])
     }
   )
