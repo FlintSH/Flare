@@ -144,5 +144,12 @@ describe('role policy', () => {
       roleUpdateSchema.safeParse({ position: ROLE_LIMITS.position.max + 1 })
         .success
     ).toBe(false)
+    for (const bad of [
+      { name: 'bad\0role' },
+      { name: 'Clean', description: 'bad\0desc' },
+    ]) {
+      expect(roleCreateSchema.safeParse(bad).success).toBe(false)
+      expect(roleUpdateSchema.safeParse(bad).success).toBe(false)
+    }
   })
 })
