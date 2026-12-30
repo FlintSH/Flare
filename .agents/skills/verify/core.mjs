@@ -31,6 +31,21 @@ const people = {
 const run = randomBytes(3).toString('hex')
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
+// Both Chromium contexts use the same clipboard. Keep each click and read
+// together while the rest of the two visits runs in parallel.
+let clipboard = Promise.resolve()
+function checkCopy(page, expected) {
+  const check = clipboard.then(async () => {
+    await page.getByRole('button', { name: 'Copy link' }).click()
+    if (options.browser === 'chromium')
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(expected)
+  })
+  clipboard = check.catch(() => {})
+  return check
+}
+
 const results = []
 async function check(size, name, pages, body) {
   const label = `${size} ${name}`
@@ -369,11 +384,7 @@ async function walk(size) {
       uploader.getByText(people[size].name[0], { exact: true })
     ).toBeHidden()
     await look(visitor.page, size, 'share')
-    await visitor.page.getByRole('button', { name: 'Copy link' }).click()
-    if (options.browser === 'chromium')
-      expect(
-        await visitor.page.evaluate(() => navigator.clipboard.readText())
-      ).toBe(origin + stored[picture].urlPath)
+    await checkCopy(visitor.page, origin + stored[picture].urlPath)
     // Text and video have pages of their own.
     await go(visitor.page, stored[video].urlPath)
     await expect(visitor.page.locator('video').first()).toBeVisible()

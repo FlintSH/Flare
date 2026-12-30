@@ -141,7 +141,7 @@ describe('compact', () => {
         list: [],
         nested: { inner: null },
       })
-    ).toEqual({
+    ).toStrictEqual({
       id: 'a',
       zero: 0,
       no: false,
@@ -150,10 +150,6 @@ describe('compact', () => {
       // Only the top level is compacted; nested objects are their caller's.
       nested: { inner: null },
     })
-  })
-
-  it('leaves no key behind for a dropped field', () => {
-    expect(Object.keys(compact({ a: undefined, b: null, c: 1 }))).toEqual(['c'])
   })
 })
 

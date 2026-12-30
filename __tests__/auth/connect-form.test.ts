@@ -290,7 +290,7 @@ describe('the consent form in the browser', () => {
     expect(screen.queryByRole('status')).toBeNull()
     expect(allow().textContent).toBe('Allow')
     expect(off(cancel())).toBe(false)
-    expect(screen.getByText('Allowed actions')).toBeTruthy()
+    screen.getByText('Allowed actions')
   })
 
   it('follows the answer to a website or this device and stays off while the browser leaves', async () => {

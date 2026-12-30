@@ -109,12 +109,10 @@ describe('archive listing errors', () => {
         )
       ).toBeNull()
       if (kind === 'owner') {
-        expect(screen.getByText(/upload it again/)).toBeTruthy()
-        expect(
-          screen.getByRole('link', { name: 'Download archive' })
-        ).toBeTruthy()
+        screen.getByText(/upload it again/)
+        screen.getByRole('link', { name: 'Download archive' })
       } else {
-        expect(screen.getByText(/ask the sender for a new copy/)).toBeTruthy()
+        screen.getByText(/ask the sender for a new copy/)
         expect(screen.queryByText(/upload it again/)).toBeNull()
       }
     }
@@ -193,11 +191,9 @@ describe('CreateArchiveDialog', () => {
     expect(
       await screen.findByRole('button', { name: 'Folder: Inbox' })
     ).toBeTruthy()
-    expect(
-      screen.getByRole('button', { name: 'Upload profile: Private' })
-    ).toBeTruthy()
-    expect(screen.getByText('Selected files (2)')).toBeTruthy()
-    expect(screen.getByText('2 MB')).toBeTruthy()
+    screen.getByRole('button', { name: 'Upload profile: Private' })
+    screen.getByText('Selected files (2)')
+    screen.getByText('2 MB')
 
     fireEvent.change(screen.getByLabelText('Archive name'), {
       target: { value: 'Bundle' },
@@ -301,7 +297,7 @@ describe('ArchiveExtractForm', () => {
       name: 'Extract files',
     })
     fireEvent.keyDown(document.body, { key: 'Escape' })
-    expect(screen.getByPlaceholderText('Folder name')).toBeTruthy()
+    screen.getByPlaceholderText('Folder name')
     expect(submit.disabled).toBe(true)
     made()
     await screen.findByRole('button', { name: 'Folder: New' })

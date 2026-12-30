@@ -146,7 +146,7 @@ describe('the theme row of the account menu', () => {
     expect(
       screen.getAllByRole('menuitemradio').map((item) => item.textContent)
     ).toEqual(['System', 'Light', 'Dark'])
-    expect(screen.getByRole('group', { name: 'Theme' })).toBeTruthy()
+    screen.getByRole('group', { name: 'Theme' })
     await waitFor(() => expect(checked()).toEqual(['System']))
     expect(writes).toEqual([])
   })
@@ -188,7 +188,7 @@ describe('the theme row of the account menu', () => {
     await waitFor(() => expect(page()).toEqual(['light']))
     expect(saved).toBe('inherit')
     expect(writes).toEqual(['light'])
-    expect(screen.getByRole('menu')).toBeTruthy()
+    screen.getByRole('menu')
 
     await act(async () => finish())
     await waitFor(() => expect(saved).toBe('light'))

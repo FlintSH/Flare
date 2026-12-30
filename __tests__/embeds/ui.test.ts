@@ -71,7 +71,7 @@ describe('placeholder chips', () => {
     expect(card().description).toBe('Uploaded {{date}}by {{uploader}}')
     expect(document.activeElement).toBe(description)
     expect(description.selectionStart).toBe(9 + '{{date}}'.length)
-    expect(screen.getByText('Add to description')).toBeTruthy()
+    screen.getByText('Add to description')
   })
 
   it('replaces the selection', () => {
@@ -169,27 +169,23 @@ describe('embed preview', () => {
 
   it('direct mode: image alone, video as title and player, file as the card', () => {
     render(createElement(EmbedPreview, { mode: 'direct', card, appearance }))
-    expect(chat().getByRole('img', { name: 'Sample picture' })).toBeTruthy()
+    chat().getByRole('img', { name: 'Sample picture' })
     expect(chat().queryByText('a-little-inspiration.png (1.8 MB)')).toBeNull()
-    expect(
-      chat().getByText('https://flare.example/a1b2c/a-little-inspiration.png')
-    ).toBeTruthy()
+    chat().getByText('https://flare.example/a1b2c/a-little-inspiration.png')
     // The link card always shows the card.
-    expect(
-      linkCard().getByText('a-little-inspiration.png (1.8 MB)')
-    ).toBeTruthy()
-    expect(linkCard().getByRole('img', { name: 'Sample picture' })).toBeTruthy()
+    linkCard().getByText('a-little-inspiration.png (1.8 MB)')
+    linkCard().getByRole('img', { name: 'Sample picture' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Video' }))
-    expect(chat().getByText('launch-recap.mp4 (24 MB)')).toBeTruthy()
-    expect(chat().getByRole('img', { name: 'Sample video' })).toBeTruthy()
+    chat().getByText('launch-recap.mp4 (24 MB)')
+    chat().getByRole('img', { name: 'Sample video' })
     expect(chat().queryByText('Flare')).toBeNull()
     expect(chat().queryByText('you')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'File' }))
-    expect(chat().getByText('quarterly-report.pdf (420 KB)')).toBeTruthy()
-    expect(chat().getByText('Flare')).toBeTruthy()
-    expect(chat().getByText('you')).toBeTruthy()
+    chat().getByText('quarterly-report.pdf (420 KB)')
+    chat().getByText('Flare')
+    chat().getByText('you')
     expect(chat().queryByRole('img')).toBeNull()
     expect(linkCard().queryByRole('img')).toBeNull()
   })
@@ -215,19 +211,19 @@ describe('embed preview', () => {
       },
       appearance
     )
-    expect(chat().getByText(expected.title)).toBeTruthy()
-    expect(chat().getByText('Ada')).toBeTruthy()
+    chat().getByText(expected.title)
+    chat().getByText('Ada')
     const description = chat().getByText(/Line one/)
     expect(description.textContent).toBe(expected.description)
     expect(description.className).toContain('whitespace-pre-line')
-    expect(chat().getByRole('img', { name: 'Sample picture' })).toBeTruthy()
+    chat().getByRole('img', { name: 'Sample picture' })
     const bar = container.querySelector(
       '[style*="background-color"]'
     ) as HTMLElement
     expect(bar.style.backgroundColor).toBe('rgb(255, 136, 0)')
     fireEvent.click(screen.getByRole('button', { name: 'Video' }))
-    expect(chat().getByText('Flare')).toBeTruthy()
-    expect(chat().getByRole('img', { name: 'Sample video' })).toBeTruthy()
+    chat().getByText('Flare')
+    chat().getByRole('img', { name: 'Sample video' })
   })
 
   it('leaves empty lines off and falls back to the host', () => {
@@ -247,8 +243,8 @@ describe('embed preview', () => {
         },
       })
     )
-    expect(chat().getByText('Shared file')).toBeTruthy()
-    expect(linkCard().getByText('flare.example')).toBeTruthy()
+    chat().getByText('Shared file')
+    linkCard().getByText('flare.example')
     expect(container.querySelector('[style*="background-color"]')).toBeNull()
     expect(container.querySelector('.bg-border')).toBeTruthy()
   })
@@ -282,12 +278,10 @@ describe('personal embed settings', () => {
         title: 'Mine',
       }
     )
-    expect(
-      screen.getByText('This instance uses one embed for every account.')
-    ).toBeTruthy()
+    screen.getByText('This instance uses one embed for every account.')
     expect(screen.queryByRole('switch')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save embed' })).toBeNull()
-    expect(chat().getByText('a-little-inspiration.png (1.8 MB)')).toBeTruthy()
+    chat().getByText('a-little-inspiration.png (1.8 MB)')
     expect(chat().queryByText('Mine')).toBeNull()
   })
 
@@ -311,7 +305,7 @@ describe('personal embed settings', () => {
     expect(chat().queryByText('a-little-inspiration.png (1.8 MB)')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Rich embed/ }))
-    expect(chat().getByText('a-little-inspiration.png (1.8 MB)')).toBeTruthy()
+    chat().getByText('a-little-inspiration.png (1.8 MB)')
     expect(save.disabled).toBe(false)
 
     expect(screen.queryByLabelText('Title')).toBeNull()
@@ -325,7 +319,7 @@ describe('personal embed settings', () => {
     fireEvent.change(title, { target: { value: 'Mine: {{filename}' } })
     expect(save.disabled).toBe(true)
     fireEvent.change(title, { target: { value: 'Mine: {{filename}}' } })
-    expect(chat().getByText('Mine: a-little-inspiration.png')).toBeTruthy()
+    chat().getByText('Mine: a-little-inspiration.png')
     expect(save.disabled).toBe(false)
 
     fireEvent.click(save)

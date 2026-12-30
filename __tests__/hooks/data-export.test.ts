@@ -148,8 +148,8 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(server.requests).toContain(`POST ${PREPARED_EXPORT_URL}`)
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
-    expect(screen.getByText('You can leave this page.')).toBeTruthy()
+    screen.getByText('Getting ready…')
+    screen.getByText('You can leave this page.')
 
     server.export = prepared({
       filesDone: 2,
@@ -157,14 +157,10 @@ describe('preparing a data export on the profile page', () => {
       current: 'holiday.jpg',
     })
     await nextCheck()
-    expect(screen.getByText('Adding your files')).toBeTruthy()
-    expect(screen.getByText('5 MB of 10 MB')).toBeTruthy()
-    expect(
-      screen.getByText(/^2 of 5 files · You can leave this page\.$/)
-    ).toBeTruthy()
-    expect(
-      screen.getByRole('progressbar', { name: 'Export progress' })
-    ).toBeTruthy()
+    screen.getByText('Adding your files')
+    screen.getByText('5 MB of 10 MB')
+    screen.getByText(/^2 of 5 files · You can leave this page\.$/)
+    screen.getByRole('progressbar', { name: 'Export progress' })
 
     server.export = prepared({ filesDone: 3, current: 'notes.txt' })
     await nextCheck()
@@ -188,9 +184,9 @@ describe('preparing a data export on the profile page', () => {
     })
     await show()
 
-    expect(screen.getByText('Your export is ready')).toBeTruthy()
-    expect(screen.getByText(/^3 MB · 4 files · available until/)).toBeTruthy()
-    expect(screen.getByText(/1 file was missing from storage/)).toBeTruthy()
+    screen.getByText('Your export is ready')
+    screen.getByText(/^3 MB · 4 files · available until/)
+    screen.getByText(/1 file was missing from storage/)
     const download = screen.getByRole('link', { name: 'Download' })
     // The browser saves it as it arrives; nothing is held in page memory.
     expect(download.getAttribute('href')).toBe(exportDownloadUrl('export-1'))
@@ -201,7 +197,7 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(server.requests).toContain(`DELETE ${PREPARED_EXPORT_URL}`)
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
   })
 
   it('stops following an export once it is ready', async () => {
@@ -209,7 +205,7 @@ describe('preparing a data export on the profile page', () => {
     await show()
     server.export = prepared({ status: 'ready', stage: null, filesDone: 5 })
     await nextCheck()
-    expect(screen.getByText('Your export is ready')).toBeTruthy()
+    screen.getByText('Your export is ready')
 
     const asked = server.requests.length
     await nextCheck()
@@ -239,7 +235,7 @@ describe('preparing a data export on the profile page', () => {
       release()
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
     expect(screen.queryByText('big.mov')).toBeNull()
   })
 
@@ -259,7 +255,7 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(server.requests).toContain(`POST ${PREPARED_EXPORT_URL}`)
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
   })
 
   it('reports a refused start with the server’s reason', async () => {
@@ -277,13 +273,13 @@ describe('preparing a data export on the profile page', () => {
         variant: 'destructive',
       })
     )
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
   })
 
   it('looks again at a ready export on coming back, and drops one that is gone', async () => {
     server.export = prepared({ status: 'ready', stage: null, filesDone: 5 })
     await show()
-    expect(screen.getByText('Your export is ready')).toBeTruthy()
+    screen.getByText('Your export is ready')
 
     // Deleted in another tab, or expired, while this one was in the background.
     server.export = null
@@ -292,7 +288,7 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(screen.queryByText('Your export is ready')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
   })
 
   it('looks again when a ready export runs out', async () => {
@@ -307,7 +303,7 @@ describe('preparing a data export on the profile page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(61_000)
     })
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
   })
 
   it('stops asking once the session can’t see the export any more', async () => {
@@ -320,9 +316,7 @@ describe('preparing a data export on the profile page', () => {
     await nextCheck()
     await nextCheck()
     expect(server.requests).toHaveLength(asked)
-    expect(
-      screen.getByText(/Sign in again to keep this page up to date\./)
-    ).toBeTruthy()
+    screen.getByText(/Sign in again to keep this page up to date\./)
   })
 
   it('follows the export again on focus after signing in elsewhere', async () => {
@@ -331,7 +325,7 @@ describe('preparing a data export on the profile page', () => {
     server.refuse = { status: 401, error: 'Unauthorized' }
     server.refuseChecks = true
     await nextCheck()
-    expect(screen.getByText(/Sign in again/)).toBeTruthy()
+    screen.getByText(/Sign in again/)
     server.refuse = null
     server.refuseChecks = false
     server.export = prepared({ current: 'holiday.jpg' })
@@ -340,11 +334,11 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(screen.queryByText(/Sign in again/)).toBeNull()
-    expect(screen.getByText('holiday.jpg')).toBeTruthy()
+    screen.getByText('holiday.jpg')
     // And keeps following it.
     server.export = prepared({ current: 'lake.mov' })
     await nextCheck()
-    expect(screen.getByText('lake.mov')).toBeTruthy()
+    screen.getByText('lake.mov')
   })
 
   it('turns off a ready export’s buttons once access is known to be gone', async () => {
@@ -356,9 +350,7 @@ describe('preparing a data export on the profile page', () => {
       window.dispatchEvent(new Event('focus'))
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(
-      screen.getByText(/You no longer have access to exports/)
-    ).toBeTruthy()
+    screen.getByText(/You no longer have access to exports/)
     expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
     for (const name of ['Download', 'Delete'])
       expect(
@@ -383,13 +375,13 @@ describe('preparing a data export on the profile page', () => {
       screen.getByRole('button', { name: 'Delete' }).click()
       await vi.advanceTimersByTimeAsync(45_000)
     })
-    expect(screen.getByText(/Can’t reach Flare right now/)).toBeTruthy()
+    screen.getByText(/Can’t reach Flare right now/)
     vi.mocked(fetch).mockImplementation(answer)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000)
     })
     expect(screen.queryByText('Your export is ready')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
   })
 
   it('stops looking again once a failed start finds the session gone', async () => {
@@ -403,7 +395,7 @@ describe('preparing a data export on the profile page', () => {
       screen.getByRole('button', { name: 'Export all data' }).click()
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(screen.getByText(/Sign in again/)).toBeTruthy()
+    screen.getByText(/Sign in again/)
     const sent = server.requests.length
     await act(async () => {
       await vi.advanceTimersByTimeAsync(40_000)
@@ -414,18 +406,18 @@ describe('preparing a data export on the profile page', () => {
   it('clears the file names when a failed run starts over', async () => {
     server.export = prepared({ current: 'holiday.jpg' })
     await show()
-    expect(screen.getByText('holiday.jpg')).toBeTruthy()
+    screen.getByText('holiday.jpg')
     server.export = prepared({ status: 'queued', stage: null, current: null })
     await nextCheck()
     expect(screen.queryByText('holiday.jpg')).toBeNull()
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
   })
 
   it('waits for the first answer before offering to start, retrying a failed one', async () => {
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     server.export = prepared({ status: 'ready', stage: null, filesDone: 5 })
     await show()
-    expect(screen.getByText(/Can’t reach Flare right now/)).toBeTruthy()
+    screen.getByText(/Can’t reach Flare right now/)
     // Starting now could replace the ready export it couldn't see.
     expect(
       (
@@ -437,7 +429,7 @@ describe('preparing a data export on the profile page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000)
     })
-    expect(screen.getByText('Your export is ready')).toBeTruthy()
+    screen.getByText('Your export is ready')
   })
 
   it('names the export on screen, so a stale page shows the newer one instead', async () => {
@@ -449,7 +441,7 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(server.bodies).toEqual([{ replaces: null }])
-    expect(screen.getByText('Your export is ready')).toBeTruthy()
+    screen.getByText('Your export is ready')
     expect(
       screen.getByRole('link', { name: 'Download' }).getAttribute('href')
     ).toBe(exportDownloadUrl('elsewhere'))
@@ -458,10 +450,10 @@ describe('preparing a data export on the profile page', () => {
   it('says why an export is waiting, and when it is trying again', async () => {
     server.export = prepared({ status: 'queued', stage: null, waiting: true })
     await show()
-    expect(screen.getByText('Waiting for other exports…')).toBeTruthy()
+    screen.getByText('Waiting for other exports…')
     server.export = prepared({ status: 'queued', stage: null, retrying: true })
     await nextCheck()
-    expect(screen.getByText('Trying again…')).toBeTruthy()
+    screen.getByText('Trying again…')
   })
 
   it('gives up on a check that never answers and keeps looking', async () => {
@@ -472,10 +464,10 @@ describe('preparing a data export on the profile page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000)
     })
-    expect(screen.getByText(/Can’t reach Flare right now/)).toBeTruthy()
+    screen.getByText(/Can’t reach Flare right now/)
     server.export = prepared({ current: 'holiday.jpg' })
     await nextCheck()
-    expect(screen.getByText('holiday.jpg')).toBeTruthy()
+    screen.getByText('holiday.jpg')
   })
 
   it('turns the buttons back on when a start never answers', async () => {
@@ -491,7 +483,7 @@ describe('preparing a data export on the profile page', () => {
       expect.objectContaining({ description: 'Flare didn’t answer in time.' })
     )
     // The check that follows shows where it got to, and Cancel works.
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
     expect(
       (screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement)
         .disabled
@@ -506,12 +498,12 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(15_000)
     })
     // The first look still found nothing; the start lands just after.
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
     server.export = prepared({ status: 'queued', stage: null })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_000)
     })
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
   })
 
   it('says to sign in again when a start finds the session gone', async () => {
@@ -523,9 +515,7 @@ describe('preparing a data export on the profile page', () => {
       await vi.advanceTimersByTimeAsync(0)
     })
     expect(server.toast).toHaveBeenCalled()
-    expect(
-      screen.getByText('Sign in again to keep this page up to date.')
-    ).toBeTruthy()
+    screen.getByText('Sign in again to keep this page up to date.')
     // Starting can't work until then.
     expect(
       (
@@ -546,14 +536,14 @@ describe('preparing a data export on the profile page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(31_000)
     })
-    expect(screen.getByText(/Can’t reach Flare right now/)).toBeTruthy()
+    screen.getByText(/Can’t reach Flare right now/)
     // Back after the last scheduled look; the start had gone through.
     vi.mocked(fetch).mockImplementation(answer)
     server.export = prepared({ status: 'queued', stage: null })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000)
     })
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
     expect(screen.queryByText(/Can’t reach Flare right now/)).toBeNull()
   })
 
@@ -566,12 +556,12 @@ describe('preparing a data export on the profile page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
     server.export = prepared({ status: 'queued', stage: null })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_000)
     })
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
   })
 
   it('stops looking once the card goes away mid-start', async () => {
@@ -598,7 +588,7 @@ describe('preparing a data export on the profile page', () => {
       window.dispatchEvent(new Event('focus'))
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(screen.getByText('Getting ready…')).toBeTruthy()
+    screen.getByText('Getting ready…')
   })
 
   it('says so when Flare can’t be reached, and when access is gone', async () => {
@@ -606,7 +596,7 @@ describe('preparing a data export on the profile page', () => {
     await show()
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await nextCheck()
-    expect(screen.getByText(/Can’t reach Flare right now/)).toBeTruthy()
+    screen.getByText(/Can’t reach Flare right now/)
     // It keeps looking, and the message goes once an answer arrives.
     await nextCheck()
     expect(screen.queryByText(/Can’t reach Flare right now/)).toBeNull()
@@ -614,9 +604,7 @@ describe('preparing a data export on the profile page', () => {
     server.refuse = { status: 403, error: 'Permission denied' }
     server.refuseChecks = true
     await nextCheck()
-    expect(
-      screen.getByText(/You no longer have access to exports/)
-    ).toBeTruthy()
+    screen.getByText(/You no longer have access to exports/)
   })
 
   it('stops looking at an expired export once the session has ended', async () => {
@@ -632,9 +620,7 @@ describe('preparing a data export on the profile page', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3_000)
     })
-    expect(
-      screen.getByText('Sign in again to keep this page up to date.')
-    ).toBeTruthy()
+    screen.getByText('Sign in again to keep this page up to date.')
     const asked = server.requests.length
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000)
@@ -646,9 +632,7 @@ describe('preparing a data export on the profile page', () => {
     server.refuse = { status: 401, error: 'Unauthorized' }
     server.refuseChecks = true
     await show()
-    expect(
-      screen.getByText('Sign in again to keep this page up to date.')
-    ).toBeTruthy()
+    screen.getByText('Sign in again to keep this page up to date.')
     // An export it couldn't see might be replaced by starting another.
     expect(
       (
@@ -686,9 +670,7 @@ describe('preparing a data export on the profile page', () => {
     server.refuse = { status: 404, error: 'Not found' }
     server.refuseChecks = true
     await nextCheck()
-    expect(
-      screen.getByText(/Couldn’t check on your export\. Reload the page/)
-    ).toBeTruthy()
+    screen.getByText(/Couldn’t check on your export\. Reload the page/)
   })
 
   it('tries again after a ready export’s look-in can’t reach Flare', async () => {
@@ -700,11 +682,11 @@ describe('preparing a data export on the profile page', () => {
       window.dispatchEvent(new Event('focus'))
       await vi.advanceTimersByTimeAsync(0)
     })
-    expect(screen.getByText(/Can’t reach Flare right now/)).toBeTruthy()
+    screen.getByText(/Can’t reach Flare right now/)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10_000)
     })
     expect(screen.queryByText(/Can’t reach Flare right now/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Export all data' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Export all data' })
   })
 })

@@ -508,7 +508,7 @@ describe('the Filter panel', () => {
     render(createElement(Library, { types: [] }))
     const panel = openPanel()
     expect(panel.queryByRole('region', { name: 'Type' })).toBeNull()
-    expect(panel.getByRole('region', { name: 'Access' })).toBeTruthy()
+    panel.getByRole('region', { name: 'Access' })
   })
 
   it('shows each type when part of a group is chosen', () => {
@@ -557,9 +557,7 @@ describe('the Filter panel', () => {
 
   it('says how many filters are applied on its button', () => {
     render(createElement(Library, { start: view('visibility=public&tag=t1') }))
-    expect(
-      screen.getByRole('button', { name: 'Filter, 2 applied' })
-    ).toBeTruthy()
+    screen.getByRole('button', { name: 'Filter, 2 applied' })
   })
 
   it('adds visibility, a tag and a date, and stays open', () => {
@@ -585,7 +583,7 @@ describe('the Filter panel', () => {
     // Choosing it again takes it out.
     fireEvent.click(panel.getByRole('button', { name: 'Past 30 days' }))
     expect(filters().dateFrom).toBeNull()
-    expect(screen.getByRole('dialog')).toBeTruthy()
+    screen.getByRole('dialog')
   })
 
   it('clears the filters and leaves the words', () => {

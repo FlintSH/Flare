@@ -72,7 +72,7 @@ describe('new invite', () => {
     expect(dialog()).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'New invite' }))
     expect(dialog()).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Create invite' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Create invite' })
   })
 
   it('keeps the link available on clipboard refusal and closes on retry', async () => {

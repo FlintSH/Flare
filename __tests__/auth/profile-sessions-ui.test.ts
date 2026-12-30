@@ -154,9 +154,7 @@ describe('active sessions', () => {
       ['Chrome on Linux'],
       ['Firefox on Windows', 'Sign out'],
     ])
-    expect(
-      screen.getByRole('button', { name: 'Sign out everywhere else' })
-    ).toBeTruthy()
+    screen.getByRole('button', { name: 'Sign out everywhere else' })
 
     live = [row('here', CHROME), row('desk', FIREFOX)]
     fireEvent.click(
@@ -218,7 +216,7 @@ describe('login history', () => {
     attempts = Array.from({ length: 40 }, (_, index) => attempt(index))
     await open()
     await waitFor(() => expect(shown()).toBe(5))
-    expect(screen.getByText(/198\.51\.100\.0$/)).toBeTruthy()
+    screen.getByText(/198\.51\.100\.0$/)
     expect(screen.queryByText(/198\.51\.100\.5$/)).toBeNull()
     expect(reads).toEqual(['outcome=all'])
 

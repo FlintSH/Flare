@@ -202,7 +202,7 @@ describe('the chips of saved settings', () => {
     await waitFor(() =>
       expect(saved().options.tagIds).toEqual(['t-blog', 't-wip'])
     )
-    expect(screen.getByRole('checkbox', { name: 'blog' })).toBeTruthy()
+    screen.getByRole('checkbox', { name: 'blog' })
   })
 })
 

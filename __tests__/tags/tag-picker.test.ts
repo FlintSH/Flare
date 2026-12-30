@@ -114,7 +114,7 @@ describe('TagPicker', () => {
     expect(field().getAttribute('aria-label')).toBe('Find or create a tag')
 
     type('press')
-    expect(screen.getByRole('button', { name: 'Create “press”' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Create “press”' })
     press('Enter')
 
     await waitFor(() => expect(ticked()).toEqual(['new-press']))
@@ -145,7 +145,7 @@ describe('TagPicker', () => {
 
     type('press')
     expect(screen.queryByRole('button', { name: /^Create/ })).toBeNull()
-    expect(screen.getByText('No matching tags.')).toBeTruthy()
+    screen.getByText('No matching tags.')
     press('Enter')
 
     // Long enough for a request to have left.

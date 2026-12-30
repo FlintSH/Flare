@@ -70,8 +70,8 @@ describe('Maintenance storage review', () => {
       screen.getByRole('button', { name: 'Delete 1 object (2 KB)' })
     )
     const confirm = within(screen.getByRole('alertdialog'))
-    expect(confirm.getByText(/2,048 bytes/)).toBeTruthy()
-    expect(confirm.getByText(/Check your backup\./)).toBeTruthy()
+    confirm.getByText(/2,048 bytes/)
+    confirm.getByText(/Check your backup\./)
     const input = confirm.getByLabelText('Type 1 to confirm')
     const submit = confirm.getByRole('button', { name: 'Delete 1 object' })
     fireEvent.change(input, { target: { value: '01' } })
@@ -88,12 +88,12 @@ describe('Maintenance storage review', () => {
 
   it('removes only the selected database records after confirmation', () => {
     const run = review('missing')
-    expect(screen.getByText('Path redacted')).toBeTruthy()
+    screen.getByText('Path redacted')
     fireEvent.click(screen.getByLabelText('Select all'))
     fireEvent.click(screen.getByRole('button', { name: 'Remove 1 record' }))
     expect(run).not.toHaveBeenCalled()
     const confirm = within(screen.getByRole('alertdialog'))
-    expect(confirm.getByText(/database records only/)).toBeTruthy()
+    confirm.getByText(/database records only/)
     fireEvent.click(confirm.getByRole('button', { name: 'Remove 1 record' }))
     expect(run).toHaveBeenCalledExactlyOnceWith({
       action: 'remove_missing_files',
@@ -104,7 +104,7 @@ describe('Maintenance storage review', () => {
 
   it('blocks missing-record removal when the volume might be unmounted', () => {
     review('missing', { suspectedUnmount: true })
-    expect(screen.getByText(/Storage may be unmounted/)).toBeTruthy()
+    screen.getByText(/Storage may be unmounted/)
     expect(
       screen
         .getByRole('button', { name: 'Remove selected' })

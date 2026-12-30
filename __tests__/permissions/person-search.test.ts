@@ -82,7 +82,7 @@ describe('person search', () => {
     await type(field, 'zed')
     await waitFor(() => expect(release).not.toBeNull())
     // The earlier answer is still listed while this one loads.
-    expect(screen.getByText('Alice')).toBeTruthy()
+    screen.getByText('Alice')
     fireEvent.keyDown(field, { key: 'Enter' })
     expect(onPick).not.toHaveBeenCalled()
 

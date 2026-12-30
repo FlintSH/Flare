@@ -162,11 +162,11 @@ describe('loading the integrations', () => {
     )
     show()
     await wait(100)
-    expect(screen.getByText('Database unavailable')).toBeTruthy()
+    screen.getByText('Database unavailable')
     vi.mocked(fetch).mockImplementation(answer)
     await wait(5000)
     expect(screen.queryByText('Database unavailable')).toBeNull()
-    expect(screen.getByText('No connections yet.')).toBeTruthy()
+    screen.getByText('No connections yet.')
   })
 
   it('asks for nothing while its section is hidden', async () => {
@@ -229,7 +229,7 @@ describe('starting a connection', () => {
     expect(
       screen.queryByRole('radiogroup', { name: 'What to connect' })
     ).toBeNull()
-    expect(screen.getByLabelText('Name')).toBeTruthy()
+    screen.getByLabelText('Name')
     expect(screen.queryByRole('checkbox', { name: /^Upload files/ })).toBeNull()
   })
 
@@ -280,11 +280,9 @@ describe('starting a connection', () => {
       Math.round((Date.parse(String(expiresAt)) - before) / 86_400_000)
     ).toBe(90)
     // The secret takes the form's place, with how to upload with it.
-    expect(
-      screen.getByRole('heading', { name: 'Save your API token' })
-    ).toBeTruthy()
-    expect(screen.getByText('flr_new')).toBeTruthy()
-    expect(screen.getByText('Upload a file')).toBeTruthy()
+    screen.getByRole('heading', { name: 'Save your API token' })
+    screen.getByText('flr_new')
+    screen.getByText('Upload a file')
   })
 
   it('connects a screenshot tool under its own name without a token expiry control', async () => {
@@ -380,7 +378,7 @@ describe('starting a connection', () => {
     await click(screen.getByRole('radio', { name: 'AI agent' }))
     expect(screen.queryByRole('combobox', { name: 'Client' })).toBeNull()
     await click(button('Copy link'))
-    expect(screen.getByText(url)).toBeTruthy()
+    screen.getByText(url)
     await click(button('Couldn’t copy'))
     expect(writeText).toHaveBeenLastCalledWith(url)
     expect(button('Copied')).toBeTruthy()
@@ -422,9 +420,7 @@ describe('starting a connection', () => {
     address.search = 'new=webhook'
     await panel(snapshot())
     const dialog = await screen.findByRole('dialog', { name: 'New webhook' })
-    expect(
-      within(dialog).getByRole('button', { name: 'Create webhook' })
-    ).toBeTruthy()
+    within(dialog).getByRole('button', { name: 'Create webhook' })
     await click(within(dialog).getByRole('button', { name: 'Cancel' }))
     await vi.waitFor(() =>
       expect(document.activeElement).toBe(button('New webhook'))
@@ -466,9 +462,7 @@ describe('the rows', () => {
 
   it('say that agents are off, and where to turn them on only to who can', async () => {
     await panel(snapshot())
-    expect(
-      screen.getByText(/AI agents are off on this instance\./)
-    ).toBeTruthy()
+    screen.getByText(/AI agents are off on this instance\./)
     expect(screen.queryByRole('link', { name: 'Turn them on' })).toBeNull()
     cleanup()
 
@@ -509,7 +503,7 @@ describe('editing a connection', () => {
   it('takes the upload settings away when Upload files is unticked', async () => {
     await panel(snapshot({ tokens: [token()] }))
     const dialog = await open(/^Blog script/)
-    expect(within(dialog).getByText('Upload settings')).toBeTruthy()
+    within(dialog).getByText('Upload settings')
     await click(within(dialog).getByRole('checkbox', { name: /^Upload files/ }))
     expect(within(dialog).queryByText('Upload settings')).toBeNull()
   })
@@ -555,15 +549,13 @@ describe('editing a connection', () => {
     const dialog = await open(/^ShareX/)
     expect(within(dialog).queryByText('Allowed actions')).toBeNull()
     expect(within(dialog).queryByLabelText('Token expires')).toBeNull()
-    expect(within(dialog).getByText('Upload settings')).toBeTruthy()
+    within(dialog).getByText('Upload settings')
     await click(within(dialog).getByRole('button', { name: 'Download again' }))
     // Nothing is replaced until it says what stops working.
     expect(commands).toEqual([])
-    expect(
-      screen.getByText(
-        'Makes a new file. The one you downloaded before stops working.'
-      )
-    ).toBeTruthy()
+    screen.getByText(
+      'Makes a new file. The one you downloaded before stops working.'
+    )
     await click(button('Download config'))
     expect(commands).toEqual([{ action: 'rotate-token', id: 'token-1' }])
     expect(vi.mocked(saveBlobAsFile).mock.calls[0][1]).toBe('alex-sharex.sxcu')
@@ -578,12 +570,10 @@ describe('editing a connection', () => {
     expect(within(dialog).queryByText(/stays the same/i)).toBeNull()
     await click(within(dialog).getByRole('button', { name: 'Replace token' }))
     expect(commands).toEqual([])
-    expect(
-      screen.getByText('Makes a new token. The one you have now stops working.')
-    ).toBeTruthy()
+    screen.getByText('Makes a new token. The one you have now stops working.')
     await click(button('Replace token'))
     expect(commands).toEqual([{ action: 'rotate-token', id: 'token-1' }])
-    expect(screen.getByText('flr_rotated')).toBeTruthy()
+    screen.getByText('flr_rotated')
   })
 
   it('asks before it deletes a connection and returns focus to New connection', async () => {
@@ -602,9 +592,9 @@ describe('editing a connection', () => {
   it('names a bound profile for roles without uploadProfiles.manage and lets them unbind it', async () => {
     session.permissions = ['files.upload', 'files.read', 'tokens.manage']
     await panel(snapshot({ tokens: [token({ profileId: 'blog' })] }))
-    expect(screen.getByText('Uploads: Blog profile')).toBeTruthy()
+    screen.getByText('Uploads: Blog profile')
     const dialog = await open(/^Blog script/)
-    expect(within(dialog).getByText('Blog profile')).toBeTruthy()
+    within(dialog).getByText('Blog profile')
     await click(within(dialog).getByRole('button', { name: 'Use the Default' }))
     await click(within(dialog).getByRole('button', { name: 'Save' }))
     expect(commands).toEqual([
@@ -632,7 +622,7 @@ describe('dirty-close guard and one-time secret dialogs', () => {
       target: { value: 'Unsaved name' },
     })
     await escape(dialog)
-    expect(screen.getByRole('dialog', { name: 'New connection' })).toBeTruthy()
+    screen.getByRole('dialog', { name: 'New connection' })
     await click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -652,28 +642,24 @@ describe('dirty-close guard and one-time secret dialogs', () => {
     dialog = screen.getByRole('dialog', { name: 'Edit connection' })
     // Inline confirm steps back to the form on Escape.
     await click(within(dialog).getByRole('button', { name: 'Replace token' }))
-    expect(screen.getByRole('heading', { name: 'Replace token' })).toBeTruthy()
+    screen.getByRole('heading', { name: 'Replace token' })
     await escape(dialog)
-    expect(
-      screen.getByRole('heading', { name: 'Edit connection' })
-    ).toBeTruthy()
+    screen.getByRole('heading', { name: 'Edit connection' })
 
     // Unsaved changes block Escape.
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'Edited' },
     })
     await escape(dialog)
-    expect(screen.getByRole('dialog', { name: 'Edit connection' })).toBeTruthy()
+    screen.getByRole('dialog', { name: 'Edit connection' })
 
     // Replacing reveals the one-time secret: Escape and X do not close it, Done does.
     await click(within(dialog).getByRole('button', { name: 'Replace token' }))
     await click(within(dialog).getByRole('button', { name: 'Replace token' }))
-    expect(
-      screen.getByRole('heading', { name: 'Save your API token' })
-    ).toBeTruthy()
+    screen.getByRole('heading', { name: 'Save your API token' })
     expect(within(dialog).queryByRole('button', { name: 'Close' })).toBeNull()
     await escape(dialog)
-    expect(screen.getByText('flr_once')).toBeTruthy()
+    screen.getByText('flr_once')
     await click(within(dialog).getByRole('button', { name: 'Done' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -736,10 +722,8 @@ describe('webhooks', () => {
     expect(commands).toEqual([
       { action: 'rotate-webhook-secret', id: 'hook-1' },
     ])
-    expect(
-      screen.getByRole('heading', { name: 'Save your signing secret' })
-    ).toBeTruthy()
-    expect(screen.getByText('whsec_new')).toBeTruthy()
+    screen.getByRole('heading', { name: 'Save your signing secret' })
+    screen.getByText('whsec_new')
   })
 
   it('offer Retry for failed deliveries of enabled webhooks, and not for paused ones', async () => {

@@ -1,5 +1,8 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
-import { setImmediate as nextTurn } from 'node:timers/promises'
+import {
+  setImmediate as nextTurn,
+  setTimeout as sleep,
+} from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -14,6 +17,11 @@ import {
 import { auditContext } from '@/lib/audit/context'
 import { withPrismaAudit } from '@/lib/audit/prisma'
 import { oncePerRequest } from '@/lib/runtime/request-scope'
+
+vi.mock('node:timers/promises', async (original) => {
+  const timers = await original<typeof import('node:timers/promises')>()
+  return { ...timers, setTimeout: vi.fn(timers.setTimeout) }
+})
 
 type Row = Prisma.AuditEventCreateManyInput
 
@@ -467,11 +475,21 @@ describe('a log that cannot be written', () => {
       () => new Promise((resolve) => (answer = resolve))
     )
     await Promise.all([send(ok), send(ok)])
-    const started = Date.now()
-    await auditSettled()
-    expect(Date.now() - started).toBeLessThan(6_000)
-    answer()
-  }, 10_000)
+    await nextTurn()
+    const timeout = Promise.withResolvers<void>()
+    vi.mocked(sleep).mockReturnValueOnce(timeout.promise)
+    const stopped = vi.fn()
+    try {
+      const done = auditSettled().then(stopped)
+      await nextTurn()
+      expect(stopped).not.toHaveBeenCalled()
+      expect(sleep).toHaveBeenLastCalledWith(5_000)
+      timeout.resolve()
+      await done
+    } finally {
+      answer()
+    }
+  })
 
   it('reports details it cannot record instead of failing the operation', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

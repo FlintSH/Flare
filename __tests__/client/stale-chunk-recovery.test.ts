@@ -73,7 +73,7 @@ describe('a tab that outlived an upgrade', () => {
     renderPage(() => Promise.reject(staleChunk()))
     await settle()
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Couldn’t load this page')).toBeTruthy()
+    screen.getByText('Couldn’t load this page')
 
     fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     expect(reload).toHaveBeenCalledTimes(2)
@@ -87,12 +87,12 @@ describe('a tab that outlived an upgrade', () => {
     }
     renderPage(() => Promise.resolve({ default: Settings }))
     await settle()
-    expect(screen.getByText('Couldn’t load this page')).toBeTruthy()
+    screen.getByText('Couldn’t load this page')
 
     fail = false
     fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     await settle()
-    expect(screen.getByText('Settings page')).toBeTruthy()
+    screen.getByText('Settings page')
     expect(reload).not.toHaveBeenCalled()
   })
 })

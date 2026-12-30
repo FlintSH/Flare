@@ -65,18 +65,17 @@ describe('the tool list and the catalog', () => {
     ;({ TOOLS } = await import('@/lib/mcp/tools'))
   }, 60_000)
 
-  it('name exactly the same tools, each once', () => {
+  it('list each tool once with a short title', () => {
     const defined = TOOLS.map((tool) => tool.name)
     expect(new Set(defined).size, 'a tool is defined twice').toBe(
       defined.length
     )
     expect(sorted(defined)).toEqual(sorted(TOOL_NAMES))
-  })
-
-  it.each(rows)('%s has a short title for people', (_name, row) => {
-    expect(row.title.trim()).toBe(row.title)
-    expect(row.title.length).toBeGreaterThan(3)
-    expect(row.title.length).toBeLessThanOrEqual(40)
+    for (const [name, { title }] of rows) {
+      expect(title.trim(), name).toBe(title)
+      expect(title.length, name).toBeGreaterThan(3)
+      expect(title.length, name).toBeLessThanOrEqual(40)
+    }
   })
 })
 
@@ -298,12 +297,6 @@ describe('where a scope works', () => {
       ])
         for (const scope of needs.scopes) needed.add(scope)
     }
-    expect(MCP_SCOPES).toEqual(
-      API_SCOPE_CATALOG.filter(({ surfaces }) =>
-        (surfaces as readonly string[]).includes('mcp')
-      ).map(({ scope }) => scope)
-    )
-    for (const scope of needed) expect(MCP_SCOPES).toContain(scope)
     // The marker opens the endpoint; no tool asks for it.
     expect(needed.has(MCP_SCOPE)).toBe(false)
     expect(sorted([...needed, MCP_SCOPE])).toEqual(sorted(MCP_SCOPES))

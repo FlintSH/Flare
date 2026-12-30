@@ -92,7 +92,7 @@ describe('the Administration group', () => {
     pickCustom()
     const admin = group('Administration')!
     expect(admin.getAttribute('aria-describedby')).toBeTruthy()
-    expect(within(admin).getByText(ADMINISTRATION_NOTE.connection)).toBeTruthy()
+    within(admin).getByText(ADMINISTRATION_NOTE.connection)
     expect(
       within(admin)
         .getAllByRole('checkbox')
@@ -105,11 +105,9 @@ describe('the Administration group', () => {
       expect((checkbox(label) as HTMLInputElement).disabled, label).toBe(false)
     }
     // Manage invites sits with the account's own settings.
-    expect(
-      within(group('Account')!).getByRole('checkbox', {
-        name: /^Manage invites/,
-      })
-    ).toBeTruthy()
+    within(group('Account')!).getByRole('checkbox', {
+      name: /^Manage invites/,
+    })
   })
 
   it('is not there when the server does not offer its scopes', () => {
@@ -136,9 +134,7 @@ describe('the Administration group', () => {
       pickCustom()
       expect(screen.queryByText(/This connection ends on/)).toBeNull()
       fireEvent.click(checkbox('Moderate content'))
-      expect(
-        screen.getByText('This connection ends on December 22, 2026.')
-      ).toBeTruthy()
+      screen.getByText('This connection ends on December 22, 2026.')
       fireEvent.click(checkbox('Moderate content'))
       expect(screen.queryByText(/This connection ends on/)).toBeNull()
     } finally {
@@ -159,17 +155,13 @@ describe('the Administration group', () => {
         })
       )
     picker(true)
-    expect(
-      within(group('Administration')!).getByText(ADMINISTRATION_NOTE.token)
-    ).toBeTruthy()
+    within(group('Administration')!).getByText(ADMINISTRATION_NOTE.token)
     expect(screen.queryByText(/30 days/)).toBeNull()
     cleanup()
     // Off on the instance, the token form does not offer them.
     picker(false)
     expect(group('Administration')).toBeNull()
-    expect(
-      screen.getByRole('checkbox', { name: /^Manage invites/ })
-    ).toBeTruthy()
+    screen.getByRole('checkbox', { name: /^Manage invites/ })
   })
 })
 
@@ -300,9 +292,7 @@ describe('connected agents with administration permissions', () => {
     vi.stubGlobal('fetch', fetchMock)
     list([connection(['files:read', 'admin:read'])])
     openRow()
-    expect(
-      screen.getByRole('heading', { name: 'Edit permissions' })
-    ).toBeTruthy()
+    screen.getByRole('heading', { name: 'Edit permissions' })
     const held = checkbox('View administration') as HTMLInputElement
     expect(held.checked).toBe(true)
     expect(held.disabled).toBe(false)
@@ -398,8 +388,8 @@ describe('the Integrations panel passes on whether administration is on', () => 
   it('to the connections list and the token form', async () => {
     await panel(true)
     // The row says what the token is, then what it may do.
-    expect(screen.getByText('Agent token')).toBeTruthy()
-    expect(screen.getByText('Read files, View administration')).toBeTruthy()
+    screen.getByText('Agent token')
+    screen.getByText('Read files, View administration')
     fireEvent.click(screen.getByRole('button', { name: 'New connection' }))
     fireEvent.click(checkbox('Agent access'))
     expect(group('Administration')).toBeTruthy()
@@ -407,7 +397,7 @@ describe('the Integrations panel passes on whether administration is on', () => 
 
   it('and leaves them out while it is off', async () => {
     await panel(false)
-    expect(screen.getByText('Read files')).toBeTruthy()
+    screen.getByText('Read files')
     expect(screen.queryByText(/View administration/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'New connection' }))
     fireEvent.click(checkbox('Agent access'))

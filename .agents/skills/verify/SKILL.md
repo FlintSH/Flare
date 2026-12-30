@@ -107,7 +107,8 @@ Report, briefly:
 
 - what you did in the app and what happened, before and after for a fix
 - passed, failed, skipped and not run, as separate numbers. Skipped isn't passed.
-  `tests` skips 25, which run right after under Bun
+  Count the Bun-only cases once when they run under Bun. Report any
+  [other skips](../../../__tests__/README.md) separately.
 - screenshots at both sizes when something visible changed
 - what you didn't check
 
