@@ -400,14 +400,15 @@ const uploadContract = {
  */
 async function controlParts(request: Request, context: Context) {
   const form = await readForm(request, { limit: 16 * 1024 })
-  const finishing = form.has('finish')
-  const { transfer, principal, refusal } = await uploadHolder(
-    context,
-    finishing ? ['upload', 'uploaded'] : 'upload'
-  )
+  // A client that stopped before it had the answer starts over, so a published
+  // file's URL still says that no part is missing and then names the file.
+  const { transfer, principal, refusal } = await uploadHolder(context, [
+    'upload',
+    'uploaded',
+  ])
   if (refusal) return refusal
   return apiResponse(
-    finishing
+    form.has('finish')
       ? await finishParts(transfer, principal, (claimedAt) =>
           publishCheck(transfer, principal, claimedAt, keepUploaded)
         )

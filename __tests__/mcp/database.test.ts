@@ -1661,6 +1661,12 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
             data: { name: 'film.bin', size: PART + 4 },
           })
           expect(await form(url, { finish: '1' })).toEqual(first)
+          // The command run again from its start, after a lost answer.
+          expect(await form(url, { filename: 'disk.bin', size })).toEqual({
+            status: 200,
+            data: { part_bytes: PART, next_part: 3 },
+          })
+          expect(await form(url, { finish: '1' })).toEqual(first)
           expect(await prisma.file.findMany()).toEqual([
             expect.objectContaining({
               id: first.data!.id,
@@ -1677,8 +1683,16 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
           // Used up: no part, no second file.
           expect((await put(url, 1, Buffer.from('x'))).status).toBe(404)
           expect((await form(url, { filename: 'x', size: '1' })).status).toBe(
-            404
+            409
           )
+          // Not even once its session is gone from the disk.
+          const { rm } = await import('node:fs/promises')
+          const { CHUNK_TEMP_DIR } = await import('@/lib/uploads/chunks')
+          const { session } = transfer.uploadOf((await rowOf(url)) as never)
+          await rm(`${CHUNK_TEMP_DIR}/meta-${session}`)
+          for (let again = 0; again < 2; again++)
+            expect((await form(url, { filename: 'x', size })).status).toBe(404)
+          expect(await prisma.file.count()).toBe(1)
         }, 30_000)
 
         it('publishes nothing once the token is gone', async () => {

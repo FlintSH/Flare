@@ -299,7 +299,7 @@ export async function releaseUpload(
 ): Promise<void> {
   try {
     await prisma.agentTransfer.updateMany({
-      where: { id, claimedAt },
+      where: { id, claimedAt, kind: 'upload' },
       data: {
         claimedAt: null,
         expiresAt: new Date(createdAt.getTime() + UPLOAD_MINUTES * 60_000),
