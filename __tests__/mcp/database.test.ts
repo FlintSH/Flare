@@ -1565,6 +1565,157 @@ suite.sequential('MCP against disposable PostgreSQL', () => {
         })
       })
 
+      describe('a file sent in parts through an upload URL', () => {
+        const PART = 64 * 1024 * 1024
+        let previous = ''
+        let folder = ''
+        beforeEach(async () => {
+          const { mkdtemp } = await import('node:fs/promises')
+          previous = process.cwd()
+          folder = await mkdtemp('/tmp/flare-parts-')
+          process.chdir(folder)
+        })
+        afterEach(async () => {
+          process.chdir(previous)
+          const { rm } = await import('node:fs/promises')
+          await rm(folder, { recursive: true, force: true })
+        })
+
+        const at = (url: string) => ({
+          params: Promise.resolve({ ticket: secretOf(url) }),
+        })
+        const answered = async (
+          response: Response
+        ): Promise<{
+          status: number
+          data?: { id: string } & Record<string, unknown>
+          error?: string
+        }> => {
+          const { data, error } = await response.json()
+          return { status: response.status, ...(data ? { data } : { error }) }
+        }
+        const form = async (url: string, fields: Record<string, string>) =>
+          answered(
+            await transferRoute.POST(
+              new Request(url, {
+                method: 'POST',
+                body: new URLSearchParams(fields),
+              }),
+              at(url)
+            )
+          )
+        const put = async (url: string, part: number, bytes: Buffer) =>
+          answered(
+            await transferRoute.PUT(
+              new Request(`${url}?part=${part}`, {
+                method: 'PUT',
+                headers: { 'content-length': String(bytes.length) },
+                body: new Uint8Array(bytes),
+              }),
+              at(url)
+            )
+          )
+        const newUrl = async (args: Record<string, unknown> = {}) =>
+          (await structured('create_upload_url', args)).upload_url as string
+
+        it('publishes one file with what the URL fixed, and names it again when asked', async () => {
+          const url = await newUrl({
+            filename: 'film.bin',
+            visibility: 'private',
+            mime_type: 'application/x-film',
+            expires_in: 'hour',
+            expiry_action: 'make_private',
+          })
+          const size = String(PART + 4)
+          expect(await form(url, { filename: 'disk.bin', size })).toEqual({
+            status: 200,
+            data: { part_bytes: PART, next_part: 1 },
+          })
+          // A whole upload cannot take the URL now.
+          expect(
+            await transfer.claimUpload((await rowOf(url)).id, new Date())
+          ).toBe(false)
+          // Out of order, and one that is cut short.
+          expect((await put(url, 2, Buffer.from('tail'))).status).toBe(200)
+          expect(await put(url, 1, Buffer.from('short'))).toMatchObject({
+            status: 400,
+          })
+          expect(await form(url, { finish: '1' })).toEqual({
+            status: 400,
+            error: 'Part 1 has not arrived. Send it, then finish again.',
+          })
+          expect((await put(url, 1, Buffer.alloc(PART, 'a'))).status).toBe(200)
+          // Started again, as after an interruption, it needs nothing more.
+          expect(await form(url, { filename: 'disk.bin', size })).toEqual({
+            status: 200,
+            data: { part_bytes: PART, next_part: 3 },
+          })
+          expect((await form(url, { filename: 'x', size: '9' })).status).toBe(
+            409
+          )
+
+          const finishing = Date.now()
+          const first = await form(url, { finish: '1' })
+          expect(first).toMatchObject({
+            status: 200,
+            data: { name: 'film.bin', size: PART + 4 },
+          })
+          expect(await form(url, { finish: '1' })).toEqual(first)
+          // The command run again from its start, after a lost answer.
+          expect(await form(url, { filename: 'disk.bin', size })).toEqual({
+            status: 200,
+            data: { part_bytes: PART, next_part: 3 },
+          })
+          expect(await form(url, { finish: '1' })).toEqual(first)
+          expect(await prisma.file.findMany()).toEqual([
+            expect.objectContaining({
+              id: first.data!.id,
+              userId: 'mcp-alex',
+              visibility: 'PRIVATE',
+              mimeType: 'application/x-film',
+            }),
+          ])
+          // The hour counts from the end of the upload.
+          const { uploadOptions } = await prisma.file.findFirstOrThrow()
+          expect(
+            Date.parse((uploadOptions as { expiresAt: string }).expiresAt)
+          ).toBeGreaterThanOrEqual(finishing + 3_600_000)
+          // Used up: no part, no second file.
+          expect((await put(url, 1, Buffer.from('x'))).status).toBe(404)
+          expect((await form(url, { filename: 'x', size: '1' })).status).toBe(
+            409
+          )
+          // Not even once its session is gone from the disk.
+          const { rm } = await import('node:fs/promises')
+          const { CHUNK_TEMP_DIR } = await import('@/lib/uploads/chunks')
+          const { session } = transfer.uploadOf((await rowOf(url)) as never)
+          await rm(`${CHUNK_TEMP_DIR}/meta-${session}`)
+          for (let again = 0; again < 2; again++)
+            expect((await form(url, { filename: 'x', size })).status).toBe(404)
+          expect(await prisma.file.count()).toBe(1)
+        }, 30_000)
+
+        it('publishes nothing once the token is gone', async () => {
+          const url = await newUrl()
+          await form(url, { filename: 'a.bin', size: '5' })
+          expect((await put(url, 1, Buffer.from('hello'))).status).toBe(200)
+          await prisma.apiToken.delete({ where: { id: 'token-agent' } })
+          expect((await form(url, { finish: '1' })).status).toBe(404)
+          expect(await prisma.file.count()).toBe(0)
+        })
+
+        it('refuses a file over the limit and leaves the URL usable', async () => {
+          const url = await newUrl()
+          expect(
+            (await form(url, { filename: 'a.bin', size: '200000000' })).status
+          ).toBe(413)
+          expect((await rowOf(url)).claimedAt).toBeNull()
+          expect(
+            (await form(url, { filename: 'a.bin', size: '5' })).status
+          ).toBe(200)
+        })
+      })
+
       /** The paths in a ZIP, read by the same codec. */
       async function entriesOf(bytes: Buffer) {
         const { mkdtemp, rm, writeFile } = await import('node:fs/promises')

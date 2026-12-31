@@ -32,10 +32,11 @@ import { formatBytes } from '@/lib/utils/size'
 
 import type { AgentPrincipal } from '../auth'
 import { TOOL_CATALOG, type ToolName } from '../catalog'
+import { PART_BYTES, partsCommand } from '../parts'
 import { credentialHolds } from '../publish-check'
 import { compact } from '../results'
 import { type ToolContext, ToolError, defineTool } from '../tool'
-import { UPLOAD_MINUTES, createUploadUrl } from '../transfer'
+import { UPLOAD_HOLD_HOURS, UPLOAD_MINUTES, createUploadUrl } from '../transfer'
 import { EXPIRY, EXPIRY_ACTION, expiry, expiryAction } from './profile'
 import {
   VISIBILITY,
@@ -507,7 +508,7 @@ const createPaste = defineTool({
 
 const createUploadUrlTool = defineTool({
   name: 'create_upload_url',
-  description: `Get a one-time URL that uploads a file from disk, of any size the account allows, without its bytes passing through this conversation. The options are fixed now and the upload cannot change them. ${DEFAULTS_NOTE} Replace /path/to/file in the returned \`curl\` command with the file's path and run it once: the URL takes one upload and expires in ${UPLOAD_MINUTES} minutes. The command prints JSON with the new file's ID and links; an upload that fails can be retried with the same command until the URL expires. Flare works out the file's type from its bytes; pass \`mime_type\` only to state it yourself.`,
+  description: `Get a one-time URL that uploads a file from disk, of any size the account allows, without its bytes passing through this conversation. The options are fixed now and the upload cannot change them. ${DEFAULTS_NOTE} Replace /path/to/file in a returned command with the file's path and run it: \`curl\` for a file up to ${formatBytes(PART_BYTES)}, \`parts_command\` for anything larger, which sends it in parts so a proxy's limit does not stop it. The URL takes one upload, which has to start within ${UPLOAD_MINUTES} minutes. The command prints JSON with the new file's ID and links. A failed \`curl\` can be run again until the URL expires, and a stopped \`parts_command\` continues where it was for ${UPLOAD_HOLD_HOURS} hours, so run it in the background when it may outlast your time limit for commands. Flare works out the file's type from its bytes; pass \`mime_type\` only to state it yourself.`,
   input: z.strictObject({
     filename: filename
       .optional()
@@ -528,7 +529,14 @@ const createUploadUrlTool = defineTool({
       ),
     curl: z
       .string()
-      .describe('Run once, with /path/to/file replaced by the file to upload'),
+      .describe(
+        `For a file up to ${formatBytes(PART_BYTES)}: run once, with /path/to/file replaced by the file to upload`
+      ),
+    parts_command: z
+      .string()
+      .describe(
+        `For a larger file: run in a POSIX shell, with /path/to/file replaced`
+      ),
   }),
   async run(args, { principal, origin }) {
     const name = args.filename ? cleanName(args.filename) : undefined
@@ -591,6 +599,7 @@ const createUploadUrlTool = defineTool({
       origin,
       compact({
         filename: name,
+        mimeType: args.mime_type?.toLowerCase(),
         options,
         passwordHash: passwordHash ?? undefined,
       })
@@ -605,6 +614,7 @@ const createUploadUrlTool = defineTool({
           ? Math.floor(maxBytes)
           : undefined,
         curl: `curl -sS -F "file=@/path/to/file${type}" "${url}"`,
+        parts_command: partsCommand(url),
       }),
     }
   },

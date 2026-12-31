@@ -47,7 +47,11 @@ import {
   resolveUploadOptions,
   tokenUploadOptions,
 } from './options'
-import { type ResolvedUploadOptions, uploadRequestOptionFields } from './schema'
+import {
+  type ResolvedUploadOptions,
+  type UploadRequestOptions,
+  uploadRequestOptionFields,
+} from './schema'
 
 /** Every start loads this file for its cleanup, and publishing takes large packages. */
 const loadPublishing = () => import('./finalize')
@@ -415,21 +419,29 @@ export async function initializeChunkUpload(
   req: Request,
   user: AuthenticatedUser
 ) {
-  const {
-    filename: requestedName,
-    mimeType,
-    size,
-    partSize,
-    ...bodyOptions
-  } = await readJson(req, initSchema)
+  const { filename, mimeType, size, partSize, ...bodyOptions } = await readJson(
+    req,
+    initSchema
+  )
+  return startChunkUpload(
+    user,
+    { filename, mimeType, size, partSize },
+    { ...bodyOptions, ...requestUploadOptions(req, bodyOptions) }
+  )
+}
+
+/** Starts an upload in parts. `preparedHash` stands in for `options.password`. */
+export async function startChunkUpload(
+  user: AuthenticatedUser,
+  file: { filename: string; mimeType: string; size: number; partSize?: number },
+  requested: UploadRequestOptions,
+  preparedHash?: string | null
+) {
+  const { mimeType, size, partSize } = file
   // A path in `filename` names the file, never a storage location.
-  const filename = uploadDisplayName(requestedName)
+  const filename = uploadDisplayName(file.filename)
   if (!filename) throw new UploadError('Invalid filename.')
-  const selection = requestUploadOptions(req, bodyOptions)
-  const options = await resolveUploadOptions(user, {
-    ...bodyOptions,
-    ...selection,
-  })
+  const options = await resolveUploadOptions(user, requested)
   assertFits(uploadCapacity(await getConfig(), user, user.storageUsed), size)
   const { prepareUploadDestination } = await loadPublishing()
   const [destination, storage] = await Promise.all([
@@ -449,7 +461,8 @@ export async function initializeChunkUpload(
       'Part size is too small for this file size (maximum 10,000 parts).'
     )
   }
-  const passwordHash = await hashFilePassword(options.password)
+  const passwordHash =
+    preparedHash ?? (await hashFilePassword(options.password))
   const s3UploadId = await storage.initializeMultipartUpload(
     destination.filePath,
     mimeType
@@ -797,7 +810,9 @@ const completions = new Map<string, Promise<File>>()
 export async function completeChunkUpload(
   user: AuthenticatedUser,
   id: string,
-  body: unknown
+  body: unknown,
+  /** Runs in the publishing transaction; throw to refuse the file. */
+  authorize?: (tx: Prisma.TransactionClient) => Promise<void>
 ) {
   const {
     parts,
@@ -825,6 +840,7 @@ export async function completeChunkUpload(
       options,
       passwordHash:
         overrides.password !== undefined ? undefined : metadata.passwordHash,
+      authorize,
     })
       .then(async (file) => {
         // Only a committed file closes the session. A rolled-back publication
@@ -914,6 +930,7 @@ async function joinAndPublish(
   settings: {
     options: ResolvedUploadOptions
     passwordHash: string | null | undefined
+    authorize?: (tx: Prisma.TransactionClient) => Promise<void>
   }
 ): Promise<File> {
   const { enqueueUploadProcessing, finalizeUpload } = await loadPublishing()
@@ -995,8 +1012,10 @@ async function joinAndPublish(
           const active: StorageTarget =
             provider === 's3' ? s3StorageTarget(s3) : { provider }
           if (!sameStorageTarget(storage.target, active)) throw storageChanged()
+          await settings.authorize?.(tx)
         },
-        ...settings,
+        options: settings.options,
+        passwordHash: settings.passwordHash,
       })
       return { file, created: true }
     } catch (error) {

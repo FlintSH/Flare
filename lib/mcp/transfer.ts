@@ -17,7 +17,13 @@ import { ToolError } from './tool'
  * file inside an archive and `export` the account's data export; all can be
  * used again until they expire. `upload` takes one file, once.
  */
-export type TransferKind = 'download' | 'archive-entry' | 'upload' | 'export'
+export type TransferKind =
+  | 'download'
+  | 'archive-entry'
+  | 'upload'
+  /** An upload in parts whose file is published; see `keepUploaded`. */
+  | 'uploaded'
+  | 'export'
 
 /**
  * How long a download URL works, for a file or for an entry of an archive.
@@ -31,6 +37,8 @@ export const UPLOAD_MINUTES = 15
  * are for starting, and a large file can take far longer to arrive.
  */
 export const UPLOAD_HOLD_HOURS = 24
+/** How long an upload in parts still answers with the file it published. */
+const UPLOADED_MINUTES = 5
 /** How long an export URL can start a download. */
 export const EXPORT_MINUTES = 15
 /**
@@ -63,7 +71,11 @@ export const TRANSFER_PATH = '/api/mcp/transfer'
 export type UploadTransfer = {
   /** Replaces the name the upload request gives the file. */
   filename?: string
+  /** The file's type, for an upload in parts; a form names its own. */
+  mimeType?: string
   options: UploadRequestOptions
+  /** The upload session a file sent in parts goes to, once it started. */
+  session?: string
   /** The file password as the file will store it; the password itself is never kept. */
   passwordHash?: string | null
 }
@@ -277,15 +289,27 @@ export async function claimUpload(
  * request's active claim or rewinds its expiry into the past.
  */
 export async function releaseUpload(
-  { id, createdAt }: Pick<TransferRow, 'id' | 'createdAt'>,
+  {
+    id,
+    createdAt,
+    options,
+  }: Pick<TransferRow, 'id' | 'createdAt'> &
+    Partial<Pick<TransferRow, 'options'>>,
   claimedAt: Date
 ): Promise<void> {
   try {
     await prisma.agentTransfer.updateMany({
-      where: { id, claimedAt },
+      where: { id, claimedAt, kind: 'upload' },
       data: {
         claimedAt: null,
         expiresAt: new Date(createdAt.getTime() + UPLOAD_MINUTES * 60_000),
+        // Without the session of an upload in parts that is over.
+        ...(options && {
+          options: {
+            ...(options as Prisma.JsonObject),
+            session: undefined,
+          } as Prisma.InputJsonValue,
+        }),
       },
     })
   } catch {
@@ -329,6 +353,46 @@ export async function consumeUpload(
 ): Promise<boolean> {
   const { count } = await tx.agentTransfer.deleteMany({
     where: { id, claimedAt },
+  })
+  return count === 1
+}
+
+/**
+ * Keep the URL of an upload in parts, and let it go on taking them: from its
+ * start, given the session, and from every part, so a file that takes more
+ * than a day still arrives. False when the URL is gone.
+ */
+export async function holdUpload(
+  id: string,
+  claimedAt: Date,
+  started?: UploadTransfer
+): Promise<boolean> {
+  const { count } = await prisma.agentTransfer.updateMany({
+    where: { id, claimedAt, kind: 'upload' },
+    data: {
+      expiresAt: new Date(Date.now() + UPLOAD_HOLD_HOURS * 3_600_000),
+      ...(started && { options: started as Prisma.InputJsonValue }),
+    },
+  })
+  return count === 1
+}
+
+/**
+ * `consumeUpload` for a file sent in parts. Joining a large file can outlast
+ * a proxy's patience, so the client may have to ask again for the answer: the
+ * URL takes nothing more, but names its published file a little longer.
+ */
+export async function keepUploaded(
+  tx: Prisma.TransactionClient,
+  id: string,
+  claimedAt: Date
+): Promise<boolean> {
+  const { count } = await tx.agentTransfer.updateMany({
+    where: { id, claimedAt, kind: 'upload' },
+    data: {
+      kind: 'uploaded',
+      expiresAt: new Date(Date.now() + UPLOADED_MINUTES * 60_000),
+    },
   })
   return count === 1
 }

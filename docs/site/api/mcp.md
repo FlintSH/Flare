@@ -45,11 +45,11 @@ Text from a file comes between `<untrusted-data-...>` tags. Pass it to your mode
 
 These tools give you a URL, so files don't have to go through your model:
 
-| Tool                                                                    | Request                                           | How long the URL works                    |
-| ----------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------- |
-| `create_upload_url`                                                     | `POST` with the file as the multipart part `file` | 15 minutes to start one upload            |
-| `read_file` with `download_url: true`, for a file or an archive `entry` | `GET`                                             | 10 minutes, as often as you like          |
-| `export_account`                                                        | `GET`, which can't be resumed                     | 15 minutes to start, as often as you like |
+| Tool                                                                    | Request                                                                                       | How long the URL works                    |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `create_upload_url`                                                     | `POST` with the file as the multipart part `file`, or [in parts](#send-a-large-file-in-parts) | 15 minutes to start one upload            |
+| `read_file` with `download_url: true`, for a file or an archive `entry` | `GET`                                                                                         | 10 minutes, as often as you like          |
+| `export_account`                                                        | `GET`, which can't be resumed                                                                 | 15 minutes to start, as often as you like |
 
 ::: warning Anyone with the URL can get the file
 The URLs work without a token or a password, and the one from `export_account` downloads every file in the account, even private ones. Keep them out of your logs, and watch out for `read_file`: if it can't show a file, it returns a URL without being asked. If a URL gets out, [disconnect the agent or delete its token](../guide/agents#disconnect-an-agent).
@@ -57,7 +57,7 @@ The URLs work without a token or a password, and the one from `export_account` d
 
 Set the file's name, visibility and other options when you create the upload URL. The upload can't change them.
 
-The whole file goes into one request, up to the `max_file_bytes` in the tool's response. If a proxy allows less, [upload in parts](./files#upload-a-large-file-in-parts) over the REST API with an API token.
+The response has two commands for the agent's shell. `curl` sends the whole file in one request, which is fine up to 64 MiB. `parts_command` sends anything larger in parts, so it also gets through a proxy with a limit per request, like Cloudflare's 100 MB. Either way, the file can't be over `max_file_bytes`.
 
 You can also ask for an upload URL with `curl`. The token needs **Agent access** and **Upload files**.
 
@@ -75,6 +75,28 @@ curl -sS "$FLARE_URL/api/mcp" \
 The response is an event stream, and the JSON on its `data:` line has the `upload_url` and a `curl` command. If you copy the command from there, take out the backslashes and put in the path to your file. It exits with 0 even if Flare refuses the file, so look for `"success":true` in its output.
 
 If you don't get a response to an upload, check whether the file is there before you try again. The URL answers `404` whether it's used or expired.
+
+### Send a large file in parts
+
+`parts_command` needs a POSIX shell with `curl`, and room for one part in the temp folder. If a request fails with a `5xx`, it tries again. If the command is stopped, run it again within 24 hours of the last part and it continues where it was. The file must not change in between.
+
+To write your own client, send these requests to the `upload_url`:
+
+1. `POST` a form with the file's `filename` and its `size` in bytes. The response has `data.part_bytes`, currently 64 MiB, and `data.next_part`, the first part that's missing. You can send the same form again later to see where to continue.
+2. `PUT` each part to the URL with `?part=1`, `?part=2` and so on, as the raw body. All of them have `part_bytes` bytes, except the last one.
+3. `POST` a form with `finish=1`. You get the file's links in `data`. If there's no answer, which happens when a proxy won't wait for a large file to be put together, send it again. For five minutes after the file is saved, you get the same links.
+
+```sh
+curl -sS "$UPLOAD_URL" --data-urlencode "filename=backup.zip" -d "size=$(($(wc -c < backup.zip)))"
+split -b 64m backup.zip part.
+curl -sS "$UPLOAD_URL?part=1" -T part.aa
+curl -sS "$UPLOAD_URL?part=2" -T part.ab
+curl -sS "$UPLOAD_URL" -d finish=1
+```
+
+A file can have up to 10,000 parts, or 625 GiB. An `expires_in` counts from the end of the upload.
+
+## Get files out
 
 To download one of your files, even a private one, send these `params` instead. `file` can be an ID, a share link or a path like `/abc123/report.pdf`. The token needs **Agent access** and **Read file contents**.
 

@@ -107,6 +107,7 @@ type Answer = {
   expires_at: string
   max_file_bytes: number
   curl: string
+  parts_command: string
 }
 
 async function call(
@@ -723,6 +724,7 @@ describe('create_upload_url', () => {
     expect(answer.curl).toBe(
       `curl -sS -F "file=@/path/to/file" "${answer.upload_url}"`
     )
+    expect(answer.parts_command).toContain(`u="${answer.upload_url}"\n`)
     expect(answer.max_file_bytes).toBe(100 * KB * KB)
     const row = stored()
     expect(row).toMatchObject({

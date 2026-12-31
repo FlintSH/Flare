@@ -10,6 +10,7 @@ import { checkFileAccess } from '@/lib/files/access'
 import { type DeliveredFile, findFile, serveFile } from '@/lib/files/delivery'
 import { withFileAdmission } from '@/lib/files/stream-guard'
 import { HttpError } from '@/lib/http/errors'
+import { mediaType, readForm } from '@/lib/http/request'
 import { apiResponse } from '@/lib/http/response'
 import { routes } from '@/lib/http/route'
 import { type AgentPrincipal, credentialPrincipal } from '@/lib/mcp/auth'
@@ -19,6 +20,7 @@ import {
   moderationAllowed,
   toolAllowed,
 } from '@/lib/mcp/catalog'
+import { finishParts, receivePart, startParts } from '@/lib/mcp/parts'
 import {
   archiveActor,
   credentialHolds,
@@ -33,6 +35,7 @@ import {
   consumeUpload,
   entryOf,
   findTransfer,
+  keepUploaded,
   modeOf,
   releaseUpload,
   uploadOf,
@@ -358,13 +361,14 @@ export const GET = whileOn(
 function publishCheck(
   transfer: Transfer,
   principal: AgentPrincipal,
-  claimedAt: Date
+  claimedAt: Date,
+  useUp = consumeUpload
 ) {
   const { scopes } = TOOL_CATALOG.create_upload_url
   return async (tx: Prisma.TransactionClient) => {
     if (
       !(await credentialHolds(tx, principal, scopes)) ||
-      !(await consumeUpload(tx, transfer.id, claimedAt))
+      !(await useUp(tx, transfer.id, claimedAt))
     )
       throw new HttpError(
         403,
@@ -373,54 +377,103 @@ function publishCheck(
   }
 }
 
-export const POST = whileOn(
+/** The URL of an upload, and who it was made for if they may still use it. */
+async function uploadHolder(
+  { params }: Context,
+  kinds: TransferKind | TransferKind[] = 'upload'
+) {
+  const transfer = await findTransfer((await params).ticket, kinds)
+  if (!transfer) return { refusal: mcpNotFound() }
+  const principal = await holder(transfer, 'create_upload_url')
+  return principal ? { transfer, principal } : { refusal: refused() }
+}
+
+const uploadContract = {
+  ...uploadRoutes,
+  audit: { action: 'mcp.transfer.upload', category: 'mcp' },
+}
+
+/**
+ * A file sent in parts, for proxies that limit one request: a small form
+ * starts it with `filename` and `size`, each `PUT ?part=N` brings one part and
+ * a form with `finish` publishes it. The URL answers all of them.
+ */
+async function controlParts(request: Request, context: Context) {
+  const form = await readForm(request, { limit: 16 * 1024 })
+  // A client that stopped before it had the answer starts over, so a published
+  // file's URL still says that no part is missing and then names the file.
+  const { transfer, principal, refusal } = await uploadHolder(context, [
+    'upload',
+    'uploaded',
+  ])
+  if (refusal) return refusal
+  return apiResponse(
+    form.has('finish')
+      ? await finishParts(transfer, principal, (claimedAt) =>
+          publishCheck(transfer, principal, claimedAt, keepUploaded)
+        )
+      : await startParts(transfer, principal, form)
+  )
+}
+
+export const PUT = whileOn(
   transfers(
-    async (request, { params }: Context) => {
+    async (request, context: Context) => {
       await rateLimit(request, transferIpLimit())
-      const transfer = await findTransfer((await params).ticket, 'upload')
-      if (!transfer) return mcpNotFound()
-      const principal = await holder(transfer, 'create_upload_url')
-      if (!principal) return refused()
-      if (!hasMultipartBoundary(request))
-        throw new HttpError(
-          400,
-          'Content-Type must be multipart/form-data with a boundary.'
-        )
-      // One request gets the URL, even of two that arrive together.
-      const claimedAt = new Date()
-      if (!(await claimUpload(transfer.id, claimedAt)))
-        throw new HttpError(
-          409,
-          'This upload URL is in use by another upload, or was already used. If that upload fails the URL can be used again; otherwise call create_upload_url for a new one.'
-        )
-      try {
-        await spendLimit(uploadLimiter, transfer.credential)
-        const { options, filename, passwordHash } = uploadOf(transfer)
-        // The URL fixed every option when it was made; the form's fields and
-        // the request's headers and query are not read.
-        return apiResponse(
-          await directUpload(request, principal.user, {
-            options,
-            filename,
-            passwordHash,
-            authorize: publishCheck(transfer, principal, claimedAt),
-          })
-        )
-      } catch (error) {
-        // Nothing was published, or the URL would be gone: give it back, so
-        // the same command can be run again until it expires.
-        await releaseUpload(transfer, claimedAt)
-        throw error
-      }
+      const { transfer, principal, refusal } = await uploadHolder(context)
+      if (refusal) return refusal
+      return apiResponse(await receivePart(request, transfer, principal))
     },
+    // The start and the end are recorded; a large file has thousands of parts.
     {
-      ...uploadRoutes,
-      audit: { action: 'mcp.transfer.upload', category: 'mcp' },
+      ...uploadContract,
+      audit: { ...uploadContract.audit, skipSuccess: true },
     }
   )
 )
 
-const ALLOW_METHODS = 'GET, HEAD, POST'
+export const POST = whileOn(
+  transfers(async (request, context: Context) => {
+    await rateLimit(request, transferIpLimit())
+    if (mediaType(request) === 'application/x-www-form-urlencoded')
+      return controlParts(request, context)
+    const { transfer, principal, refusal } = await uploadHolder(context)
+    if (refusal) return refusal
+    if (!hasMultipartBoundary(request))
+      throw new HttpError(
+        400,
+        'Content-Type must be multipart/form-data with a boundary.'
+      )
+    // One request gets the URL, even of two that arrive together.
+    const claimedAt = new Date()
+    if (!(await claimUpload(transfer.id, claimedAt)))
+      throw new HttpError(
+        409,
+        'This upload URL is in use by another upload, or was already used. If that upload fails the URL can be used again; otherwise call create_upload_url for a new one.'
+      )
+    try {
+      await spendLimit(uploadLimiter, transfer.credential)
+      const { options, filename, passwordHash } = uploadOf(transfer)
+      // The URL fixed every option when it was made; the form's fields and
+      // the request's headers and query are not read.
+      return apiResponse(
+        await directUpload(request, principal.user, {
+          options,
+          filename,
+          passwordHash,
+          authorize: publishCheck(transfer, principal, claimedAt),
+        })
+      )
+    } catch (error) {
+      // Nothing was published, or the URL would be gone: give it back, so
+      // the same command can be run again until it expires.
+      await releaseUpload(transfer, claimedAt)
+      throw error
+    }
+  }, uploadContract)
+)
+
+const ALLOW_METHODS = 'GET, HEAD, POST, PUT'
 
 export const OPTIONS = whileOn(
   async () =>
@@ -445,8 +498,4 @@ const methodNotAllowed = whileOn(
   )
 )
 
-export {
-  methodNotAllowed as PUT,
-  methodNotAllowed as PATCH,
-  methodNotAllowed as DELETE,
-}
+export { methodNotAllowed as PATCH, methodNotAllowed as DELETE }

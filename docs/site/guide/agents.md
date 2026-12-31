@@ -20,7 +20,7 @@ An agent on your computer, like Claude Code, Codex, Cursor or the ChatGPT deskto
 | Claude on the web or desktop | A public HTTPS address on port 443. On Team and Enterprise, an Owner has to add the server.                                          |
 | ChatGPT on the web           | A public HTTPS address. Custom servers are available in Business, Enterprise and Edu workspaces, where an admin adds or allows them. |
 
-An agent that can't run commands, like Claude or ChatGPT in the browser, can only upload small files: up to 256 KB of text or 64 KB of anything else.
+An agent that can't run commands, like Claude or ChatGPT in the browser, can only upload small files: up to 256 KB of text or 64 KB of anything else. One that can run commands uploads files as large as [your limit](./uploading#size-and-quota), even through a proxy like Cloudflare that only lets 100 MB through at a time.
 
 If your agent gets a `404` or says there's no sign-in, check that the MCP server is on and that the agent has exactly the address Flare shows. If both are right, the proxy in front of Flare probably doesn't [pass on `/.well-known/`](../hosting/reverse-proxy#what-the-proxy-must-leave-alone).
 
