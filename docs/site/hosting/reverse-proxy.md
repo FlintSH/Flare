@@ -82,12 +82,13 @@ Never add a rule that caches everything or overrides Flare's `Cache-Control` hea
 
 Caddy has no size or time limit unless you set one. Cloudflare stops at 100 MB on the Free and Pro plans.
 
-| You upload with                 | Size limit you need                                                                                                                         |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| The browser                     | 6 MB. Flare sends large files in parts, down to 5 MB if the proxy refuses more.                                                             |
-| ShareX, agents and most scripts | More than your largest file, which they send in one piece. A script can also [send it in parts](../api/files#upload-a-large-file-in-parts). |
+| You upload with         | Size limit you need                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| The browser             | 6 MB. Flare sends large files in parts, down to 5 MB if the proxy refuses more.                                                             |
+| Agents                  | 68 MB. They send files over 64 MiB in parts.                                                                                                |
+| ShareX and most scripts | More than your largest file, which they send in one piece. A script can also [send it in parts](../api/files#upload-a-large-file-in-parts). |
 
-If nginx answers with a `413`, raise `client_max_body_size` (1 MB if you leave it out). The `110m` above fits Flare's [default limit of 100 MB](./storage#limits-and-quotas). For larger files, raise both.
+If nginx answers with a `413`, raise `client_max_body_size` (1 MB if you leave it out). The `110m` above fits Flare's [default limit of 100 MB](./storage#limits-and-quotas). For larger files from ShareX and scripts, raise both.
 
 Making or unpacking an archive can take two minutes. nginx normally hangs up after 60 seconds without an answer, which cancels the archive and gets you a `504`. That's what `proxy_read_timeout 300s` is for.
 

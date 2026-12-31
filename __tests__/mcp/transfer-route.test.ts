@@ -2276,15 +2276,15 @@ describe('transfer route and publish-check hardening', () => {
       at(secret)
     )
     expect(opt.status).toBe(204)
-    expect(opt.headers.get('allow')).toBe('GET, HEAD, POST')
+    expect(opt.headers.get('allow')).toBe('GET, HEAD, POST, PUT')
 
-    for (const method of ['PUT', 'PATCH', 'DELETE'] as const) {
+    for (const method of ['PATCH', 'DELETE'] as const) {
       const res = await handlers[method]!(
         new Request(url(secret), { method }),
         at(secret)
       )
       expect(res.status).toBe(405)
-      expect(res.headers.get('allow')).toBe('GET, HEAD, POST')
+      expect(res.headers.get('allow')).toBe('GET, HEAD, POST, PUT')
     }
   })
 
