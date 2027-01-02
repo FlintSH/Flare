@@ -599,4 +599,17 @@ describe('upload profile tag ownership', () => {
     expect(response.status).toBe(409)
     expect(database.uploadProfile.findUniqueOrThrow).not.toHaveBeenCalled()
   })
+
+  it('rejects null bytes in profile names and references before touching the database', async () => {
+    for (const bad of [
+      { name: 'bad\0profile', options: {} },
+      { name: 'Clean', options: { folderId: 'bad\0folder' } },
+      { name: 'Clean', options: { tagIds: ['bad\0tag'] } },
+    ]) {
+      expect((await create(bad)).status).toBe(400)
+      expect((await edit(bad)).status).toBe(400)
+    }
+    expect(database.uploadProfile.create).not.toHaveBeenCalled()
+    expect(database.uploadProfile.updateMany).not.toHaveBeenCalled()
+  })
 })

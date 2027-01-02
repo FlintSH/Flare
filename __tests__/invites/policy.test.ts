@@ -84,6 +84,8 @@ describe('invite policy', () => {
     ).toMatchObject({ note: 'For Sam', maxUses: null, expiresInHours: null })
     for (const input of [
       { note: 'x'.repeat(101) },
+      { note: 'bad\0note' },
+      { roleIds: ['bad\0role'] },
       { maxUses: 0 },
       { maxUses: 1001 },
       { maxUses: 1.5 },

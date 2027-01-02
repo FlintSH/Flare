@@ -18,15 +18,27 @@ import {
  * Reading them leaves out a field this version doesn't know; a known field
  * with a bad value is refused.
  */
+const noNullBytes = (value: string) => !value.includes('\0')
+const NO_NULL_MESSAGE = 'Must not contain NUL bytes'
+
 export const uploadProfileOptionsSchema = z.object({
   visibility: z.enum(['PUBLIC', 'PRIVATE']).optional(),
   expiration: z.enum(['DISABLED', 'HOUR', 'DAY', 'WEEK', 'MONTH']).optional(),
   expiryAction: z.enum(['DELETE', 'SET_PRIVATE']).optional(),
   randomizeFileUrls: z.boolean().optional(),
   shareStyle: z.enum(['minimal', 'framed', 'delivery']).optional(),
-  tagIds: z.array(z.string().min(1).max(100)).max(PROFILE_TAG_LIMIT).optional(),
+  tagIds: z
+    .array(z.string().min(1).max(100).refine(noNullBytes, NO_NULL_MESSAGE))
+    .max(PROFILE_TAG_LIMIT)
+    .optional(),
   /** The folder uploads go in. Null is no folder, whatever a lower layer saves. */
-  folderId: z.string().min(1).max(128).nullable().optional(),
+  folderId: z
+    .string()
+    .min(1)
+    .max(128)
+    .refine(noNullBytes, NO_NULL_MESSAGE)
+    .nullable()
+    .optional(),
 })
 
 /**
@@ -49,7 +61,12 @@ export const savedUploadOptionsSchema = z.strictObject(
 )
 
 export const uploadProfileInputSchema = z.strictObject({
-  name: z.string().trim().min(1).max(PROFILE_NAME_MAX_LENGTH),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(PROFILE_NAME_MAX_LENGTH)
+    .refine(noNullBytes, NO_NULL_MESSAGE),
   options: savedUploadOptionsSchema,
 })
 

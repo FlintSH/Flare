@@ -11,9 +11,21 @@ const permissionSchema = z.custom<Permission>(
 const positionField = (min: number) =>
   z.number().int().min(min).max(ROLE_LIMITS.position.max)
 
+const noNullBytes = (value: string) => !value.includes('\0')
+const NO_NULL_MESSAGE = 'Must not contain NUL bytes'
+
 const roleFields = z.strictObject({
-  name: z.string().trim().min(1).max(ROLE_LIMITS.name),
-  description: z.string().trim().max(ROLE_LIMITS.description),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(ROLE_LIMITS.name)
+    .refine(noNullBytes, NO_NULL_MESSAGE),
+  description: z
+    .string()
+    .trim()
+    .max(ROLE_LIMITS.description)
+    .refine(noNullBytes, NO_NULL_MESSAGE),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a six-digit hex color'),
   position: positionField(ROLE_LIMITS.position.min),
   permissions: z
