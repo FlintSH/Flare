@@ -12,6 +12,7 @@ import {
   S3Client,
   type S3ServiceException,
   UploadPartCommand,
+  UploadPartCopyCommand,
 } from '@aws-sdk/client-s3'
 import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
@@ -40,6 +41,7 @@ import type {
   S3Config,
   StorageObjectInfo,
   StorageProvider,
+  StoredEdit,
 } from '../types'
 
 const logger = createLogger('s3')
@@ -54,6 +56,12 @@ export function uploadPartSize(sizeHint: number): number {
   const needed = Math.ceil(sizeHint / (MAX_UPLOAD_PARTS * 0.9))
   return Math.max(MIN_PART_SIZE, Math.ceil(needed / 1024 / 1024) * 1024 * 1024)
 }
+
+/** `overwrite` sends this much again around a change, and S3 copies the rest. */
+const EDIT_WINDOW = 8 * 1024 * 1024
+/** In windows: 256 MiB, which S3 copies well within a request's time. */
+const COPY_WINDOWS = 32
+const OVERWRITE_QUEUE = 8
 
 /** Parts in flight at once: four, fewer as parts grow, so their buffers stay near 64 MiB. */
 const UPLOAD_BUDGET = 64 * 1024 * 1024
@@ -341,6 +349,112 @@ export class S3StorageProvider implements StorageProvider {
     }
 
     return { size, head }
+  }
+
+  /**
+   * S3 can't change an object, only replace it. The parts without a change are
+   * copied within the bucket, so a long video doesn't travel through Flare.
+   */
+  async overwrite(
+    path: string,
+    {
+      mimeType,
+      size,
+      edits,
+    }: { mimeType: string; size: number; edits: StoredEdit[] },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const edited = async (start: number, end: number) => {
+      const body = await this.getFileStream(
+        path,
+        { start, end: end - 1 },
+        signal
+      )
+      const chunks: Buffer[] = []
+      for await (const chunk of body) chunks.push(chunk)
+      const bytes = Buffer.concat(chunks)
+      if (bytes.length !== end - start)
+        throw new Error('S3 answered too little')
+      for (const { at, bytes: change } of edits) {
+        const from = Math.max(start - at, 0)
+        if (at < end && from < change.length)
+          change.copy(bytes, Math.max(at - start, 0), from)
+      }
+      return bytes
+    }
+    // Too small for parts: all but the last need 5 MiB.
+    if (size <= EDIT_WINDOW * 2)
+      return this.uploadFile(await edited(0, size), path, mimeType)
+
+    const changed = new Set<number>()
+    for (const { at, bytes } of edits)
+      for (
+        let window = Math.floor(at / EDIT_WINDOW);
+        window * EDIT_WINDOW < at + bytes.length;
+        window++
+      )
+        changed.add(window)
+    const pieces: { start: number; end: number; copy: boolean }[] = []
+    for (let window = 0; window * EDIT_WINDOW < size;) {
+      const first = window++
+      const copy = !changed.has(first)
+      while (
+        copy &&
+        window - first < COPY_WINDOWS &&
+        !changed.has(window) &&
+        window * EDIT_WINDOW < size
+      )
+        window++
+      pieces.push({
+        start: first * EDIT_WINDOW,
+        end: Math.min(window * EDIT_WINDOW, size),
+        copy,
+      })
+    }
+
+    const key = path.replace(/^\/+/, '').replace(/^uploads\//, '')
+    const source = `${this.bucket}/${key.split('/').map(encodeURIComponent).join('/')}`
+    const uploadId = await this.initializeMultipartUpload(path, mimeType)
+    const send = async (index: number) => {
+      signal?.throwIfAborted()
+      const { start, end, copy } = pieces[index]
+      const PartNumber = index + 1
+      if (!copy) {
+        const part = await edited(start, end)
+        const { ETag } = await this.uploadPart(path, uploadId, PartNumber, part)
+        return { ETag, PartNumber }
+      }
+      const answer = await this.client.send(
+        new UploadPartCopyCommand({
+          Bucket: this.bucket,
+          Key: key,
+          UploadId: uploadId,
+          PartNumber,
+          CopySource: source,
+          CopySourceRange: `bytes=${start}-${end - 1}`,
+        }),
+        { abortSignal: signal }
+      )
+      const ETag = answer.CopyPartResult?.ETag
+      if (!ETag) throw new Error('Missing ETag in part copy response')
+      return { ETag, PartNumber }
+    }
+    try {
+      const parts: { ETag: string; PartNumber: number }[] = []
+      let index = 0
+      const worker = async () => {
+        while (index < pieces.length) parts.push(await send(index++))
+      }
+      const workers = await Promise.allSettled(
+        Array.from({ length: OVERWRITE_QUEUE }, worker)
+      )
+      const failed = workers.find((result) => result.status === 'rejected')
+      if (failed) throw failed.reason
+      await this.completeMultipartUpload(path, uploadId, parts)
+    } catch (error) {
+      await this.abortMultipartUpload(path, uploadId).catch(() => {})
+      throw error
+    }
   }
 
   async deleteFile(path: string, signal?: AbortSignal): Promise<void> {

@@ -10,6 +10,7 @@ Flare is a free, open-source file host that runs on your own server with a Postg
 ## Share
 
 - [Files and folders](./guide/uploading), up to 100 MB a file by default
+- [The GPS location is removed](./guide/uploading#where-a-photo-was-taken) from photos and videos you upload
 - Setups for [ShareX, iTake, Flameshot and Spectacle](./guide/screenshot-tools), plus [an Android app](./guide/screenshot-tools#ember-on-android) and a Bash script
 - [Public, private and password-protected files](./guide/sharing#who-can-open-a-file), which Flare can delete on a date you choose
 - [A page for each file](./guide/sharing#what-the-other-side-sees), which shows images, video, audio, PDFs, CSV files, code and archives

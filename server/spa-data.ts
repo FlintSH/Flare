@@ -75,6 +75,7 @@ import {
 import { isSetupComplete, pageSetupStatus } from '@/lib/setup/status'
 import { listTags } from '@/lib/tags/manage'
 import { storageQuotaBytes } from '@/lib/uploads/capacity'
+import { readUploadPreferences } from '@/lib/uploads/location/preference'
 import { ownFolder, savedUploadSettings } from '@/lib/uploads/saved-settings'
 import { findUserSummary } from '@/lib/users/admin'
 import { bytesToMB, formatFileSize } from '@/lib/utils'
@@ -757,6 +758,8 @@ export async function loadSpaBootstrap(
           formattedUsed,
           usagePercentage,
           initialEmbed: readPersonalEmbed(user.preferences),
+          initialRemoveLocation: readUploadPreferences(user.preferences)
+            .removeLocation,
           invitesInUsers,
           uploadBase: saved?.effective,
           appearance: {

@@ -176,6 +176,35 @@ describeMatrix(
           origin: EVIL_CORS_ORIGIN,
         })
       ).toBe(403)
+      // Whether uploads keep their location is the account's own choice
+      const location = '/api/profile/upload-preferences'
+      currentSession = null
+      expect(await status('GET', location, { token: ownerToken })).toBe(401)
+      expect(
+        await status('PATCH', location, {
+          json: { removeLocation: false },
+          token: ownerToken,
+        })
+      ).toBe(401)
+      currentSession = sessionFor(world.users.owner, DEFAULT_PERMISSIONS)
+      expect(
+        await status('PATCH', location, {
+          json: { removeLocation: false },
+          origin: EVIL_CORS_ORIGIN,
+        })
+      ).toBe(403)
+      expect((await (await send('GET', location)).json()).data).toEqual({
+        removeLocation: true,
+      })
+      expect(
+        await status('PATCH', location, { json: { removeLocation: 'no' } })
+      ).toBe(400)
+      expect(
+        await status('PATCH', location, { json: { removeLocation: false } })
+      ).toBe(200)
+      expect((await (await send('GET', location)).json()).data).toEqual({
+        removeLocation: false,
+      })
       expect(
         await status('GET', '/api/profile/upload-token', { token: ownerToken })
       ).toBe(401)

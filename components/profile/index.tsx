@@ -45,6 +45,7 @@ import { ProfileSecurity } from './security/profile-security'
 import { ProfileSessions } from './security/profile-sessions'
 import { SignInSecurity } from './security/sign-in-security'
 import { ProfileStorage } from './storage/profile-storage'
+import { LocationRemoval } from './uploads/location-removal'
 
 const SectionFallback = () => <Skeleton className="h-48 w-full rounded-xl" />
 
@@ -67,6 +68,7 @@ export function ProfileClient({
   formattedUsed,
   usagePercentage,
   initialEmbed,
+  initialRemoveLocation,
   appearance,
   invitesInUsers,
   uploadBase,
@@ -150,10 +152,15 @@ export function ProfileClient({
             </Card>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Your role can’t change upload settings.
+              Your role can’t change upload profiles.
             </p>
           )}
         </Suspense>
+        <PermissionGate permission="files.upload">
+          <Card id="upload-location" className="scroll-mt-28 p-4 sm:p-6">
+            <LocationRemoval initial={initialRemoveLocation} />
+          </Card>
+        </PermissionGate>
       </PreferencesPanel>
 
       <PreferencesPanel active={displayedSection === 'integrations'}>
@@ -306,7 +313,7 @@ function profileSections(
 
   const visibleSections = sections.filter((section) =>
     section.id === 'uploads'
-      ? profiles || (can('files.upload') && editProfile)
+      ? profiles || can('files.upload')
       : section.id === 'embeds'
         ? can('files.share')
         : section.id === 'integrations'

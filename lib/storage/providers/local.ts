@@ -35,6 +35,7 @@ import type {
   RangeOptions,
   StorageObjectInfo,
   StorageProvider,
+  StoredEdit,
 } from '../types'
 import { untilAborted } from '../unanswered'
 
@@ -510,6 +511,22 @@ export class LocalStorageProvider implements StorageProvider {
     const dir = fullPath.substring(0, fullPath.lastIndexOf('/'))
     await mkdir(dir, { recursive: true })
     await writeFile(fullPath, file)
+  }
+
+  async overwrite(
+    path: string,
+    { edits }: { edits: StoredEdit[] },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const file = await open(workingPath(validateStoragePath(path)), 'r+')
+    try {
+      for (const { at, bytes } of edits) {
+        signal?.throwIfAborted()
+        await file.write(bytes, 0, bytes.length, at)
+      }
+    } finally {
+      await file.close()
+    }
   }
 
   async deleteFile(path: string, signal?: AbortSignal): Promise<void> {

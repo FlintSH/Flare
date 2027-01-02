@@ -14,6 +14,7 @@ import {
   prepareUploadDestination,
 } from './finalize'
 import { uploadLinks } from './links'
+import { removesLocation } from './location/preference'
 import {
   UploadError,
   applyUploadOverrides,
@@ -83,6 +84,7 @@ export async function directUpload(
       storageProvider: storage,
       maxBytes: capacity.fileBytes,
       quotaLimitBytes: capacity.quotaBytes,
+      removeLocation: () => removesLocation(user.id),
       onLateCleanup: (latePath) => {
         void cleanupUncommittedUpload(storage, latePath)
       },

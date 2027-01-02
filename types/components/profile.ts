@@ -23,6 +23,7 @@ export interface ProfileClientProps {
   formattedUsed: string
   usagePercentage: number
   initialEmbed: PersonalEmbed
+  initialRemoveLocation: boolean
   /** The published instance appearance that embeds are written from. */
   appearance: Pick<AppearanceDocument, 'brand' | 'sharing'>
   /** This person manages invites in Users › Invites, so Profile has none. */

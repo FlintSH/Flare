@@ -36,6 +36,8 @@ const mocks = vi.hoisted(() => ({
   storageForTarget: vi.fn(),
   s3: { accessKeyId: 'old', secretAccessKey: 'old' },
   finalizeUpload: vi.fn(),
+  uploadHead: vi.fn(),
+  removeUploadLocation: vi.fn(),
   enqueueUploadProcessing: vi.fn(),
   resolveUploadOptions: vi.fn(),
 }))
@@ -137,6 +139,8 @@ vi.mock('@/lib/storage/targets', () => ({
 vi.mock('@/lib/uploads/finalize', () => ({
   enqueueUploadProcessing: mocks.enqueueUploadProcessing,
   finalizeUpload: mocks.finalizeUpload,
+  removeUploadLocation: mocks.removeUploadLocation,
+  uploadHead: mocks.uploadHead,
   prepareUploadDestination: vi.fn(async (_user, filename: string) => ({
     filePath: `uploads/alice/uuid/${filename}`,
     urlPath: `/alice/${filename}`,
@@ -226,6 +230,8 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     })
     mocks.abortMultipartUpload.mockResolvedValue(undefined)
     mocks.finalizeUpload.mockReset()
+    mocks.uploadHead.mockResolvedValue(Buffer.alloc(0))
+    mocks.removeUploadLocation.mockReset().mockResolvedValue(undefined)
     mocks.completeMultipartUpload.mockResolvedValue(undefined)
     mocks.deleteFile.mockResolvedValue(undefined)
     mocks.getFileSize.mockResolvedValue(100)
@@ -331,6 +337,58 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     expect((await repeated).id).toBe('file-1')
     expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
     expect(mocks.finalizeUpload).toHaveBeenCalledTimes(1)
+  })
+
+  describe('the location of a photo or video', () => {
+    const id = 'located1'
+    const video = async () => {
+      mocks.uploadHead.mockResolvedValue(Buffer.from('\0\0\0\x18ftypisom'))
+      mocks.storageKind = 's3'
+      const seeded = await seedSession(id, { storageTarget: s3Target })
+      mocks.finalizeUpload.mockImplementation(publishes(seeded.metadata))
+      return seeded
+    }
+
+    it('goes after the join and before the transaction that publishes', async () => {
+      const { chunks } = await video()
+      mocks.removeUploadLocation.mockImplementation(async () => {
+        expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
+        expect(mocks.finalizeUpload).not.toHaveBeenCalled()
+        // Waits for the lock, which the removal doesn't hold.
+        await chunks.touchUploadSession(user, id)
+      })
+      const file = await chunks.completeChunkUpload(user, id, complete)
+      expect(file.id).toBe('file-1')
+      expect(mocks.removeUploadLocation).toHaveBeenCalledTimes(1)
+      expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
+      expect(mocks.finalizeUpload.mock.calls[0][0].locationRemoved).toBe(true)
+    })
+
+    it('keeps the file unpublished for a retry when storage fails', async () => {
+      const { chunks } = await video()
+      mocks.removeUploadLocation.mockRejectedValueOnce(new Error('no answer'))
+      await expect(
+        chunks.completeChunkUpload(user, id, complete)
+      ).rejects.toThrow('no answer')
+      expect(mocks.finalizeUpload).not.toHaveBeenCalled()
+      expect(mocks.deleteFile).not.toHaveBeenCalled()
+      const file = await chunks.completeChunkUpload(user, id, complete)
+      expect(file.id).toBe('file-1')
+      expect(mocks.completeMultipartUpload).toHaveBeenCalledTimes(1)
+    })
+
+    it('deletes a file it refuses', async () => {
+      const { HttpError } = await import('@/lib/http/errors')
+      const { chunks, metadata } = await video()
+      mocks.removeUploadLocation.mockRejectedValueOnce(
+        new HttpError(400, 'Too much')
+      )
+      await expect(
+        chunks.completeChunkUpload(user, id, complete)
+      ).rejects.toThrow('Too much')
+      expect(mocks.finalizeUpload).not.toHaveBeenCalled()
+      expect(mocks.deleteFile).toHaveBeenCalledWith(metadata.fileKey)
+    })
   })
 
   it('reports a finished upload when the bucket forgot its parts before they are published', async () => {
@@ -1209,6 +1267,7 @@ describe('chunked upload concurrency & cleanup invariants', () => {
     } as unknown as StorageProvider
 
     const result = await parseSingleFileUpload({
+      removeLocation: async () => true,
       req: new Request('https://flare.test/api/files', {
         method: 'POST',
         headers: {

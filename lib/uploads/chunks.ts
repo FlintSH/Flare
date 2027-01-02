@@ -39,6 +39,7 @@ import { assertFits, uploadCapacity } from './capacity'
 import { MAX_UPLOAD_PARTS, PROXY_MAX_PART_BYTES } from './defaults'
 import { uploadDisplayName } from './display-name'
 import { uploadLinks } from './links'
+import { mayHaveLocation } from './location/scan'
 import {
   UploadError,
   applyUploadOverrides,
@@ -933,7 +934,12 @@ async function joinAndPublish(
     authorize?: (tx: Prisma.TransactionClient) => Promise<void>
   }
 ): Promise<File> {
-  const { enqueueUploadProcessing, finalizeUpload } = await loadPublishing()
+  const {
+    enqueueUploadProcessing,
+    finalizeUpload,
+    removeUploadLocation,
+    uploadHead,
+  } = await loadPublishing()
   const where = { userId: user.id, path: metadata.fileKey }
   const published = await prisma.file.findFirst({ where })
   if (published) return published
@@ -956,79 +962,113 @@ async function joinAndPublish(
     metadata = await beginLocalJoin(user, id, parts)
     if (metadata.assembly !== 'joined') await join()
   }
-  const result = await withUploadLock(id, async (transaction) => {
-    const existing = await transaction.file.findFirst({ where })
-    if (existing) return { file: existing, created: false }
-    // A previous process may have stopped between the commit and marking
-    // the session complete. Bytes waiting for deletion aren't a failed join.
-    if (
-      await transaction.storageDeletion.findFirst({
-        where: { ownerId: user.id, path: metadata.fileKey },
-        select: { id: true },
-      })
-    )
-      throw new UploadError('Upload not found.', 404)
-    let fresh: UploadMetadata | undefined
-    try {
-      // Refuses an upload cancelled while its parts were joined.
-      fresh = await requireUploadMetadata(user, id, transaction)
-      if (storage.kind !== 'local' && fresh.assembly !== 'joined') await join()
-      // The join survives a failed database commit. A successful join also
-      // consumes the parts even if the following size check times out.
-      let assembled = metadata.assembly === 'joined'
-      if (!assembled && !joinError) {
-        await recordAssembly(id, metadata, fresh, parts)
-        assembled = true
-      }
-      const deadline = AbortSignal.timeout(60_000)
-      const size = await storage
-        .getFileSize(metadata.fileKey, deadline)
-        .catch((error) => {
-          throw joinError ?? error
+  const file = {
+    user,
+    storage,
+    filePath: metadata.fileKey,
+    mimeType: metadata.mimeType,
+    size: metadata.totalSize,
+  }
+  let head: Buffer | undefined
+  let refused: HttpError | undefined
+  /** Null for a photo or video, whose location goes before it is published. */
+  const publish = () =>
+    withUploadLock(id, async (transaction) => {
+      const existing = await transaction.file.findFirst({ where })
+      if (existing) return { file: existing, created: false }
+      // A previous process may have stopped between the commit and marking
+      // the session complete. Bytes waiting for deletion aren't a failed join.
+      if (
+        await transaction.storageDeletion.findFirst({
+          where: { ownerId: user.id, path: metadata.fileKey },
+          select: { id: true },
         })
-      if (size !== metadata.totalSize)
-        throw new UploadError(
-          'Uploaded size does not match the declared file size.'
-        )
-      // The storage reply may have been lost after the object was written,
-      // or local recovery may have observed the placed object before saving.
-      if (!assembled || fresh.assembly !== 'joined')
-        await recordAssembly(id, metadata, fresh, parts)
-      const file = await finalizeUpload({
-        user,
-        storage,
-        transaction,
-        filePath: metadata.fileKey,
-        urlPath: metadata.urlPath,
-        displayName: metadata.filename,
-        mimeType: metadata.mimeType,
-        size,
-        signal: deadline,
-        // Downloads read the active storage, which may have changed while the
-        // parts were joined.
-        authorize: async (tx) => {
-          const { provider, s3 } = (await readConfig(tx)).settings.general
-            .storage
-          const active: StorageTarget =
-            provider === 's3' ? s3StorageTarget(s3) : { provider }
-          if (!sameStorageTarget(storage.target, active)) throw storageChanged()
-          await settings.authorize?.(tx)
-        },
-        options: settings.options,
-        passwordHash: settings.passwordHash,
-      })
-      return { file, created: true }
-    } catch (error) {
-      // Only a refusal gives the file up, still under the lock. After any
-      // other failure, completing again publishes it.
-      if (error instanceof HttpError && error.status < 500) {
-        if (fresh?.assembly === 'joined')
-          await saveUploadMetadata(id, { ...fresh, lastActivity: 0 })
-        await storage.deleteFile(metadata.fileKey).catch(() => {})
+      )
+        throw new UploadError('Upload not found.', 404)
+      let fresh: UploadMetadata | undefined
+      try {
+        // Refuses an upload cancelled while its parts were joined.
+        fresh = await requireUploadMetadata(user, id, transaction)
+        if (refused) throw refused
+        if (storage.kind !== 'local' && fresh.assembly !== 'joined')
+          await join()
+        // The join survives a failed database commit. A successful join also
+        // consumes the parts even if the following size check times out.
+        let assembled = metadata.assembly === 'joined'
+        if (!assembled && !joinError) {
+          await recordAssembly(id, metadata, fresh, parts)
+          assembled = true
+        }
+        const deadline = AbortSignal.timeout(60_000)
+        const size = await storage
+          .getFileSize(metadata.fileKey, deadline)
+          .catch((error) => {
+            throw joinError ?? error
+          })
+        if (size !== metadata.totalSize)
+          throw new UploadError(
+            'Uploaded size does not match the declared file size.'
+          )
+        // The storage reply may have been lost after the object was written,
+        // or local recovery may have observed the placed object before saving.
+        if (!assembled || fresh.assembly !== 'joined')
+          await recordAssembly(id, metadata, fresh, parts)
+        if (!head) {
+          head = await uploadHead(storage, file.filePath, size, deadline)
+          if (mayHaveLocation(head)) {
+            metadata = fresh
+            return null
+          }
+        }
+        const created = await finalizeUpload({
+          ...file,
+          head,
+          locationRemoved: true,
+          transaction,
+          urlPath: metadata.urlPath,
+          displayName: metadata.filename,
+          signal: deadline,
+          // Downloads read the active storage, which may have changed while the
+          // parts were joined.
+          authorize: async (tx) => {
+            const { provider, s3 } = (await readConfig(tx)).settings.general
+              .storage
+            const active: StorageTarget =
+              provider === 's3' ? s3StorageTarget(s3) : { provider }
+            if (!sameStorageTarget(storage.target, active))
+              throw storageChanged()
+            await settings.authorize?.(tx)
+          },
+          options: settings.options,
+          passwordHash: settings.passwordHash,
+        })
+        return { file: created, created: true }
+      } catch (error) {
+        // Only a refusal gives the file up, still under the lock. After any
+        // other failure, completing again publishes it.
+        if (error instanceof HttpError && error.status < 500) {
+          if (fresh?.assembly === 'joined')
+            await saveUploadMetadata(id, { ...fresh, lastActivity: 0 })
+          await storage.deleteFile(metadata.fileKey).catch(() => {})
+        }
+        throw error
       }
-      throw error
-    }
-  }).catch(async (error) => {
+    })
+  // A long video in a bucket is copied for this, which can take minutes. That
+  // is too long for a transaction.
+  const publishWithoutLocation = async () => {
+    const done = await publish()
+    if (done) return done
+    const signal = AbortSignal.timeout(60_000 + Math.ceil(file.size / 5000))
+    await removeUploadLocation({ ...file, signal }, head!).catch(
+      (error: unknown) => {
+        if (!(error instanceof HttpError)) throw error
+        refused = error
+      }
+    )
+    return (await publish())!
+  }
+  const result = await publishWithoutLocation().catch(async (error) => {
     // The commit may have gone through although its answer was lost.
     const file = await prisma.file.findFirst({ where })
     if (!file) throw error

@@ -35,6 +35,9 @@ import { bytesToMB } from '@/lib/utils/size'
 
 import { assertFits, uploadCapacity } from './capacity'
 import { TYPE_CHECK_BYTES } from './defaults'
+import { removesLocation } from './location/preference'
+import { removeStoredLocation } from './location/remove'
+import { mayHaveLocation } from './location/scan'
 import { UploadError } from './options'
 import { findOwnedProfile } from './profiles'
 import { publishState } from './publish-state'
@@ -67,6 +70,8 @@ type UploadInput = {
   size: number
   /** The first `TYPE_CHECK_BYTES` stored; read back from storage when not given. */
   head?: Buffer
+  /** Its location was already looked for on the way to storage. */
+  locationRemoved?: boolean
   options: ResolvedUploadOptions
   passwordHash?: string | null
   isPaste?: boolean
@@ -89,6 +94,51 @@ type PreparedUpload = UploadInput & {
   [validatedUpload]: true
 }
 
+/** The start of a stored file, which shows what it is. */
+export async function uploadHead(
+  storage: StorageProvider,
+  filePath: string,
+  size: number,
+  signal?: AbortSignal
+): Promise<Buffer> {
+  // S3 rejects a byte-range request for an empty object with HTTP 416.
+  if (size === 0) return Buffer.alloc(0)
+  const head = await storage.getFileStream(
+    filePath,
+    { start: 0, end: TYPE_CHECK_BYTES - 1 },
+    signal
+  )
+  return (
+    (await readBoundedStream(head, {
+      idleMs: 30_000,
+      maxBytes: TYPE_CHECK_BYTES,
+      truncate: true,
+      signal,
+    })) ?? Buffer.alloc(0)
+  )
+}
+
+/**
+ * Takes the location out of an upload that was stored in parts, before the
+ * transaction that publishes it: a long video in a bucket is copied for that.
+ */
+export async function removeUploadLocation(
+  input: Pick<
+    UploadInput,
+    'user' | 'storage' | 'filePath' | 'mimeType' | 'size' | 'signal'
+  >,
+  head: Buffer
+) {
+  const { user, storage, filePath, mimeType, size, signal } = input
+  if (mayHaveLocation(head))
+    await removeStoredLocation(
+      storage,
+      { filePath, mimeType, size },
+      () => removesLocation(user.id),
+      signal
+    )
+}
+
 /** Validate stored bytes before opening a transaction that publishes a batch. */
 export async function prepareUpload(
   input: UploadInput
@@ -96,22 +146,8 @@ export async function prepareUpload(
   const { storage, filePath, mimeType, size, options } = input
   if (!Number.isSafeInteger(size) || size < 0)
     throw new UploadError('Invalid file size.')
-  let sample: Buffer = input.head ?? Buffer.alloc(0)
-  // S3 rejects a byte-range request for an empty object with HTTP 416.
-  if (size > 0 && !input.head) {
-    const head = await storage.getFileStream(
-      filePath,
-      { start: 0, end: TYPE_CHECK_BYTES - 1 },
-      input.signal
-    )
-    sample =
-      (await readBoundedStream(head, {
-        idleMs: 30_000,
-        maxBytes: TYPE_CHECK_BYTES,
-        truncate: true,
-        signal: input.signal,
-      })) ?? Buffer.alloc(0)
-  }
+  const sample =
+    input.head ?? (await uploadHead(storage, filePath, size, input.signal))
   const normalizedClaim =
     mimeType.split(';', 1)[0]?.trim().toLowerCase() || UNNAMED_TYPE
   const type = await validateFileType(sample, normalizedClaim)
@@ -126,6 +162,7 @@ export async function prepareUpload(
   const resolvedMimeType = adoptUnnamed || type.preferredType || mimeType
   // Whoever uploads in the browser sees it in the library next.
   if (input.user.credential === 'session') expectThumbnail(resolvedMimeType)
+  if (!input.locationRemoved) await removeUploadLocation(input, sample)
   const passwordHash =
     input.passwordHash !== undefined
       ? input.passwordHash

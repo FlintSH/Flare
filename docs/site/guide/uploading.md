@@ -1,6 +1,6 @@
 ---
 title: Uploading files
-description: How big a file can be, what its link is called, and which settings an upload gets.
+description: How big a file can be, what its link is called, what happens to a photo's location, and which settings an upload gets.
 ---
 
 # Uploading files
@@ -26,6 +26,19 @@ Anyone with one of your links can [guess the links of your other public files](.
 A **Vanity URL** in **Profile → Account** puts a name you choose in place of the ID, but only in the links you get right after an upload. Links you copy later in **Files** still have the ID.
 
 Choose a name you'll want to keep. When you change or clear it, every link with the old name breaks, and Flare doesn't warn you. You can only repair them by taking the old name back before somebody else does.
+
+## Where a photo was taken
+
+Phones save the place in every photo and video. Flare takes it out while you upload, whether you use the page, a tool or an [agent](./agents), and when you unpack an archive in Flare. The picture, its quality and everything else the camera saved, like the date, stay as they were. Only some edited PNGs lose the camera's other data too, because it's packed together with the place.
+
+To keep the place, turn off **Remove location from photos and videos** under **Profile → Uploads**. It applies to your account's new uploads. Files you already have don't change either way: to take the place out of one, download it and upload it again.
+
+This works for JPEG, PNG, WebP, HEIC, AVIF, MP4 and MOV. Flare leaves the place in:
+
+- TIFF and raw photos, like DNG
+- photos inside a ZIP or another archive that you upload
+- drone, dashcam and action camera videos that record the route along with the picture
+- captions, and names of cities or countries that somebody typed in
 
 ## Drop a folder, or files on another page {#folders-and-drops-on-other-pages}
 

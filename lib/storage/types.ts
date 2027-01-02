@@ -86,6 +86,12 @@ export interface OpenedObject {
   length: number
 }
 
+/** New bytes for a place in a stored object, as many as were there. */
+export interface StoredEdit {
+  at: number
+  bytes: Buffer
+}
+
 export interface StorageProvider {
   // Discriminates the backend without resorting to `instanceof` checks.
   readonly kind: 'local' | 's3'
@@ -105,6 +111,12 @@ export interface StorageProvider {
     signal?: AbortSignal,
     sizeHint?: number
   ): Promise<{ size: number; head?: Buffer }>
+  /** Changes some of an object's bytes. It keeps its size. */
+  overwrite(
+    path: string,
+    change: { mimeType: string; size: number; edits: StoredEdit[] },
+    signal?: AbortSignal
+  ): Promise<void>
   /** `signal` asks the provider to stop; a local delete can only check it first. */
   deleteFile(path: string, signal?: AbortSignal): Promise<void>
   getFileStream(

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react'
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   cleanup,
   fireEvent,
@@ -102,6 +103,7 @@ const props = {
   formattedUsed: '',
   usagePercentage: 0,
   initialEmbed: DEFAULT_PERSONAL_EMBED,
+  initialRemoveLocation: true,
   appearance: {
     brand: DEFAULT_APPEARANCE.brand,
     sharing: DEFAULT_APPEARANCE.sharing,
@@ -111,7 +113,13 @@ const props = {
 
 function open(address: string, overrides: Partial<typeof props> = {}) {
   window.history.replaceState(null, '', `/dashboard/profile${address}`)
-  render(createElement(ProfileClient, { ...props, ...overrides }))
+  render(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(ProfileClient, { ...props, ...overrides })
+    )
+  )
 }
 const sections = () =>
   within(screen.getByRole('navigation', { name: 'Profile sections' }))
@@ -189,12 +197,17 @@ describe('profile sections', () => {
     expect(document.getElementById('profile-identity')).toBeNull()
   })
 
-  it('has no upload settings for a role without upload profiles', async () => {
+  it('has only the location switch for a role without upload profiles', async () => {
     open('?section=uploads')
     expect(
-      screen.getByText('Your role can’t change upload settings.')
+      screen.getByText('Your role can’t change upload profiles.')
     ).toBeTruthy()
     expect(cards()).toEqual([])
+    expect(
+      screen.getByRole('switch', {
+        name: 'Remove location from photos and videos',
+      })
+    ).toBeTruthy()
     cleanup()
     mocks.permissions = [...MEMBER, 'uploadProfiles.manage']
     open('?section=uploads')
