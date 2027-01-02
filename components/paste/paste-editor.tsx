@@ -36,6 +36,25 @@ function isModEnter(event: React.KeyboardEvent) {
 }
 
 /**
+ * Whether focusing the editor on creation won't pull focus out of a control
+ * the user already moved into while the lazy editor chunk loaded.
+ */
+function shouldAutoFocus(disabled: boolean | undefined): boolean {
+  if (disabled || !window.matchMedia('(pointer: fine)').matches) return false
+  const active = document.activeElement
+  if (
+    !active ||
+    active === document.body ||
+    active === document.documentElement
+  )
+    return true
+  // Clicking the Paste nav link leaves focus on that current-page link.
+  return (
+    active.tagName === 'A' && active.getAttribute('aria-current') === 'page'
+  )
+}
+
+/**
  * The paste's text, in the share page's own code view so it looks as it
  * will to recipients. Tab indents; Escape then Tab leaves, as in every
  * CodeMirror editor.
@@ -85,8 +104,12 @@ export function PasteEditor({
       readOnly={disabled}
       theme="none"
       placeholder="Paste or type here"
-      // People arrive to paste; a phone's keyboard waits for a tap.
-      autoFocus={!disabled && window.matchMedia('(pointer: fine)').matches}
+      // People arrive to paste; a phone's keyboard waits for a tap, and a lazy
+      // editor must not pull focus from another control the user already focused.
+      autoFocus={false}
+      onCreateEditor={(view) => {
+        if (shouldAutoFocus(disabled)) view.focus()
+      }}
       basicSetup={{
         lineNumbers: true,
         foldGutter: false,
