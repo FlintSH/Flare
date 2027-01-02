@@ -220,6 +220,76 @@ describe('removing the location', () => {
     expect(bytes.toString().match(/dc:format="kept"/g)).toHaveLength(2)
   })
 
+  describe('in XMP that is written another way', () => {
+    const xmpIn = (bytes: Buffer) =>
+      Buffer.concat([
+        Buffer.from('\xff\xd8\xff\xe1', 'latin1'),
+        u16(bytes.length + 31),
+        Buffer.from('http://ns.adobe.com/xap/1.0/\0'),
+        bytes,
+        Buffer.from('\xff\xd9', 'latin1'),
+      ])
+
+    it.each([
+      ['in CDATA', '<exif:GPSLatitude><![CDATA[51,30.5N]]></exif:GPSLatitude>'],
+      [
+        'with a comment in it',
+        '<exif:GPSLatitude>51,<!-- north -->30.5N</exif:GPSLatitude>',
+      ],
+      [
+        'as a value with elements of its own',
+        '<exif:GPSLatitude rdf:parseType="Resource"><rdf:value>51,30.5N</rdf:value><exif:GPSNote>51,30</exif:GPSNote></exif:GPSLatitude >',
+      ],
+      [
+        'as an attribute inside one',
+        '<exif:GPSLatitude><rdf:Description exif:GPSLatitude="51,30.5N"/></exif:GPSLatitude>',
+      ],
+      [
+        'as an empty element with attributes',
+        '<exif:GPSLatitude dc:note="a>b" rdf:value="51,30.5N"/>',
+      ],
+      [
+        'without a prefix',
+        '<GPSLatitude xmlns="http://ns.adobe.com/exif/1.0/">51,30.5N</GPSLatitude>',
+      ],
+    ])('finds a value %s', async (_name, element) => {
+      const text = packet(`>${element}<dc:title>kept too</dc:title>`)
+      const { bytes } = await onTheWay(xmpIn(Buffer.from(text)))
+      expect(bytes).toEqual(
+        xmpIn(Buffer.from(text.replace(element, ' '.repeat(element.length))))
+      )
+    })
+
+    const wide = (text: string, width: number, little: boolean) =>
+      Buffer.concat(
+        Array.from(text, (letter) => {
+          const bytes = Buffer.alloc(width)
+          if (little) bytes.writeUIntLE(letter.codePointAt(0)!, 0, width)
+          else bytes.writeUIntBE(letter.codePointAt(0)!, 0, width)
+          return bytes
+        })
+      )
+    it.each([
+      ['UTF-16, little end first', 2, true],
+      ['UTF-16, big end first', 2, false],
+      ['UTF-32, little end first', 4, true],
+      ['UTF-32, big end first', 4, false],
+    ])('finds it in %s', async (_name, width, little) => {
+      const attribute = ' exif:GPSLatitude="51,30.5N"'
+      const element =
+        '<exif:GPSAreaInformation>東京 ‼</exif:GPSAreaInformation>'
+      const text = packet(
+        `${attribute}>${element}<dc:title>東京 kept</dc:title>`
+      )
+      const without = [attribute, element].reduce(
+        (left, place) => left.replace(place, ' '.repeat(place.length)),
+        text
+      )
+      const { bytes } = await onTheWay(xmpIn(wide(text, width, little)))
+      expect(bytes).toEqual(xmpIn(wide(without, width, little)))
+    })
+  })
+
   it.each([
     ['Android', ANDROID, 'Name'],
     ['Apple', APPLE, 'iPhone'],
@@ -370,18 +440,21 @@ describe('removing the location', () => {
     ])
 
     it.each<[string, () => Buffer]>([
-      ...['<a:GPSx>', ' a:GPSx="', " a:GPSx='", 'aaaa:'].map(
-        (text): [string, () => Buffer] => [
-          `repeats ${text}`,
-          () =>
-            pngOf(
-              chunk(
-                'iTXt',
-                'XML:com.adobe.xmp\0\0\0\0\0' + text.repeat(200_000)
-              )
-            ),
-        ]
-      ),
+      ...[
+        '<a:GPSx>',
+        '<a:GPSx "',
+        '</a:GPSx ',
+        '<a:GPSx> a:GPSy="1"</a:GPSy>',
+        ' a:GPSx="',
+        " a:GPSx='",
+        'aaaa:',
+      ].map((text): [string, () => Buffer] => [
+        `repeats ${text}`,
+        () =>
+          pngOf(
+            chunk('iTXt', 'XML:com.adobe.xmp\0\0\0\0\0' + text.repeat(200_000))
+          ),
+      ]),
       [
         'points at one GPS directory over and over',
         () => {
@@ -463,7 +536,7 @@ describe('removing the location', () => {
 
     it('is refused when it has more locations than can wait', async () => {
       const text = chunk('tEXt', 'exif:GPSLatitude\x0051/1')
-      await expect(onceStored(pngOf(many(10_001, text)))).rejects.toThrow(
+      await expect(onceStored(pngOf(many(2001, text)))).rejects.toThrow(
         'couldn’t take the location out'
       )
     })

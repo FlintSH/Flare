@@ -162,20 +162,86 @@ function cleanExif(source: Buffer): Buffer | null {
   return changed ? copy : null
 }
 
-const XMP_NAME = String.raw`[\w.-]+:(?:GPS\w*|Latitude|Longt?itude)`
-/** `exif:GPSLatitude="…"`, and the same as an element of its own. */
+const XMP_PREFIX = String.raw`[^\s<>/=:"']+:`
+const XMP_NAME = String.raw`(?:GPS\w*|Latitude|Longt?itude)`
+/** An element's prefix can be left out, when it says what it belongs to. */
+const XMP_ELEMENT = String.raw`((?:${XMP_PREFIX})?${XMP_NAME})`
+/**
+ * `exif:GPSLatitude="…"`, or the start or end of an element of that name. A
+ * start comes with the text behind it.
+ */
 const XMP_LOCATION = new RegExp(
-  String.raw`\s${XMP_NAME}\s*=\s*(?:"[^"<]*"|'[^'<]*')|<(${XMP_NAME})(?:\s[^<>]*)?(?:/>|>[^<]*</\1\s*>)`,
+  String.raw`[ \t\r\n]${XMP_PREFIX}${XMP_NAME}\s*=\s*(?:"[^"<]*"|'[^'<]*')|<${XMP_ELEMENT}(?=[\s/>])[^<]*|</${XMP_ELEMENT}\s*>`,
   'gi'
 )
 
-/** XMP: blanks out coordinates, which are XML attributes or elements. */
+/** How long a tag is that text starts with, and whether it is all there is. */
+function tagAt(text: string) {
+  let quote = ''
+  for (let at = 0; at < text.length; at++) {
+    const letter = text[at]
+    if (quote) {
+      if (letter === quote) quote = ''
+    } else if (letter === '"' || letter === "'") quote = letter
+    else if (letter === '>')
+      return { length: at + 1, empty: text[at - 1] === '/' }
+  }
+  return { length: text.length, empty: false }
+}
+
+/** Where XMP has coordinates, whatever an element wraps them in. */
+function* xmpLocations(text: string) {
+  /** An element that is still open: what it holds goes with it. */
+  let open: { name: string; start: number } | undefined
+  let inside: { start: number; end: number }[] = []
+  for (const { 0: found, 1: starts, 2: ends, index } of text.matchAll(
+    XMP_LOCATION
+  )) {
+    let end = index + found.length
+    if (starts) {
+      const tag = tagAt(found)
+      end = index + tag.length
+      if (!tag.empty) {
+        open ??= { name: starts, start: index }
+        continue
+      }
+    } else if (ends) {
+      if (ends !== open?.name) continue
+      yield { start: open.start, end }
+      open = undefined
+      inside = []
+      continue
+    }
+    if (open) inside.push({ start: index, end })
+    else yield { start: index, end }
+  }
+  // The packet ended before the element did.
+  yield* inside
+}
+
+/**
+ * XMP: blanks out coordinates, which are XML attributes or elements. It may be
+ * in UTF-16 or UTF-32, which for these letters is ASCII between zeros.
+ */
 function cleanXmp(packet: Buffer): Buffer | null {
-  const text = packet.toString('latin1')
-  const cleaned = text.replace(XMP_LOCATION, (found) =>
-    ' '.repeat(found.length)
-  )
-  return cleaned === text ? null : Buffer.from(cleaned, 'latin1')
+  const text = packet.toString('latin1').replaceAll('\0', '')
+  let cleaned: Buffer | undefined
+  let at = 0
+  let letters = 0
+  /** Where a letter of the text is in the packet. Only ever looks ahead. */
+  const placeOf = (letter: number) => {
+    for (; letters <= letter; at++) if (packet[at]) letters++
+    return at - 1
+  }
+  for (const { start, end } of xmpLocations(text)) {
+    cleaned ??= Buffer.from(packet)
+    const from = placeOf(start)
+    const width = placeOf(start + 1) - from
+    const to = placeOf(end - 1)
+    cleaned.fill(0, from, to + 1)
+    for (let space = from; space <= to; space += width) cleaned[space] = 32
+  }
+  return cleaned ?? null
 }
 
 function cleanJpegSegment(segment: Buffer): Buffer | null {

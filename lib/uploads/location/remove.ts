@@ -92,8 +92,11 @@ export class LocationFilter extends Transform {
 
 /** Reading on is quicker than asking storage for a later range. */
 const READ_ON = 1024 * 1024
-/** Changes wait for the end of the file. Cameras write its location once or twice. */
-const MAX_EDITS = 10_000
+/**
+ * Changes wait for the end of the file, and each takes a few of the parts that
+ * S3 allows. Cameras write a location once or twice.
+ */
+const MAX_EDITS = 2000
 
 /** Takes the location out of a file that is already stored. */
 export async function removeStoredLocation(

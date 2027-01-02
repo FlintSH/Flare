@@ -142,6 +142,32 @@ describe('S3 multipart uploads', () => {
       ).toEqual(sizes.map((_, index) => index + 1))
     })
 
+    it.each([
+      ['one change in 3 TiB', 3, 1],
+      ['changes all over 5 TiB', 5, 100],
+    ])('stays within the parts S3 allows for %s', async (_name, TiB, count) => {
+      const size = TiB * MiB * MiB
+      const apart = Math.floor(size / count / (8 * MiB)) * 8 * MiB
+      await provider.overwrite(path, {
+        mimeType: 'video/mp4',
+        size,
+        edits: Array.from({ length: count }, (_, index) => ({
+          at: (index + 0.5) * apart - 2,
+          bytes: Buffer.from('abcd'),
+        })),
+      })
+      const copied = s3
+        .commandCalls(UploadPartCopyCommand)
+        .map((call) => range(call.args[0].input.CopySourceRange!))
+      const sent = s3.commandCalls(UploadPartCommand).length
+      expect(copied.length + sent).toBeLessThanOrEqual(10_000)
+      const sizes = copied.map(([, start, end]) => end - start + 1)
+      expect(Math.max(...sizes)).toBeLessThanOrEqual(5 * 1024 * MiB)
+      expect(sizes.reduce((sum, each) => sum + each, 0) + sent * 8 * MiB).toBe(
+        size
+      )
+    })
+
     it('leaves the object as it was when S3 fails', async () => {
       s3.on(UploadPartCopyCommand).rejects(new Error('no copy'))
       await expect(provider.overwrite(path, change)).rejects.toThrow('no copy')

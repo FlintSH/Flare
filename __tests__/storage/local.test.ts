@@ -1,9 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rm,
+  stat,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LocalStorageProvider } from '@/lib/storage/providers/local'
 
@@ -57,6 +65,63 @@ describe('local data export ZIPs', () => {
       }
     }
   )
+})
+
+describe('overwriting on a disk that takes part of a write', () => {
+  const originalCwd = process.cwd()
+  const path = 'uploads/owner/photo.bin'
+  let dir: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'flare-local-overwrite-'))
+    process.chdir(dir)
+  })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    process.chdir(originalCwd)
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  /** Has every write take at most this many bytes. */
+  const overwriteWith = async (most: number) => {
+    const provider = new LocalStorageProvider()
+    await provider.uploadFile(Buffer.from('0123456789'), path, 'image/jpeg')
+    const handle = await open(join(dir, path))
+    const files = Object.getPrototypeOf(handle) as typeof handle
+    await handle.close()
+    const write = files.write as (
+      bytes: Buffer,
+      from: number,
+      length: number,
+      at: number
+    ) => Promise<{ bytesWritten: number; buffer: Buffer }>
+    vi.spyOn(files, 'write').mockImplementation(async function (
+      this: typeof handle,
+      ...[bytes, from, length, at]: unknown[]
+    ) {
+      const taken = Math.min(length as number, most)
+      if (!taken) return { bytesWritten: 0, buffer: bytes }
+      return write.call(
+        this,
+        bytes as Buffer,
+        from as number,
+        taken,
+        at as number
+      )
+    } as never)
+    return provider.overwrite(path, {
+      edits: [{ at: 2, bytes: Buffer.from('abcde') }],
+    })
+  }
+
+  it('writes the rest after it', async () => {
+    await overwriteWith(2)
+    expect(await readFile(join(dir, path), 'utf8')).toBe('01abcde789')
+  })
+
+  it('fails when it takes no more', async () => {
+    await expect(overwriteWith(0)).rejects.toThrow('took no more bytes')
+  })
 })
 
 describe('the folder of a deleted upload', () => {

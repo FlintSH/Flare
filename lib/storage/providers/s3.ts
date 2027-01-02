@@ -59,7 +59,10 @@ export function uploadPartSize(sizeHint: number): number {
 
 /** `overwrite` sends this much again around a change, and S3 copies the rest. */
 const EDIT_WINDOW = 8 * 1024 * 1024
-/** In windows: 256 MiB, which S3 copies well within a request's time. */
+/**
+ * In windows: 256 MiB, which S3 copies well within a request's time. Objects
+ * of terabytes need larger copies to stay within S3's number of parts.
+ */
 const COPY_WINDOWS = 32
 const OVERWRITE_QUEUE = 8
 
@@ -394,13 +397,19 @@ export class S3StorageProvider implements StorageProvider {
         window++
       )
         changed.add(window)
+    // Each change can leave a shorter copy on either side of it.
+    const copies = MAX_UPLOAD_PARTS - changed.size * 2 - 1
+    const copyWindows = Math.max(
+      COPY_WINDOWS,
+      Math.ceil(size / EDIT_WINDOW / copies)
+    )
     const pieces: { start: number; end: number; copy: boolean }[] = []
     for (let window = 0; window * EDIT_WINDOW < size;) {
       const first = window++
       const copy = !changed.has(first)
       while (
         copy &&
-        window - first < COPY_WINDOWS &&
+        window - first < copyWindows &&
         !changed.has(window) &&
         window * EDIT_WINDOW < size
       )

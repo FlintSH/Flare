@@ -521,8 +521,18 @@ export class LocalStorageProvider implements StorageProvider {
     const file = await open(workingPath(validateStoragePath(path)), 'r+')
     try {
       for (const { at, bytes } of edits) {
-        signal?.throwIfAborted()
-        await file.write(bytes, 0, bytes.length, at)
+        // A full disk can take part of it and say nothing.
+        for (let done = 0; done < bytes.length;) {
+          signal?.throwIfAborted()
+          const { bytesWritten } = await file.write(
+            bytes,
+            done,
+            bytes.length - done,
+            at + done
+          )
+          if (!bytesWritten) throw new Error('The disk took no more bytes')
+          done += bytesWritten
+        }
       }
     } finally {
       await file.close()
