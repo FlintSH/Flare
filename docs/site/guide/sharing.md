@@ -37,7 +37,7 @@ After ten different wrong passwords within 15 minutes, an IP address is locked o
 
 The page shows your name, the file's name, type and size, and when it expires. An administrator can hide everything but the type. The file's name gets out anyway: people see it when they download the file, and it's in the link unless you use random names. Renaming the file doesn't help, because the link keeps the old name.
 
-Photos from your phone can tell people where you took them, and Flare doesn't remove that. Turn location off for the camera app, or remove it in your gallery app before you upload.
+Flare takes the GPS location out of [most photos and videos](./uploading#where-a-photo-was-taken) when you upload them. The date and the camera stay in the file, and people can read them after a download. Files you uploaded before Flare did this may still have their location.
 
 People can open every file in an [archive](./library#archives) you share, including copies of files that are private in your library.
 

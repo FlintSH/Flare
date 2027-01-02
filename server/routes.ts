@@ -202,6 +202,8 @@ const ROUTES: RouteTable = {
   '/api/profile/sessions/:id': () =>
     import('@/app/api/profile/sessions/[id]/route'),
   '/api/profile/sessions': () => import('@/app/api/profile/sessions/route'),
+  '/api/profile/upload-preferences': () =>
+    import('@/app/api/profile/upload-preferences/route'),
   '/api/profile/upload-token': () =>
     import('@/app/api/profile/upload-token/route'),
   '/api/profile': () => import('@/app/api/profile/route'),

@@ -154,6 +154,9 @@ export const PLACES: readonly PlaceRule[] = [
     'upload-defaults|Default upload settings|Uploads|upload defaults, default profile, randomize, random names, default expiry, expiration, default access, default visibility|uploadProfiles.manage|upload-profiles',
     { intent: 'default' }
   ),
+  profileRow(
+    'upload-location|Location removal|Uploads|gps, exif, metadata, coordinates, privacy, photos|files.upload'
+  ),
   // API tokens, screenshot tools and agents are one list, Connections; the next two are parts of it.
   profileRow(
     'connections|Connections|Integrations|api tokens, token, api key, automation, scripts|tokens.manage'

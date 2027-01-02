@@ -3,6 +3,7 @@ import { fileTypeFromBuffer } from 'file-type'
 import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
+import { pipeline } from 'node:stream'
 import type { z } from 'zod'
 
 import { recordAudit, setAuditOutcome, setAuditTarget } from '@/lib/audit'
@@ -34,6 +35,8 @@ import {
   prepareUploadDestination,
   publishPreparedUpload,
 } from '@/lib/uploads/finalize'
+import { removesLocation } from '@/lib/uploads/location/preference'
+import { LocationFilter } from '@/lib/uploads/location/remove'
 import { resolveUploadOptions, tokenFixesUploads } from '@/lib/uploads/options'
 import { ProfileNotFoundError, findOwnedProfile } from '@/lib/uploads/profiles'
 import {
@@ -464,8 +467,14 @@ async function publishArchive<Staged, Result>(
     const head = await readHead(diskPath)
     const type = mimeType ?? (await sniffType(head, name))
     written.push(destination.filePath)
-    const { size } = await storage.uploadStream(
+    const filter = new LocationFilter(() => removesLocation(actor.user.id))
+    pipeline(
       createReadStream(diskPath, { signal: operation.signal }),
+      filter,
+      () => {}
+    )
+    const { size } = await storage.uploadStream(
+      filter,
       destination.filePath,
       type,
       operation.signal
@@ -482,6 +491,7 @@ async function publishArchive<Staged, Result>(
       mimeType: type,
       size,
       head,
+      locationRemoved: filter.complete,
       options,
       passwordHash: null,
       signal: operation.signal,

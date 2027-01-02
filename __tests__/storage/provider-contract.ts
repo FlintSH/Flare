@@ -57,6 +57,22 @@ export function runStorageProviderContract(
       expect(read.equals(data)).toBe(true)
     })
 
+    it('overwrites bytes in place', async () => {
+      const path = uniqueName(prefix, 'overwrite.bin')
+      const type = 'application/octet-stream'
+      await provider.uploadFile(Buffer.from('0123456789'), path, type)
+      await provider.overwrite(path, {
+        mimeType: type,
+        size: 10,
+        edits: [
+          { at: 2, bytes: Buffer.from('ab') },
+          { at: 9, bytes: Buffer.from('c') },
+        ],
+      })
+      const read = await streamToBuffer(await provider.getFileStream(path))
+      expect(read.toString()).toBe('01ab45678c')
+    })
+
     it.each([false, true])(
       'retains bytes until a delayed consumer reads them (range: %s)',
       async (ranged) => {

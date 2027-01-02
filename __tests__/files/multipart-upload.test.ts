@@ -51,6 +51,7 @@ function parse(
   } = {}
 ) {
   return parseSingleFileUpload({
+    removeLocation: async () => true,
     req: request(payload),
     storageProvider: options.storageProvider ?? storage,
     maxBytes: options.maxBytes ?? 1024 * 1024,
@@ -208,6 +209,7 @@ describe('multipart uploads', () => {
   ])('refuses a form %s as invalid', async (_case, contentType, body) => {
     await expect(
       parseSingleFileUpload({
+        removeLocation: async () => true,
         req: new Request('https://flare.test/api/files', {
           method: 'POST',
           headers: { 'content-type': contentType },
@@ -327,6 +329,7 @@ function partialUpload(
   const client = new AbortController()
   let body!: ReadableStreamDefaultController<Uint8Array>
   const result = parseSingleFileUpload({
+    removeLocation: async () => true,
     req: new Request('https://flare.test/api/files', {
       method: 'POST',
       headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },

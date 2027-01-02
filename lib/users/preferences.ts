@@ -4,7 +4,7 @@ import { lockUserRow } from '@/lib/database/locks'
 import { prisma } from '@/lib/database/prisma'
 
 /** The parts of an account's preferences, each saved by its own setting. */
-type PreferencePart = 'customization' | 'embed'
+type PreferencePart = 'customization' | 'embed' | 'uploads'
 
 /**
  * Saves one part of an account's preferences and leaves the others as they

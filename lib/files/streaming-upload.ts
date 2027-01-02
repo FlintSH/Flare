@@ -1,9 +1,10 @@
 import busboy from 'busboy'
-import { Readable } from 'node:stream'
+import { Readable, pipeline } from 'node:stream'
 
 import { HttpError } from '@/lib/http/errors'
 import type { StorageProvider } from '@/lib/storage'
 import { uploadDisplayName } from '@/lib/uploads/display-name'
+import { LocationFilter } from '@/lib/uploads/location/remove'
 import { uploadRequestOptionFields } from '@/lib/uploads/schema'
 
 export type UploadLimit = 'size' | 'quota' | null
@@ -19,6 +20,8 @@ export interface ParsedUpload extends ResolvedDestination {
   mimeType: string
   size: number
   head?: Buffer
+  /** The location was looked for on the way, and needn't be again. */
+  locationRemoved: boolean
 }
 
 export interface ParseUploadResult {
@@ -43,6 +46,8 @@ interface ParseUploadOptions {
   // Called if an aborted or over-limit storage write finishes settling after
   // the bounded response grace window so late-opened files are still removed.
   onLateCleanup?: (filePath: string) => void
+  /** Whether to take out where a photo or video was taken, if it says so. */
+  removeLocation: () => Promise<boolean>
   /** Bounded grace period to wait for an aborted storage write to settle. */
   settleGraceMs?: number
 }
@@ -70,6 +75,7 @@ export async function parseSingleFileUpload({
   quotaLimitBytes,
   resolveDestination,
   onLateCleanup,
+  removeLocation,
   settleGraceMs = 10_000,
 }: ParseUploadOptions): Promise<ParseUploadResult> {
   const contentType = req.headers.get('content-type') || ''
@@ -248,15 +254,24 @@ export async function parseSingleFileUpload({
             return
           }
 
+          const filter = new LocationFilter(removeLocation)
+          // Either one failing ends the other.
+          pipeline(fileStream, filter, () => {})
           const { size, head } = await storageProvider.uploadStream(
-            fileStream,
+            filter,
             destination.filePath,
             mimeType,
             uploadAbort.signal
           )
 
           if (!limitHit && !settled && !uploadAbort.signal.aborted) {
-            upload = { ...destination, mimeType, size, head }
+            upload = {
+              ...destination,
+              mimeType,
+              size,
+              head,
+              locationRemoved: filter.complete,
+            }
           }
         } finally {
           uploadSettled = true
